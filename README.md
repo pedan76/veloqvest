@@ -1,16 +1,73 @@
-# React + Vite
+# VeloQuest 🚲 — Умная велонавигация по Бишкеку
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+**VeloQuest** — специализированное веб-приложение для велосипедистов города Бишкек (Кыргызстан). Прокладывает безопасные маршруты строго по официальным велодорожкам и тротуарам, рассчитывает перепады высот и сохраняет данные пользователя в локальную базу данных SQLite.
 
-Currently, two official plugins are available:
+---
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## 🌟 Основные возможности
 
-## React Compiler
+1. **Безопасная веломаршрутизация**:
+   - Маршруты строятся **только по велодорожкам и пешеходным зонам** (поездки по опасным автодорогам исключены).
+   - Интеллектуальное наложение: линия пути идеально повторяет координаты сети велодорожек Бишкека (~33.5 км).
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+2. **Высотный профиль и перепады высот**:
+   - Топографическая модель Бишкека (от ~730 м на севере/Чуй до ~915 м на юге/Токомбаева).
+   - Расчёт суммарного набора высоты (`+X м`) и спуска (`-Y м`).
+   - Интерактивный SVG-график рельефа с наведением на точки.
+   - **Динамический цвет линии на карте**:
+     - 🔺 **Подъём** — Тёплый солнечный оранжевый/янтарный (`#f59e0b`).
+     - 🔻 **Спуск** — Свежий лазурно-бирюзовый (`#06b6d4`).
+     - ➡️ **Равнина** — Насыщенный синий индиго (`#4f46e5`).
+   - Детальный список участков («Где происходят подъёмы и спуски») с подсветкой на карте при клике.
 
-## Expanding the Oxlint configuration
+3. **Велосипедный навигационный HUD**:
+   - Цифровой спидометр на основе GPS (`navigator.geolocation.watchPosition`).
+   - Счётчик максимальной скорости и оставшегося расстояния.
+   - Пошаговые подсказки манёвров с бейджами уклона и типа покрытия.
+   - Детальная карта пути с масштабом 1:16.
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+4. **Локальная база данных SQLite (`veloquest.sqlite`)**:
+   - Полная автономность: база данных работает прямо на вашем компьютере.
+   - Хранение аккаунтов пользователей и истории поездок.
+   - Все сохранённые маршруты привязаны к конкретному аккаунту.
+
+5. **Личный кабинет и профиль велосипедиста**:
+   - Регистрация и авторизация.
+   - Кнопка показа/скрытия пароля (глазик).
+   - Выбор международного телефонного кода (`+996` по умолчанию со списком стран).
+   - Выбор типа и модели велосипеда из готового каталога.
+   - Статистика: количество маршрутов, максимальная скорость, посты в сообществе.
+
+---
+
+## 🚀 Быстрый старт на любом компьютере
+
+### Системные требования:
+- **Node.js версии 22.x или новее** (так как проект использует современный встроенный модуль `node:sqlite`).
+
+### Запуск проекта:
+```bash
+# 1. Склонировать репозиторий
+git clone https://github.com/pedan76/veloqvest.git
+cd veloqvest
+
+# 2. Установить зависимости
+npm install
+
+# 3. Запустить проект
+npm run dev
+```
+
+После запуска откройте в браузере: `http://localhost:5173/`
+
+---
+
+## 🛠️ Стек технологий
+- **Фронтенд:** React 19, Leaflet, React-Leaflet, Lucide React, Vite.
+- **Бэкенд & БД:** Встроенный SQLite API в Vite dev-сервер (`node:sqlite`), файл `veloquest.sqlite`.
+- **Маршрутизация & Высоты:** Open-Meteo Elevation API + локальная топографическая модель Бишкека + OSRM bicycle engine.
+
+---
+
+## 🤖 Для ИИ-разработчиков
+Подробная техническая спецификация, правила архитектуры и ограничения описаны в файле [AGENTS.md](./AGENTS.md). Обязательно ознакомьтесь с ним перед внесением изменений.
