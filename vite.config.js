@@ -281,4 +281,8 @@ function veloquestDatabasePlugin() {
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), veloquestDatabasePlugin()],
+  server: {
+    host: '0.0.0.0',
+    port: 5173
+  }
 })

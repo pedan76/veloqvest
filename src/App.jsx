@@ -63,49 +63,41 @@ import {
   Database,
   Eye,
   EyeOff,
-  ChevronDown
+  ChevronDown,
+  Flag,
+  SlidersHorizontal,
+  X,
+  Layers
 } from 'lucide-react'
-
-// Телефонные коды стран (по умолчанию Кыргызстан +996)
-const COUNTRY_CODES = [
-  { code: '+996', flag: '🇰🇬', name: 'Кыргызстан' },
-  { code: '+7',   flag: '🇰🇿', name: 'Казахстан' },
-  { code: '+7',   flag: '🇷🇺', name: 'Россия' },
-  { code: '+998', flag: '🇺🇿', name: 'Узбекистан' },
-  { code: '+992', flag: '🇹🇯', name: 'Таджикистан' },
-  { code: '+993', flag: '🇹🇲', name: 'Туркменистан' },
-  { code: '+994', flag: '🇦🇿', name: 'Азербайджан' },
-  { code: '+995', flag: '🇬🇪', name: 'Грузия' },
-  { code: '+374', flag: '🇦🇲', name: 'Армения' },
-  { code: '+90',  flag: '🇹🇷', name: 'Турция' },
-  { code: '+1',   flag: '🇺🇸', name: 'США / Канада' },
-  { code: '+49',  flag: '🇩🇪', name: 'Германия' }
-]
 
 // Популярные типы и модели велосипедов для выбора
 const BIKE_TYPES = [
-  { group: 'Популярные категории', options: [
-    'Горный (MTB / Cross-Country)',
-    'Городской (City / Commuter)',
-    'Гравийный / Туринг (Gravel / Touring)',
-    'Шоссейный (Road bike)',
-    'Электровелосипед (E-Bike)',
-    'Складной (Folding bike)',
-    'Гибрид (Hybrid)',
-    'BMX / Dirt'
-  ]},
-  { group: 'Популярные бренды в Бишкеке', options: [
-    'Giant Escape / ATX / Talon',
-    'Merida Big.Nine / Crossway',
-    'Trek Marlin / FX',
-    'Trinx M100 / Majestic',
-    'Format / Forward',
-    'Author / Kellys',
-    'Cube Aim / Nature',
-    'Specialized Rockhopper / Sirrus',
-    'Scott Aspect / Sub Cross',
-    'Другой велосипед'
-  ]}
+  {
+    group: 'Популярные категории', options: [
+      'Горный (MTB / Cross-Country)',
+      'Городской (City / Commuter)',
+      'Гравийный / Туринг (Gravel / Touring)',
+      'Шоссейный (Road bike)',
+      'Электровелосипед (E-Bike)',
+      'Складной (Folding bike)',
+      'Гибрид (Hybrid)',
+      'BMX / Dirt'
+    ]
+  },
+  {
+    group: 'Популярные бренды в Бишкеке', options: [
+      'Giant Escape / ATX / Talon',
+      'Merida Big.Nine / Crossway',
+      'Trek Marlin / FX',
+      'Trinx M100 / Majestic',
+      'Format / Forward',
+      'Author / Kellys',
+      'Cube Aim / Nature',
+      'Specialized Rockhopper / Sirrus',
+      'Scott Aspect / Sub Cross',
+      'Другой велосипед'
+    ]
+  }
 ]
 
 import {
@@ -121,40 +113,238 @@ import {
 const BISHKEK = [42.8746, 74.5698]
 
 const places = [
+  // ── ПАРКИ И ЗЕЛЁНЫЕ ЗОНЫ (park) ──────────────────────────
   {
     id: 1,
     name: 'Парк Панфилова',
     type: 'park',
     position: [42.8778, 74.6088],
-    description: 'Парк в центре Бишкека'
+    description: 'Исторический парк в центре Бишкека с тенистыми аллеями и фонтанами. Спокойный асфальт для прогулок.'
   },
   {
     id: 2,
-    name: 'Площадь Ала-Тоо',
-    type: 'place',
-    position: [42.8766, 74.6037],
-    description: 'Центральная площадь города'
+    name: 'Парк Ынтымак-1 и Ынтымак-2',
+    type: 'park',
+    position: [42.8340, 74.5870],
+    description: 'Главный вейв-парк столицы с широкими аллеями, гладким асфальтом, скейт-парком и выделенной велополосой.'
   },
   {
     id: 3,
-    name: 'Участок дороги',
-    type: 'danger',
-    position: [42.8652, 74.5918],
-    description: 'Демонстрационная отметка. Опасность не проверена'
+    name: 'Парк Победы им. Д. Асанова (Южные ворота)',
+    type: 'park',
+    position: [42.8275, 74.6120],
+    description: 'Зелёный парк на юге города с гладкими аллеями и прямым выездом на велодорожку по Южной магистрали.'
   },
   {
     id: 4,
-    name: 'Велосипедная точка',
-    type: 'bike',
-    position: [42.8892, 74.6181],
-    description: 'Демонстрационная точка для велосипедистов'
+    name: 'Парк Ататюрка (Дружбы)',
+    type: 'park',
+    position: [42.8398, 74.5992],
+    description: 'Уютный тенистый парк с грунтовыми и асфальтированными дорожками. Отличная прохлада в жаркие дни.'
   },
   {
     id: 5,
-    name: 'Парк Ынтымак',
+    name: 'Ботанический сад им. Э. Гареева',
     type: 'park',
-    position: [42.8569, 74.6252],
-    description: 'Зелёная зона города'
+    position: [42.8530, 74.6315],
+    description: 'Огромная природная территория с гравийными и лесными тропами — идеальное место для кросс-кантри (MTB).'
+  },
+  {
+    id: 6,
+    name: 'Парк Здоровья',
+    type: 'park',
+    position: [42.8385, 74.5855],
+    description: 'Специализированная спортивная зона с велодорожкой, беговыми тропами и тренажёрами на открытом воздухе.'
+  },
+  {
+    id: 7,
+    name: 'Дубовый парк им. Ч. Айтматова',
+    type: 'park',
+    position: [42.8770, 74.6065],
+    description: 'Старейший парк в сердце Бишкека со скульптурами под открытым небом и вековыми дубовыми аллеями.'
+  },
+  {
+    id: 8,
+    name: 'Карагачевая роща',
+    type: 'park',
+    position: [42.9030, 74.6210],
+    description: 'Обширный природный лесопарк на севере Бишкека с озёрами Комсомольское и Пионерское, трассами для MTB.'
+  },
+  {
+    id: 9,
+    name: 'Бульвар Эркиндик (Дзержинка)',
+    type: 'park',
+    position: [42.8680, 74.6080],
+    description: 'Живописная пешеходная аллея от ж/д вокзала до площади Ала-Тоо, любимый зелёный маршрут горожан.'
+  },
+  {
+    id: 10,
+    name: 'Парк Молодёжный',
+    type: 'park',
+    position: [42.8940, 74.5750],
+    description: 'Тихий парк на северо-западе города вдоль реки Ала-Арча с просторными дорожками без автомобилей.'
+  },
+  {
+    id: 11,
+    name: 'Сквер Тоголока Молдо',
+    type: 'park',
+    position: [42.8805, 74.5960],
+    description: 'Уютный сквер с новым асфальтом и лавочками, удобная связка при движении по центру.'
+  },
+
+  // ── ОПАСНЫЕ ЗОНЫ И СЛОЖНЫЕ УЧАСТКИ (danger) ──────────────
+  {
+    id: 12,
+    name: 'Развязка ул. 7 Апреля / пр. Чуй',
+    type: 'danger',
+    position: [42.8758, 74.6385],
+    description: 'Высокая скорость машин, съезды без светофоров, плотный поток маршруток. Велосипедистам рекомендуется спешиваться.'
+  },
+  {
+    id: 13,
+    name: 'Круговое кольцо ул. Ахунбаева / ул. 7 Апреля',
+    type: 'danger',
+    position: [42.8420, 74.6365],
+    description: 'Сложный круговой разъезд с плохим обзором. Водители часто не замечают велосипедистов при съезде.'
+  },
+  {
+    id: 14,
+    name: 'Перекрёсток пр. Жибек Жолу / пр. Манаса',
+    type: 'danger',
+    position: [42.8845, 74.5865],
+    description: 'Тяжёлый грузовой трафик, колеи на асфальте, отсутствие обочины и загазованность. Держитесь тротуара!'
+  },
+  {
+    id: 15,
+    name: 'Мост по ул. Л. Толстого / Байтик Баатыра',
+    type: 'danger',
+    position: [42.8640, 74.6105],
+    description: 'Опасные продольные решётки ливнёвок (риск застревания узкого колеса!), сужение дороги под ж/д путями.'
+  },
+  {
+    id: 16,
+    name: 'Район Ошского рынка (ул. Киевская / Бейшеналиевой)',
+    type: 'danger',
+    position: [42.8745, 74.5720],
+    description: 'Хаотичный поток пешеходов, тележек и такси, разбитый асфальт. Высокий риск падений и кражи велосипеда.'
+  },
+  {
+    id: 17,
+    name: 'Спуск к БЧК по ул. Алма-Атинской',
+    type: 'danger',
+    position: [42.9050, 74.6390],
+    description: 'Крутой уклон дороги, плохая освещённость в сумерках, высокая скорость автотранспорта на объездную.'
+  },
+  {
+    id: 18,
+    name: 'Кольцо пр. Ч. Айтматова / ул. А. Токомбаева',
+    type: 'danger',
+    position: [42.8330, 74.5910],
+    description: 'Скоростной транспортный узел. Пересекайте перекрёсток строго по подземному или регулируемому переходу!'
+  },
+  {
+    id: 19,
+    name: 'Район Западного автовокзала (пр. Чуй / ул. Фучика)',
+    type: 'danger',
+    position: [42.8750, 74.5510],
+    description: 'Внезапные маневры междугородних микроавтобусов, припаркованные вторым рядом машины, закрытый обзор.'
+  },
+  {
+    id: 20,
+    name: 'Ж/Д переезд ул. Льва Толстого / ул. Ауэзова',
+    type: 'danger',
+    position: [42.8610, 74.6720],
+    description: 'Рельсы пересекают дорогу под острым углом, отсутствует резиновый велонастил. Сбавляйте скорость!'
+  },
+
+  // ── ВЕЛОТОЧКИ, МАСТЕРСКИЕ И ПИТ-СТОПЫ (bike) ─────────────
+  {
+    id: 21,
+    name: 'Велосервис и прокат в парке Ынтымак',
+    type: 'bike',
+    position: [42.8335, 74.5880],
+    description: 'Общественный насос для подкачки шин, базовый инструмент, прокат шлемов и городских/горных велосипедов.'
+  },
+  {
+    id: 22,
+    name: 'Веломастерская & Магазин Gergert Sport',
+    type: 'bike',
+    position: [42.8560, 74.6180],
+    description: 'Крупный велоцентр на ул. Горького: комплексное ТО, настройка переключателей, прокачка тормозов, запчасти.'
+  },
+  {
+    id: 23,
+    name: 'Веломастерская «Эдельвейс»',
+    type: 'bike',
+    position: [42.8575, 74.6095],
+    description: 'Проверенная мастерская на ул. Байтик Баатыра: ремонт камер, исправление восьмёрок, смазка цепей.'
+  },
+  {
+    id: 24,
+    name: 'Пит-стоп райдеров «Bike & Coffee» (Южные ворота)',
+    type: 'bike',
+    position: [42.8285, 74.6110],
+    description: 'Удобная точка сбора: велопарковка, питьевая вода, кофе, бесплатная подкачка перед выездом в горы.'
+  },
+  {
+    id: 25,
+    name: 'Веломагазин & Сервис «Ride Shop»',
+    type: 'bike',
+    position: [42.8450, 74.5878],
+    description: 'Мастерская на пр. Ч. Айтматова: аксессуары, шлемы, велокомпьютеры, настройка трансмиссии.'
+  },
+  {
+    id: 26,
+    name: 'Велоточка «Velo.kg Центр»',
+    type: 'bike',
+    position: [42.8755, 74.5970],
+    description: 'Быстрый ремонт проколов в центре города, камеры всех диаметров, велозамки и фонари.'
+  },
+
+  // ── ДОСТОПРИМЕЧАТЕЛЬНОСТИ И ФЛАГШТОКИ (place / flag) ───────
+  {
+    id: 27,
+    name: 'Главный флагшток Кыргызстана (пл. Ала-Тоо)',
+    type: 'flag',
+    icon: '🇰🇬',
+    position: [42.87639, 74.60389],
+    description: 'Главный государственный флагшток Кыргызской Республики на площади Ала-Тоо (почётный караул)'
+  },
+  {
+    id: 28,
+    name: 'Флагшток на горе Боз-Болток (Панорама)',
+    type: 'flag',
+    icon: '🚩',
+    position: [42.79586, 74.60859],
+    description: '75-метровый государственный флагшток на горе Боз-Болток. Популярная вершина для велоподъёмов с панорамой на город'
+  },
+  {
+    id: 29,
+    name: 'Площадь Ала-Тоо',
+    type: 'place',
+    position: [42.8766, 74.6037],
+    description: 'Центральная площадь столицы с Историческим музеем, фонтанами и памятником Манасу.'
+  },
+  {
+    id: 30,
+    name: 'Площадь Победы',
+    type: 'place',
+    position: [42.8785, 74.6165],
+    description: 'Мемориальный комплекс в виде юрты, широкие плиточные площадки для вечернего катания.'
+  },
+  {
+    id: 31,
+    name: 'Национальная филармония им. Т. Сатылганова',
+    type: 'place',
+    position: [42.8760, 74.5875],
+    description: 'Памятник Манасу и Семетею, просторная площадь с фонтанами — традиционное место встречи райдеров.'
+  },
+  {
+    id: 32,
+    name: 'Панорама Бишкека (выше 12-го мкр)',
+    type: 'place',
+    position: [42.8020, 74.6350],
+    description: 'Смотровая площадка в предгорьях с захватывающим панорамным видом на весь ночной Бишкек.'
   }
 ]
 
@@ -326,13 +516,14 @@ const markerIcons = {
   park: '🌳',
   place: '📍',
   bike: '🚲',
-  danger: '⚠️'
+  danger: '⚠️',
+  flag: '🇰🇬'
 }
 
-function makeIcon(type) {
+function makeIcon(type, customIcon) {
   return L.divIcon({
     className: 'custom-marker',
-    html: `<div class="map-pin ${type}">${markerIcons[type] || type}</div>`,
+    html: `<div class="map-pin ${type}">${customIcon || markerIcons[type] || type}</div>`,
     iconSize: [36, 36],
     iconAnchor: [18, 18]
   })
@@ -345,12 +536,28 @@ const startIcon = L.divIcon({
   iconAnchor: [18, 18]
 })
 
-const finishIcon = L.divIcon({
+const midIcon = L.divIcon({
+  className: 'custom-marker',
+  html: '<div class="map-pin mid">Б</div>',
+  iconSize: [36, 36],
+  iconAnchor: [18, 18]
+})
+
+const finishIconB = L.divIcon({
   className: 'custom-marker',
   html: '<div class="map-pin finish">Б</div>',
   iconSize: [36, 36],
   iconAnchor: [18, 18]
 })
+
+const finishIconC = L.divIcon({
+  className: 'custom-marker',
+  html: '<div class="map-pin finish">В</div>',
+  iconSize: [36, 36],
+  iconAnchor: [18, 18]
+})
+
+const finishIcon = finishIconB
 
 const myLocationIcon = L.divIcon({
   className: 'custom-marker',
@@ -1160,11 +1367,11 @@ function ElevationProfileChart({
 }
 
 const NAV_ITEMS = [
-  { key: 'Карта',      icon: Map,     label: 'Карта' },
-  { key: 'Маршруты',   icon: Route,   label: 'Маршруты' },
-  { key: 'Навигация',  icon: Compass, label: 'Навигация' },
-  { key: 'Сообщество', icon: Users,   label: 'Сообщество' },
-  { key: 'Профиль',    icon: User,    label: 'Профиль' },
+  { key: 'Карта', icon: Map, label: 'Карта' },
+  { key: 'Маршруты', icon: Route, label: 'Маршруты' },
+  { key: 'Навигация', icon: Compass, label: 'Навигация' },
+  { key: 'Сообщество', icon: Users, label: 'Сообщество' },
+  { key: 'Профиль', icon: User, label: 'Профиль' },
 ]
 
 function App() {
@@ -1175,7 +1382,10 @@ function App() {
   const [locating, setLocating] = useState(false)
 
   const [startPoint, setStartPoint] = useState(null)
+  const [midPoint, setMidPoint] = useState(null)
   const [finishPoint, setFinishPoint] = useState(null)
+  const [pendingSecondPoint, setPendingSecondPoint] = useState(null)
+  const [isSelectingThirdPoint, setIsSelectingThirdPoint] = useState(false)
 
   // Умная безопасная веломаршрутизация (только велодорожки и тротуары)
   const [routeCoordinates, setRouteCoordinates] = useState([])
@@ -1207,12 +1417,13 @@ function App() {
 
   const [savedRoutes, setSavedRoutes] = useState([])
   const [filters, setFilters] = useState({
-    bikelanes: true,
     park: true,
     place: true,
     bike: true,
-    danger: true
+    danger: true,
+    flag: true
   })
+  const [showFiltersModal, setShowFiltersModal] = useState(false)
 
   // Состояние аутентификации и профиля пользователя (с сохранением в localStorage)
   const [currentUser, setCurrentUser] = useState(() => {
@@ -1234,8 +1445,6 @@ function App() {
   const [regEmail, setRegEmail] = useState('')
   const [regPassword, setRegPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [selectedCountryCode, setSelectedCountryCode] = useState('+996')
-  const [regPhone, setRegPhone] = useState('')
   const [regBikeModel, setRegBikeModel] = useState('Горный (MTB / Cross-Country)')
 
   const [username, setUsername] = useState(() => {
@@ -1245,7 +1454,7 @@ function App() {
         const u = JSON.parse(saved)
         return u.name || 'Велосипедист'
       }
-    } catch {}
+    } catch { }
     return 'Велосипедист'
   })
   const [editName, setEditName] = useState('Велосипедист')
@@ -1271,7 +1480,7 @@ function App() {
       try {
         const local = localStorage.getItem('veloquest_saved_routes_' + (currentUser?.id || 'guest'))
         if (local) setSavedRoutes(JSON.parse(local))
-      } catch {}
+      } catch { }
     }
 
     loadUserRoutes()
@@ -1304,7 +1513,97 @@ function App() {
 
   const [newPost, setNewPost] = useState('')
 
-  // Автоматический расчёт умного веломаршрута с идеальным наложением на велодорожки
+  // Вспомогательная функция расчета одного участка маршрута (по велодорожкам или тротуарам)
+  async function calculateLeg(pFrom, pTo) {
+    const bikeResult = findBikeLaneWaypoints(pFrom, pTo)
+
+    if (bikeResult.bikePoints && bikeResult.bikePoints.length > 0) {
+      const entryPoint = bikeResult.bikePoints[0].coord
+      const exitPoint = bikeResult.bikePoints[bikeResult.bikePoints.length - 1].coord
+
+      // 1. Подъезд от старта к началу велодорожки (по тротуару)
+      let approachCoords = [pFrom]
+      const distToEntry = calculateDistance(pFrom, entryPoint)
+      if (distToEntry > 0.04) {
+        try {
+          const appUrl = `https://router.project-osrm.org/route/v1/bicycle/${pFrom[1]},${pFrom[0]};${entryPoint[1]},${entryPoint[0]}?overview=full&geometries=geojson`
+          const res = await fetch(appUrl)
+          if (res.ok) {
+            const data = await res.json()
+            if (data.routes && data.routes[0]) {
+              approachCoords = data.routes[0].geometry.coordinates.map(([lon, lat]) => [lat, lon])
+            }
+          }
+        } catch (e) {
+          approachCoords = [pFrom, entryPoint]
+        }
+      }
+
+      // 2. Съезд от конца велодорожки к финишу (по тротуару)
+      let exitCoords = [pTo]
+      const distFromExit = calculateDistance(exitPoint, pTo)
+      if (distFromExit > 0.04) {
+        try {
+          const exitUrl = `https://router.project-osrm.org/route/v1/bicycle/${exitPoint[1]},${exitPoint[0]};${pTo[1]},${pTo[0]}?overview=full&geometries=geojson`
+          const res = await fetch(exitUrl)
+          if (res.ok) {
+            const data = await res.json()
+            if (data.routes && data.routes[0]) {
+              exitCoords = data.routes[0].geometry.coordinates.map(([lon, lat]) => [lat, lon])
+            }
+          }
+        } catch (e) {
+          exitCoords = [exitPoint, pTo]
+        }
+      }
+
+      // 3. Точные координаты велодорожек (идеальное наложение точка-в-точку на зелёную линию)
+      const exactBikeCoords = bikeResult.bikePoints.map(p => p.coord)
+      const merged = [...approachCoords, ...exactBikeCoords, ...exitCoords]
+      const cleanCoords = []
+      for (const pt of merged) {
+        if (cleanCoords.length === 0) {
+          cleanCoords.push(pt)
+        } else {
+          const last = cleanCoords[cleanCoords.length - 1]
+          if (calculateDistance(last, pt) > 0.003) {
+            cleanCoords.push(pt)
+          }
+        }
+      }
+
+      const steps = buildBikeRouteSteps(pFrom, pTo, bikeResult.bikePoints)
+      return {
+        coords: cleanCoords,
+        steps,
+        usedLanes: bikeResult.usedLanes || [],
+        bikeLaneDist: parseFloat(bikeResult.bikeLaneDist || 0),
+        summary: (bikeResult.usedLanes || []).join(' → ')
+      }
+    } else {
+      // Маршрут по тротуарам через OSRM
+      const url = `https://router.project-osrm.org/route/v1/bicycle/${pFrom[1]},${pFrom[0]};${pTo[1]},${pTo[0]}?overview=full&geometries=geojson&steps=true`
+      const res = await fetch(url)
+      if (!res.ok) throw new Error('Ошибка OSRM')
+      const data = await res.json()
+      if (!data.routes || data.routes.length === 0) throw new Error('Маршрут не найден')
+
+      const route = data.routes[0]
+      const coords = route.geometry.coordinates.map(([lon, lat]) => [lat, lon])
+      const steps = route.legs ? route.legs.flatMap(l => l.steps || []) : []
+      const summary = route.legs ? route.legs.map(l => l.summary).filter(Boolean).join(', ') : ''
+
+      return {
+        coords,
+        steps,
+        usedLanes: [],
+        bikeLaneDist: 0,
+        summary
+      }
+    }
+  }
+
+  // Автоматический расчёт умного веломаршрута (поддержка 2 или 3 точек)
   useEffect(() => {
     if (!startPoint || !finishPoint) {
       setRouteCoordinates([])
@@ -1324,176 +1623,103 @@ function App() {
 
     async function calculateSafeRoute() {
       try {
-        const bikeResult = findBikeLaneWaypoints(startPoint, finishPoint)
+        let cleanCoords = []
+        let allSteps = []
+        let usedLanes = []
+        let bikeLaneDistNum = 0
+        let summary = ''
 
-        if (bikeResult.bikePoints && bikeResult.bikePoints.length > 0) {
-          const entryPoint = bikeResult.bikePoints[0].coord
-          const exitPoint = bikeResult.bikePoints[bikeResult.bikePoints.length - 1].coord
+        if (midPoint) {
+          // Расчёт маршрута из 3 точек: A -> Б -> В
+          const leg1 = await calculateLeg(startPoint, midPoint)
+          const leg2 = await calculateLeg(midPoint, finishPoint)
 
-          // 1. Подъезд от точки старта к началу велодорожки (по тротуару)
-          let approachCoords = [startPoint]
-          const distToEntry = calculateDistance(startPoint, entryPoint)
-          if (distToEntry > 0.04) {
-            try {
-              const appUrl = `https://router.project-osrm.org/route/v1/bicycle/${startPoint[1]},${startPoint[0]};${entryPoint[1]},${entryPoint[0]}?overview=full&geometries=geojson`
-              const res = await fetch(appUrl)
-              if (res.ok) {
-                const data = await res.json()
-                if (data.routes && data.routes[0]) {
-                  approachCoords = data.routes[0].geometry.coordinates.map(([lon, lat]) => [lat, lon])
-                }
-              }
-            } catch (e) {
-              approachCoords = [startPoint, entryPoint]
-            }
+          cleanCoords = [...leg1.coords, ...leg2.coords.slice(1)]
+
+          const leg1StepsWithoutArrival = leg1.steps.filter(s => s.maneuver?.type !== 'arrive')
+          const transitStep = {
+            instruction: 'Промежуточная точка (Б): продолжение движения к финишу (В)',
+            name: 'Точка Б',
+            distance: 0,
+            maneuver: { type: 'continue', modifier: 'straight' },
+            isBike: false
           }
+          allSteps = [...leg1StepsWithoutArrival, transitStep, ...leg2.steps]
 
-          // 2. Съезд от конца велодорожки к финишу (по тротуару)
-          let exitCoords = [finishPoint]
-          const distFromExit = calculateDistance(exitPoint, finishPoint)
-          if (distFromExit > 0.04) {
-            try {
-              const exitUrl = `https://router.project-osrm.org/route/v1/bicycle/${exitPoint[1]},${exitPoint[0]};${finishPoint[1]},${finishPoint[0]}?overview=full&geometries=geojson`
-              const res = await fetch(exitUrl)
-              if (res.ok) {
-                const data = await res.json()
-                if (data.routes && data.routes[0]) {
-                  exitCoords = data.routes[0].geometry.coordinates.map(([lon, lat]) => [lat, lon])
-                }
-              }
-            } catch (e) {
-              exitCoords = [exitPoint, finishPoint]
-            }
-          }
-
-          // 3. Точные координаты велодорожек (идеальное наложение точка-в-точку на зелёную линию)
-          const exactBikeCoords = bikeResult.bikePoints.map(p => p.coord)
-
-          // Сшиваем непрерывный маршрут
-          const merged = [...approachCoords, ...exactBikeCoords, ...exitCoords]
-          const cleanCoords = []
-          for (const pt of merged) {
-            if (cleanCoords.length === 0) {
-              cleanCoords.push(pt)
-            } else {
-              const last = cleanCoords[cleanCoords.length - 1]
-              if (calculateDistance(last, pt) > 0.003) {
-                cleanCoords.push(pt)
-              }
-            }
-          }
-
-          // Расчет полной дистанции
-          let totalDist = 0
-          for (let i = 0; i < cleanCoords.length - 1; i++) {
-            totalDist += calculateDistance(cleanCoords[i], cleanCoords[i + 1])
-          }
-          const distKm = totalDist.toFixed(2)
-          const durMin = Math.max(1, Math.ceil((totalDist / 15) * 60))
-
-          const steps = buildBikeRouteSteps(startPoint, finishPoint, bikeResult.bikePoints)
-          const summary = bikeResult.usedLanes.join(' → ')
-
-          // Расчет высотного профиля и сегментов подъемов/спусков
-          const elevData = await fetchElevationData(cleanCoords)
-
-          // Обогащаем шаги данными об уклоне и перепаде высоты
-          const enrichedSteps = steps.map(step => {
-            const stepCoord = step.maneuver?.location ? [step.maneuver.location[1], step.maneuver.location[0]] : null
-            if (!stepCoord || elevData.profile.length === 0) return step
-
-            // Ищем ближайшую точку в профиле высот
-            let nearest = elevData.profile[0]
-            let minDist = Infinity
-            for (const pt of elevData.profile) {
-              const d = calculateDistance(stepCoord, pt.coord)
-              if (d < minDist) {
-                minDist = d
-                nearest = pt
-              }
-            }
-
-            return {
-              ...step,
-              elevation: nearest.elev,
-              grade: nearest.grade,
-              streetName: nearest.street
-            }
-          })
-
-          if (isCancelled) return
-          setRouteCoordinates(cleanCoords)
-          setRouteDistance(distKm)
-          setRouteDuration(durMin)
-          setRouteSteps(enrichedSteps)
-          setRouteSummary(summary)
-          setUsedBikeLanes(bikeResult.usedLanes)
-          setBikeLaneDistance(bikeResult.bikeLaneDist)
-          setRouteElevation(elevData)
-          setRouteLoading(false)
+          usedLanes = Array.from(new Set([...leg1.usedLanes, ...leg2.usedLanes]))
+          bikeLaneDistNum = leg1.bikeLaneDist + leg2.bikeLaneDist
+          summary = usedLanes.length > 0
+            ? usedLanes.join(' → ')
+            : (leg1.summary && leg2.summary ? `${leg1.summary} → ${leg2.summary}` : 'Маршрут через точку Б')
         } else {
-          // Если велодорожек нет на пути — расчет по тротуарам через OSRM
-          const url = `https://router.project-osrm.org/route/v1/bicycle/${startPoint[1]},${startPoint[0]};${finishPoint[1]},${finishPoint[0]}?overview=full&geometries=geojson&steps=true`
-          const res = await fetch(url)
-          if (!res.ok) throw new Error('Ошибка')
-          const data = await res.json()
-          if (!data.routes || data.routes.length === 0) throw new Error('Маршрут не найден')
-
-          const route = data.routes[0]
-          const coords = route.geometry.coordinates.map(([lon, lat]) => [lat, lon])
-          const distKm = (route.distance / 1000).toFixed(2)
-          const durMin = Math.max(1, Math.ceil(route.duration / 60))
-          const steps = route.legs ? route.legs.flatMap(l => l.steps || []) : []
-          const summary = route.legs ? route.legs.map(l => l.summary).filter(Boolean).join(', ') : ''
-
-          // Расчет высотного профиля и сегментов для тротуарного маршрута
-          const elevData = await fetchElevationData(coords)
-
-          const enrichedSteps = steps.map(step => {
-            const stepCoord = step.maneuver?.location ? [step.maneuver.location[1], step.maneuver.location[0]] : null
-            if (!stepCoord || elevData.profile.length === 0) return step
-
-            let nearest = elevData.profile[0]
-            let minDist = Infinity
-            for (const pt of elevData.profile) {
-              const d = calculateDistance(stepCoord, pt.coord)
-              if (d < minDist) {
-                minDist = d
-                nearest = pt
-              }
-            }
-
-            return {
-              ...step,
-              elevation: nearest.elev,
-              grade: nearest.grade,
-              streetName: nearest.street
-            }
-          })
-
-          if (isCancelled) return
-          setRouteCoordinates(coords)
-          setRouteDistance(distKm)
-          setRouteDuration(durMin)
-          setRouteSteps(enrichedSteps)
-          setRouteSummary(summary)
-          setUsedBikeLanes([])
-          setBikeLaneDistance(0)
-          setRouteElevation(elevData)
-          setRouteLoading(false)
+          // Расчёт классического маршрута из 2 точек: A -> Б
+          const leg = await calculateLeg(startPoint, finishPoint)
+          cleanCoords = leg.coords
+          allSteps = leg.steps
+          usedLanes = leg.usedLanes
+          bikeLaneDistNum = leg.bikeLaneDist
+          summary = leg.summary
         }
+
+        // Расчет полной дистанции
+        let totalDist = 0
+        for (let i = 0; i < cleanCoords.length - 1; i++) {
+          totalDist += calculateDistance(cleanCoords[i], cleanCoords[i + 1])
+        }
+        const distKm = totalDist.toFixed(2)
+        const durMin = Math.max(1, Math.ceil((totalDist / 15) * 60))
+
+        // Высотный профиль маршрута
+        const elevData = await fetchElevationData(cleanCoords)
+
+        // Обогащаем шаги данными об уклоне и высоте
+        const enrichedSteps = allSteps.map(step => {
+          const stepCoord = step.maneuver?.location ? [step.maneuver.location[1], step.maneuver.location[0]] : null
+          if (!stepCoord || elevData.profile.length === 0) return step
+
+          let nearest = elevData.profile[0]
+          let minDist = Infinity
+          for (const pt of elevData.profile) {
+            const d = calculateDistance(stepCoord, pt.coord)
+            if (d < minDist) {
+              minDist = d
+              nearest = pt
+            }
+          }
+
+          return {
+            ...step,
+            elevation: nearest.elev,
+            grade: nearest.grade,
+            streetName: nearest.street
+          }
+        })
+
+        if (isCancelled) return
+        setRouteCoordinates(cleanCoords)
+        setRouteDistance(distKm)
+        setRouteDuration(durMin)
+        setRouteSteps(enrichedSteps)
+        setRouteSummary(summary)
+        setUsedBikeLanes(usedLanes)
+        setBikeLaneDistance(bikeLaneDistNum > 0 ? bikeLaneDistNum.toFixed(1) : 0)
+        setRouteElevation(elevData)
+        setRouteLoading(false)
       } catch (err) {
         if (isCancelled) return
-        const directDist = calculateDistance(startPoint, finishPoint)
+        const pts = midPoint ? [startPoint, midPoint, finishPoint] : [startPoint, finishPoint]
+        let directDist = 0
+        for (let i = 0; i < pts.length - 1; i++) {
+          directDist += calculateDistance(pts[i], pts[i + 1])
+        }
         const directTime = Math.max(1, Math.ceil((directDist / 14) * 60))
-        const directCoords = [startPoint, finishPoint]
-        const fallbackElev = await fetchElevationData(directCoords)
+        const fallbackElev = await fetchElevationData(pts)
 
-        setRouteCoordinates(directCoords)
+        setRouteCoordinates(pts)
         setRouteDistance(directDist.toFixed(2))
         setRouteDuration(directTime)
         setRouteSteps([])
-        setRouteSummary('Прямой ориентир')
+        setRouteSummary(midPoint ? 'Прямой ориентир (3 точки)' : 'Прямой ориентир')
         setUsedBikeLanes([])
         setBikeLaneDistance(0)
         setRouteElevation(fallbackElev)
@@ -1507,7 +1733,7 @@ function App() {
     return () => {
       isCancelled = true
     }
-  }, [startPoint, finishPoint])
+  }, [startPoint, midPoint, finishPoint])
 
   const [menuOpen, setMenuOpen] = useState(false)
   const [speed, setSpeed] = useState(0)
@@ -1556,13 +1782,35 @@ function App() {
   }
 
   function choosePoint(coords) {
+    // 1. Если включен режим выбора 3-й точки (Финиш В):
+    if (isSelectingThirdPoint) {
+      setFinishPoint(coords)
+      setIsSelectingThirdPoint(false)
+      return
+    }
+
+    // 2. Если точки А нет, или маршрут уже был ранее полностью построен:
     if (!startPoint || (startPoint && finishPoint)) {
       setStartPoint(coords)
+      setPendingSecondPoint(null)
+      setMidPoint(null)
       setFinishPoint(null)
+      setIsSelectingThirdPoint(false)
       setRouteCoordinates([])
       setRouteSteps([])
-    } else {
-      setFinishPoint(coords)
+      return
+    }
+
+    // 3. Если точка А выбрана, но вторая точка ещё не зафиксирована:
+    if (startPoint && !pendingSecondPoint && !finishPoint) {
+      setPendingSecondPoint(coords)
+      return
+    }
+
+    // 4. Если повторный клик при ожидании выбора действия над 2 точками:
+    if (startPoint && pendingSecondPoint) {
+      setPendingSecondPoint(coords)
+      return
     }
   }
 
@@ -1573,14 +1821,20 @@ function App() {
     }
 
     setStartPoint(currentLocation)
+    setPendingSecondPoint(null)
+    setMidPoint(null)
     setFinishPoint(null)
+    setIsSelectingThirdPoint(false)
     setRouteCoordinates([])
     setRouteSteps([])
   }
 
   function clearRoute() {
     setStartPoint(null)
+    setPendingSecondPoint(null)
+    setMidPoint(null)
     setFinishPoint(null)
+    setIsSelectingThirdPoint(false)
     setRouteCoordinates([])
     setRouteDistance(0)
     setRouteDuration(0)
@@ -1613,6 +1867,7 @@ function App() {
       id: Date.now(),
       userId: currentUser?.id || 'guest',
       start: [...startPoint],
+      mid: midPoint ? [...midPoint] : null,
       finish: [...finishPoint],
       distance: routeDistance,
       time: routeDuration,
@@ -1642,7 +1897,7 @@ function App() {
       const next = [route, ...previous]
       try {
         localStorage.setItem('veloquest_saved_routes_' + (currentUser?.id || 'guest'), JSON.stringify(next))
-      } catch {}
+      } catch { }
       return next
     })
   }
@@ -1660,14 +1915,17 @@ function App() {
       const filtered = prev.filter(r => r.id !== routeId)
       try {
         localStorage.setItem('veloquest_saved_routes_' + (currentUser?.id || 'guest'), JSON.stringify(filtered))
-      } catch {}
+      } catch { }
       return filtered
     })
   }
 
   function openSavedRoute(route) {
     setStartPoint(route.start)
+    setMidPoint(route.mid || null)
     setFinishPoint(route.finish)
+    setPendingSecondPoint(null)
+    setIsSelectingThirdPoint(false)
     if (route.coordinates) setRouteCoordinates(route.coordinates)
     if (route.distance) setRouteDistance(route.distance)
     if (route.time) setRouteDuration(route.time)
@@ -1731,7 +1989,7 @@ function App() {
           setUsername(updatedUser.name)
           try {
             localStorage.setItem('veloquest_user', JSON.stringify(updatedUser))
-          } catch {}
+          } catch { }
           setProfileSavedMsg('Данные аккаунта обновлены в базе SQLite на компьютере! 💾')
           setTimeout(() => setProfileSavedMsg(''), 3000)
           return
@@ -1749,7 +2007,7 @@ function App() {
     setUsername(editName.trim())
     try {
       localStorage.setItem('veloquest_user', JSON.stringify(updated))
-    } catch {}
+    } catch { }
 
     setProfileSavedMsg('Данные профиля успешно сохранены!')
     setTimeout(() => setProfileSavedMsg(''), 3000)
@@ -1774,16 +2032,13 @@ function App() {
       return
     }
 
-    // Формируем полный номер телефона со страной
-    const fullPhone = regPhone.trim() ? `${selectedCountryCode} ${regPhone.trim()}` : ''
-
     // Сохранение в базу данных SQLite на компьютере через API
     try {
       const userFromDb = await apiRegister({
         name: regName.trim(),
         email: regEmail.trim(),
         password: regPassword,
-        phone: fullPhone,
+        phone: '',
         bikeModel: regBikeModel.trim()
       })
 
@@ -1846,7 +2101,7 @@ function App() {
     setEditName('Велосипедист')
     try {
       localStorage.removeItem('veloquest_user')
-    } catch {}
+    } catch { }
     setAuthMode('register')
     setAuthSuccess('')
     setAuthError('')
@@ -1883,7 +2138,7 @@ function App() {
           })
         }
       },
-      () => {},
+      () => { },
       { enableHighAccuracy: true, maximumAge: 0 }
     )
     setWatchId(id)
@@ -1997,163 +2252,105 @@ function App() {
               <div className="map-tools">
 
                 <section className="map-panel">
-                  <h3><Locate size={14} /> Моё местоположение</h3>
+                  {/* Верхняя компактная панель управления: фильтры и геолокация */}
+                  <div className="map-panel-compact-header">
+                    <button
+                      type="button"
+                      className="filter-modal-trigger-btn"
+                      onClick={() => setShowFiltersModal(true)}
+                    >
+                      <SlidersHorizontal size={14} />
+                      <span>Слои и фильтры</span>
+                      <span className="filter-count-badge">
+                        {Object.values(filters).filter(Boolean).length}
+                      </span>
+                    </button>
 
-                  <button
-                    className="green-button"
-                    onClick={locateMe}
-                    disabled={locating}
-                  >
-                    <Locate size={14} />
-                    {locating ? 'Определяем...' : 'Найти меня'}
-                  </button>
+                    <button
+                      type="button"
+                      className="locate-compact-btn"
+                      onClick={locateMe}
+                      disabled={locating}
+                      title="Определить моё местоположение"
+                    >
+                      <Locate size={14} />
+                      <span>{locating ? 'Ищем...' : 'Где я'}</span>
+                    </button>
+                  </div>
 
                   {locationError && (
                     <p className="location-error">{locationError}</p>
                   )}
 
                   {currentLocation && (
-                    <p className="map-note">
-                      <span style={{ color: '#00e676' }}>●</span> Местоположение определено
-                    </p>
+                    <div className="location-detected-pill">
+                      <span className="dot-green">●</span> Вы на карте
+                    </div>
                   )}
 
-                  <hr />
+                  <div className="map-quick-actions">
+                    <button
+                      type="button"
+                      className="grey-button"
+                      style={{ flex: 1, margin: 0, padding: '7px 10px', fontSize: '12px' }}
+                      onClick={useMyLocationAsStart}
+                    >
+                      <Locate size={13} /> Моё место как А
+                    </button>
 
-                  <h3>Фильтры карты</h3>
-
-                  <label className="bikelane-filter-label">
-                    <input
-                      type="checkbox"
-                      checked={filters.bikelanes}
-                      onChange={() => toggleFilter('bikelanes')}
-                    />
-                    <span className="bikelane-filter-badge">
-                      <Bike size={14} />
-                    </span>
-                    <span className="bikelane-filter-text">
-                      <strong>Велодорожки Бишкека</strong>
-                      <small>~33.5 км сети дорожек</small>
-                    </span>
-                  </label>
-
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={filters.park}
-                      onChange={() => toggleFilter('park')}
-                    />
-                    <TreePine size={14} /> Парки
-                  </label>
-
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={filters.place}
-                      onChange={() => toggleFilter('place')}
-                    />
-                    <MapPin size={14} /> Интересные места
-                  </label>
-
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={filters.bike}
-                      onChange={() => toggleFilter('bike')}
-                    />
-                    <Bike size={14} /> Велоточки
-                  </label>
-
-                  <label>
-                    <input
-                      type="checkbox"
-                      checked={filters.danger}
-                      onChange={() => toggleFilter('danger')}
-                    />
-                    <AlertTriangle size={14} /> Опасные участки
-                  </label>
-
-                  <hr />
-
-                  <h3><Navigation size={14} /> Веломаршрутизация</h3>
-
-                  {/* Безопасная веломаршрутизация без автодорог */}
-                  <div className="safe-bike-banner">
-                    <div className="safe-bike-banner-icon">
-                      <ShieldCheck size={18} />
-                    </div>
-                    <div className="safe-bike-banner-text">
-                      <strong>Только велодорожки и тротуары</strong>
-                      <small>Автодороги с машинами полностью исключены</small>
-                    </div>
+                    {(startPoint || finishPoint || pendingSecondPoint) && (
+                      <button
+                        type="button"
+                        className="grey-button reset-pill-btn"
+                        style={{ flex: 1, margin: 0, padding: '7px 10px', fontSize: '12px' }}
+                        onClick={clearRoute}
+                      >
+                        <Trash2 size={13} /> Сбросить
+                      </button>
+                    )}
                   </div>
 
-                  <div className="point-line">
-                    <b>A</b>
-                    {startPoint
-                      ? `${startPoint[0].toFixed(4)}, ${startPoint[1].toFixed(4)}`
-                      : 'Нажми на карту для точки А'}
-                  </div>
+                  {/* Кнопка добавления или удаления 3-й точки при готовом маршруте */}
+                  {finishPoint && !midPoint && (
+                    <button
+                      type="button"
+                      className="grey-button"
+                      style={{ marginTop: '8px', border: '1.5px dashed #3b82f6', color: '#2563eb', fontWeight: 700 }}
+                      onClick={() => {
+                        setMidPoint(finishPoint)
+                        setFinishPoint(null)
+                        setIsSelectingThirdPoint(true)
+                      }}
+                    >
+                      <Plus size={14} /> + Добавить 3-ю точку в маршрут
+                    </button>
+                  )}
 
-                  <div className="point-line">
-                    <b className="finish-label">Б</b>
-                    {finishPoint
-                      ? `${finishPoint[0].toFixed(4)}, ${finishPoint[1].toFixed(4)}`
-                      : 'Выбери точку Б на карте'}
-                  </div>
-
-                  <button
-                    className="grey-button"
-                    onClick={useMyLocationAsStart}
-                  >
-                    <Locate size={13} /> Моё место как А
-                  </button>
-
-                  <button
-                    className="grey-button"
-                    onClick={clearRoute}
-                  >
-                    <Trash2 size={13} /> Очистить маршрут
-                  </button>
+                  {finishPoint && midPoint && (
+                    <button
+                      type="button"
+                      className="grey-button"
+                      style={{ marginTop: '8px', color: '#64748b' }}
+                      onClick={() => {
+                        setFinishPoint(midPoint)
+                        setMidPoint(null)
+                      }}
+                    >
+                      <Trash2 size={13} /> Убрать 3-ю точку (оставить 2)
+                    </button>
+                  )}
 
                   {/* Индикатор загрузки умного маршрута */}
                   {routeLoading && (
                     <div className="route-loading-box">
                       <Loader2 size={16} className="spin-icon" />
-                      <span>Прокладываем умный путь по улицам...</span>
+                      <span>Прокладываем маршрут...</span>
                     </div>
                   )}
 
                   {/* Результат умного маршрута */}
                   {finishPoint && !routeLoading && routeDistance > 0 && (
                     <div className="route-result">
-                      <div className={`route-badge ${usedBikeLanes.length > 0 ? 'bikelane-active' : ''}`}>
-                        {usedBikeLanes.length > 0 ? (
-                          <>
-                            <Bike size={14} />
-                            <span>По велодорожкам (~{bikeLaneDistance} км сети)</span>
-                          </>
-                        ) : (
-                          <>
-                            <Zap size={13} />
-                            <span>По реальным улицам города</span>
-                          </>
-                        )}
-                      </div>
-
-                      {usedBikeLanes.length > 0 && (
-                        <div className="bikelane-used-box">
-                          <span className="bikelane-used-title">Используемые велодорожки:</span>
-                          <div className="bikelane-tags">
-                            {usedBikeLanes.map(name => (
-                              <span key={name} className="bikelane-tag">
-                                <Bike size={12} /> {name}
-                              </span>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
                       <div className="route-metrics">
                         <div>
                           <span className="route-metric-label">Расстояние</span>
@@ -2177,131 +2374,8 @@ function App() {
                         )}
                       </div>
 
-                      {/* Интерактивный график высоты маршрута */}
-                      {routeElevation && routeElevation.profile && routeElevation.profile.length > 1 && (
-                        <ElevationProfileChart
-                          elevation={routeElevation}
-                          hoveredPoint={hoveredProfilePoint}
-                          onHoverPoint={setHoveredProfilePoint}
-                        />
-                      )}
-
-                      {/* Список: где именно происходят подъёмы и спуски */}
-                      {routeElevation && routeElevation.segments && routeElevation.segments.length > 0 && (
-                        <div className="elevation-segments-box">
-                          <div className="segments-box-header">
-                            <span className="segments-box-title">
-                              <Mountain size={14} /> Где происходят подъёмы и спуски:
-                            </span>
-                            <span className="segments-box-sub">
-                              {routeElevation.segments.filter(s => s.type === 'climb').length} подъемов · {routeElevation.segments.filter(s => s.type === 'descent').length} спусков
-                            </span>
-                          </div>
-
-                          <div className="elevation-segments-list">
-                            {routeElevation.segments.map((seg, sIdx) => {
-                              const isSelected = highlightedSegment && highlightedSegment.street === seg.street && highlightedSegment.startKm === seg.startKm
-                              const isClimb = seg.type === 'climb'
-                              const isDescent = seg.type === 'descent'
-
-                              return (
-                                <div
-                                  key={sIdx}
-                                  className={`elev-seg-card ${seg.type} ${isSelected ? 'selected' : ''}`}
-                                  onClick={() => {
-                                    if (isSelected) {
-                                      setHighlightedSegment(null)
-                                    } else {
-                                      setHighlightedSegment(seg)
-                                    }
-                                  }}
-                                  title="Нажмите, чтобы подсветить участок на карте"
-                                >
-                                  <div className="elev-seg-left">
-                                    <div className={`elev-seg-icon ${seg.type}`}>
-                                      {isClimb && <TrendingUp size={16} />}
-                                      {isDescent && <TrendingDown size={16} />}
-                                      {!isClimb && !isDescent && <Activity size={16} />}
-                                    </div>
-                                    <div className="elev-seg-info">
-                                      <div className="elev-seg-name-row">
-                                        <strong className="elev-seg-street">{seg.street}</strong>
-                                        <span className={`elev-seg-type-badge ${seg.type}`}>
-                                          {isClimb ? 'Подъём' : isDescent ? 'Спуск' : 'Равнина'}
-                                        </span>
-                                      </div>
-                                      <div className="elev-seg-meta">
-                                        <span>км {seg.startKm} → {seg.endKm} ({seg.lengthKm} км)</span>
-                                        <span>· {seg.startElev} м → {seg.endElev} м</span>
-                                      </div>
-                                    </div>
-                                  </div>
-
-                                  <div className="elev-seg-right">
-                                    <div className={`elev-seg-diff ${seg.type}`}>
-                                      {seg.diff > 0 ? `+${seg.diff} м` : `${seg.diff} м`}
-                                    </div>
-                                    <div className="elev-seg-grade">
-                                      {seg.grade > 0 ? `+${seg.grade}%` : `${seg.grade}%`}
-                                    </div>
-                                  </div>
-                                </div>
-                              )
-                            })}
-                          </div>
-                          {highlightedSegment && (
-                            <button
-                              type="button"
-                              className="clear-highlight-btn"
-                              onClick={() => setHighlightedSegment(null)}
-                            >
-                              Снять подсветку участка ({highlightedSegment.street})
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {routeSummary && (
-                        <p className="route-summary-text">
-                          <strong>Маршрут:</strong> через {routeSummary}
-                        </p>
-                      )}
-
                       {routeError && (
                         <p className="route-error-text">{routeError}</p>
-                      )}
-
-                      {routeSteps.length > 0 && (
-                        <div className="route-steps-section">
-                          <button
-                            type="button"
-                            className="steps-toggle-btn"
-                            onClick={() => setShowSteps(prev => !prev)}
-                          >
-                            <ListOrdered size={14} />
-                            <span>{showSteps ? 'Скрыть пошаговый лист' : `Пошаговый маршрут (${routeSteps.length} шагов)`}</span>
-                          </button>
-
-                          {showSteps && (
-                            <div className="steps-list">
-                              {routeSteps.map((step, idx) => (
-                                <div className="step-card" key={idx}>
-                                  <div className="step-card-left">
-                                    {renderStepIcon(step)}
-                                  </div>
-                                  <div className="step-card-content">
-                                    <p className="step-instruction">{formatStepInstruction(step)}</p>
-                                    <span className="step-dist">
-                                      {step.distance >= 1000
-                                        ? `${(step.distance / 1000).toFixed(1)} км`
-                                        : `${Math.round(step.distance)} м`}
-                                    </span>
-                                  </div>
-                                </div>
-                              ))}
-                            </div>
-                          )}
-                        </div>
                       )}
 
                       <button
@@ -2319,13 +2393,85 @@ function App() {
                       </button>
                     </div>
                   )}
-
-                  <p className="map-note">
-                    Нажми на карту сначала для точки А, затем для точки Б. Маршрут автоматически проложится по улицам и велодорогам!
-                  </p>
                 </section>
 
-                <div className="real-map">
+                <div className="real-map" style={{ position: 'relative' }}>
+                  {/* Плавающая кнопка фильтров прямо на карте */}
+                  <button
+                    type="button"
+                    className="map-layer-fab"
+                    onClick={() => setShowFiltersModal(true)}
+                    title="Слои и фильтры карты"
+                  >
+                    <SlidersHorizontal size={16} />
+                    <span>Слои</span>
+                  </button>
+
+                  {/* Плавающий блок выбора из 3 кнопок прямо на карте при выборе 2 точек */}
+                  {pendingSecondPoint && !finishPoint && (
+                    <div className="two-points-floating-panel">
+                      <div className="two-points-title">
+                        <span>🎯 Выбрано 2 точки на карте</span>
+                        <small>Выберите действие:</small>
+                      </div>
+                      <div className="two-points-actions">
+                        <button
+                          type="button"
+                          className="btn-action btn-build"
+                          onClick={() => {
+                            setFinishPoint(pendingSecondPoint)
+                            setPendingSecondPoint(null)
+                            setMidPoint(null)
+                          }}
+                        >
+                          <Route size={15} /> Сделать маршрут (2 точки)
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-action btn-add-third"
+                          onClick={() => {
+                            setMidPoint(pendingSecondPoint)
+                            setPendingSecondPoint(null)
+                            setIsSelectingThirdPoint(true)
+                          }}
+                        >
+                          <Plus size={15} /> Выбрать 3-ю точку
+                        </button>
+                        <button
+                          type="button"
+                          className="btn-action btn-reset"
+                          onClick={clearRoute}
+                        >
+                          <Trash2 size={15} /> Сбросить
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Плавающий баннер ожидания клика 3-й точки */}
+                  {isSelectingThirdPoint && (
+                    <div className="picking-third-banner">
+                      <MapPin size={16} />
+                      <span style={{ fontSize: '12px', fontWeight: 700 }}>
+                        Кликните на карту, чтобы поставить 3-ю точку (Финиш В)
+                      </span>
+                      <button
+                        type="button"
+                        className="btn-action btn-reset"
+                        style={{ padding: '4px 10px', fontSize: '11px' }}
+                        onClick={() => {
+                          setIsSelectingThirdPoint(false)
+                          if (midPoint) {
+                            setFinishPoint(midPoint)
+                            setMidPoint(null)
+                          }
+                        }}
+                      >
+                        Отмена
+                      </button>
+                    </div>
+                  )}
+
                   <MapContainer
                     center={BISHKEK}
                     zoom={13}
@@ -2346,12 +2492,98 @@ function App() {
                         <Marker
                           key={place.id}
                           position={place.position}
-                          icon={makeIcon(place.type)}
+                          icon={makeIcon(place.type, place.icon)}
                         >
                           <Popup>
-                            <strong>{place.name}</strong>
-                            <br />
-                            {place.description}
+                            <div style={{ minWidth: '180px', maxWidth: '240px' }}>
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '4px' }}>
+                                <span style={{ fontSize: '15px' }}>{place.icon || markerIcons[place.type] || '📍'}</span>
+                                <strong style={{ fontSize: '13px', lineHeight: 1.25, color: '#0f172a' }}>{place.name}</strong>
+                              </div>
+                              {place.type === 'danger' && (
+                                <div style={{ display: 'inline-block', background: '#fee2e2', color: '#b91c1c', fontSize: '10px', fontWeight: 800, padding: '2px 6px', borderRadius: '4px', marginBottom: '6px', letterSpacing: '0.3px' }}>
+                                  ⚠️ ЗОНА ПОВЫШЕННОЙ ОПАСНОСТИ
+                                </div>
+                              )}
+                              {place.type === 'park' && (
+                                <div style={{ display: 'inline-block', background: '#dcfce7', color: '#15803d', fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', marginBottom: '6px' }}>
+                                  🌳 ЗОНА ДЛЯ КАТАНИЯ
+                                </div>
+                              )}
+                              {place.type === 'bike' && (
+                                <div style={{ display: 'inline-block', background: '#fef3c7', color: '#b45309', fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', marginBottom: '6px' }}>
+                                  🚲 ВЕЛОСЕРВИС / ПИТ-СТОП
+                                </div>
+                              )}
+                              {place.type === 'flag' && (
+                                <div style={{ display: 'inline-block', background: '#fee2e2', color: '#dc2626', fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', marginBottom: '6px' }}>
+                                  🇰🇬 ДОСТОПРИМЕЧАТЕЛЬНОСТЬ
+                                </div>
+                              )}
+                              {place.type === 'place' && (
+                                <div style={{ display: 'inline-block', background: '#e0e7ff', color: '#4338ca', fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', marginBottom: '6px' }}>
+                                  📍 ЛОКАЦИЯ
+                                </div>
+                              )}
+                              <div style={{ fontSize: '11px', color: '#475569', lineHeight: 1.45, marginBottom: '8px' }}>
+                                {place.description}
+                              </div>
+                              <div style={{ display: 'flex', gap: '6px' }}>
+                                <button
+                                  type="button"
+                                  style={{
+                                    flex: 1,
+                                    padding: '5px 8px',
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    borderRadius: '6px',
+                                    border: 'none',
+                                    background: '#10b981',
+                                    color: '#ffffff',
+                                    cursor: 'pointer'
+                                  }}
+                                  onClick={() => {
+                                    setStartPoint(place.position)
+                                    setPendingSecondPoint(null)
+                                    setMidPoint(null)
+                                    setFinishPoint(null)
+                                    setIsSelectingThirdPoint(false)
+                                    setRouteCoordinates([])
+                                    setRouteSteps([])
+                                  }}
+                                >
+                                  Старт (А)
+                                </button>
+                                <button
+                                  type="button"
+                                  style={{
+                                    flex: 1,
+                                    padding: '5px 8px',
+                                    fontSize: '11px',
+                                    fontWeight: 700,
+                                    borderRadius: '6px',
+                                    border: 'none',
+                                    background: '#ec4899',
+                                    color: '#ffffff',
+                                    cursor: 'pointer'
+                                  }}
+                                  onClick={() => {
+                                    if (isSelectingThirdPoint) {
+                                      setFinishPoint(place.position)
+                                      setIsSelectingThirdPoint(false)
+                                    } else if (!startPoint) {
+                                      setStartPoint(place.position)
+                                    } else if (!finishPoint && !pendingSecondPoint) {
+                                      setPendingSecondPoint(place.position)
+                                    } else {
+                                      setFinishPoint(place.position)
+                                    }
+                                  }}
+                                >
+                                  {isSelectingThirdPoint ? 'Сюда (В)' : 'Сюда (Б)'}
+                                </button>
+                              </div>
+                            </div>
                           </Popup>
                         </Marker>
                       ))}
@@ -2371,68 +2603,76 @@ function App() {
 
                     {startPoint && (
                       <Marker position={startPoint} icon={startIcon}>
-                        <Popup>Точка А — начало маршрута</Popup>
+                        <Popup><strong>Точка А</strong> (Старт маршрута)</Popup>
+                      </Marker>
+                    )}
+
+                    {pendingSecondPoint && (
+                      <Marker position={pendingSecondPoint} icon={midIcon}>
+                        <Popup><strong>Точка 2</strong> (Ожидание выбора действия)</Popup>
+                      </Marker>
+                    )}
+
+                    {midPoint && (
+                      <Marker position={midPoint} icon={midIcon}>
+                        <Popup><strong>Точка Б</strong> (Промежуточная остановка)</Popup>
                       </Marker>
                     )}
 
                     {finishPoint && (
-                      <Marker position={finishPoint} icon={finishIcon}>
-                        <Popup>Точка Б — конец маршрута</Popup>
+                      <Marker position={finishPoint} icon={midPoint ? finishIconC : finishIconB}>
+                        <Popup><strong>{midPoint ? 'Точка В (Финиш)' : 'Точка Б (Финиш)'}</strong></Popup>
                       </Marker>
                     )}
 
-                    {/* Официальные велодорожки Бишкека */}
-                    {filters.bikelanes && (
-                      <>
-                        {BIKE_LANES.map(lane => (
-                          <Polyline
-                            key={`bg-${lane.id}`}
-                            positions={lane.coordinates}
-                            pathOptions={{
-                              color: '#10b981',
-                              weight: 7,
-                              opacity: 0.35,
-                              lineCap: 'round',
-                              lineJoin: 'round'
-                            }}
-                          />
-                        ))}
-                        {BIKE_LANES.map(lane => (
-                          <Polyline
-                            key={`fg-${lane.id}`}
-                            positions={lane.coordinates}
-                            pathOptions={{
-                              color: '#047857',
-                              weight: 4,
-                              opacity: 0.95,
-                              dashArray: '10 6',
-                              lineCap: 'round',
-                              lineJoin: 'round'
-                            }}
-                          >
-                            <Tooltip sticky direction="top">
-                              <div className="bikelane-tooltip">
-                                <strong>🚲 {lane.name}</strong>
-                                <span>{lane.distanceKm} км · {lane.street}</span>
-                              </div>
-                            </Tooltip>
-                            <Popup>
-                              <div className="bikelane-popup">
-                                <div className="bikelane-popup-header">
-                                  <span className="bikelane-badge-icon">🚲</span>
-                                  <strong>{lane.name}</strong>
-                                </div>
-                                <p className="bikelane-popup-street">{lane.street}</p>
-                                <div className="bikelane-popup-meta">
-                                  <p>📏 Протяженность: <strong>{lane.distanceKm} км</strong></p>
-                                  <p>🛣️ Характеристика: <strong>{lane.surface}</strong></p>
-                                </div>
-                              </div>
-                            </Popup>
-                          </Polyline>
-                        ))}
-                      </>
-                    )}
+                    {/* Официальные велодорожки Бишкека (постоянно отображаются на карте) */}
+                    {BIKE_LANES.map(lane => (
+                      <Polyline
+                        key={`bg-${lane.id}`}
+                        positions={lane.coordinates}
+                        pathOptions={{
+                          color: '#10b981',
+                          weight: 7,
+                          opacity: 0.35,
+                          lineCap: 'round',
+                          lineJoin: 'round'
+                        }}
+                      />
+                    ))}
+                    {BIKE_LANES.map(lane => (
+                      <Polyline
+                        key={`fg-${lane.id}`}
+                        positions={lane.coordinates}
+                        pathOptions={{
+                          color: '#047857',
+                          weight: 4,
+                          opacity: 0.95,
+                          dashArray: '10 6',
+                          lineCap: 'round',
+                          lineJoin: 'round'
+                        }}
+                      >
+                        <Tooltip sticky direction="top">
+                          <div className="bikelane-tooltip">
+                            <strong>🚲 {lane.name}</strong>
+                            <span>{lane.distanceKm} км · {lane.street}</span>
+                          </div>
+                        </Tooltip>
+                        <Popup>
+                          <div className="bikelane-popup">
+                            <div className="bikelane-popup-header">
+                              <span className="bikelane-badge-icon">🚲</span>
+                              <strong>{lane.name}</strong>
+                            </div>
+                            <p className="bikelane-popup-street">{lane.street}</p>
+                            <div className="bikelane-popup-meta">
+                              <p>📏 Протяженность: <strong>{lane.distanceKm} км</strong></p>
+                              <p>🛣️ Характеристика: <strong>{lane.surface}</strong></p>
+                            </div>
+                          </div>
+                        </Popup>
+                      </Polyline>
+                    ))}
 
                     {routeCoordinates.length > 1 ? (
                       <>
@@ -2562,6 +2802,120 @@ function App() {
                   )}
                 </div>
               </div>
+
+              {/* Модальное окно фильтров и слоёв карты */}
+              {showFiltersModal && (
+                <div className="filters-modal-overlay" onClick={() => setShowFiltersModal(false)}>
+                  <div className="filters-modal-sheet" onClick={e => e.stopPropagation()}>
+                    <div className="filters-modal-header">
+                      <div className="filters-modal-title">
+                        <SlidersHorizontal size={18} color="#00e676" />
+                        <h3>Слои и метки карты</h3>
+                      </div>
+                      <button
+                        type="button"
+                        className="modal-close-icon-btn"
+                        onClick={() => setShowFiltersModal(false)}
+                        aria-label="Закрыть"
+                      >
+                        <X size={20} />
+                      </button>
+                    </div>
+
+                    <div className="filters-modal-body">
+                      <p className="filters-modal-subtitle">
+                        Включайте и отключайте категории меток на карте города:
+                      </p>
+
+                      <label className="filter-card-item">
+                        <input
+                          type="checkbox"
+                          checked={filters.park}
+                          onChange={() => toggleFilter('park')}
+                        />
+                        <div className="filter-card-info">
+                          <span className="filter-card-icon park"><TreePine size={18} /></span>
+                          <div className="filter-card-text">
+                            <strong>Парки и зоны катания</strong>
+                            <small>{places.filter(p => p.type === 'park').length} безопасных парков для отдыха</small>
+                          </div>
+                        </div>
+                      </label>
+
+                      <label className="filter-card-item">
+                        <input
+                          type="checkbox"
+                          checked={filters.place}
+                          onChange={() => toggleFilter('place')}
+                        />
+                        <div className="filter-card-info">
+                          <span className="filter-card-icon place"><MapPin size={18} /></span>
+                          <div className="filter-card-text">
+                            <strong>Интересные места</strong>
+                            <small>{places.filter(p => p.type === 'place').length} достопримечательностей</small>
+                          </div>
+                        </div>
+                      </label>
+
+                      <label className="filter-card-item">
+                        <input
+                          type="checkbox"
+                          checked={filters.bike}
+                          onChange={() => toggleFilter('bike')}
+                        />
+                        <div className="filter-card-info">
+                          <span className="filter-card-icon bike"><Bike size={18} /></span>
+                          <div className="filter-card-text">
+                            <strong>Велоточки и сервисы</strong>
+                            <small>{places.filter(p => p.type === 'bike').length} мастерских и прокатов</small>
+                          </div>
+                        </div>
+                      </label>
+
+                      <label className="filter-card-item">
+                        <input
+                          type="checkbox"
+                          checked={filters.danger}
+                          onChange={() => toggleFilter('danger')}
+                        />
+                        <div className="filter-card-info">
+                          <span className="filter-card-icon danger"><AlertTriangle size={18} /></span>
+                          <div className="filter-card-text">
+                            <strong>Опасные зоны</strong>
+                            <small>{places.filter(p => p.type === 'danger').length} сложных перекрёстков и зон</small>
+                          </div>
+                        </div>
+                      </label>
+
+                      <label className="filter-card-item">
+                        <input
+                          type="checkbox"
+                          checked={filters.flag}
+                          onChange={() => toggleFilter('flag')}
+                        />
+                        <div className="filter-card-info">
+                          <span className="filter-card-icon flag"><Flag size={18} /></span>
+                          <div className="filter-card-text">
+                            <strong>Флагштоки Бишкека</strong>
+                            <small>{places.filter(p => p.type === 'flag').length} ориентира города</small>
+                          </div>
+                        </div>
+                      </label>
+                    </div>
+
+                    <div className="filters-modal-footer">
+                      <button
+                        type="button"
+                        className="green-button"
+                        style={{ width: '100%', margin: 0, justifyContent: 'center', padding: '12px', fontSize: '14px', fontWeight: 700 }}
+                        onClick={() => setShowFiltersModal(false)}
+                      >
+                        Применить ({Object.values(filters).filter(Boolean).length} выбрано)
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <p className="map-note">
                 Маршрутизация автоматически строится по дорожной сети и велодорожкам Бишкека с расчётом расстояния и времени в пути.
@@ -2724,8 +3078,13 @@ function App() {
                       <Marker position={startPoint} icon={startIcon}>
                         <Popup>Точка А — начало</Popup>
                       </Marker>
-                      <Marker position={finishPoint} icon={finishIcon}>
-                        <Popup>Точка Б — конец</Popup>
+                      {midPoint && (
+                        <Marker position={midPoint} icon={midIcon}>
+                          <Popup>Точка Б — промежуточная</Popup>
+                        </Marker>
+                      )}
+                      <Marker position={finishPoint} icon={midPoint ? finishIconC : finishIconB}>
+                        <Popup>{midPoint ? 'Точка В — финиш' : 'Точка Б — конец'}</Popup>
                       </Marker>
                       {currentLocation && (
                         <Marker position={currentLocation} icon={myLocationIcon}>
@@ -2733,45 +3092,41 @@ function App() {
                         </Marker>
                       )}
 
-                      {/* Сеть велодорожек на карте навигации */}
-                      {filters.bikelanes && (
-                        <>
-                          {BIKE_LANES.map(lane => (
-                            <Polyline
-                              key={`nav-bg-${lane.id}`}
-                              positions={lane.coordinates}
-                              pathOptions={{
-                                color: '#10b981',
-                                weight: 6,
-                                opacity: 0.35,
-                                lineCap: 'round',
-                                lineJoin: 'round'
-                              }}
-                            />
-                          ))}
-                          {BIKE_LANES.map(lane => (
-                            <Polyline
-                              key={`nav-fg-${lane.id}`}
-                              positions={lane.coordinates}
-                              pathOptions={{
-                                color: '#047857',
-                                weight: 3.5,
-                                opacity: 0.9,
-                                dashArray: '8 6',
-                                lineCap: 'round',
-                                lineJoin: 'round'
-                              }}
-                            >
-                              <Tooltip sticky direction="top">
-                                <div className="bikelane-tooltip">
-                                  <strong>🚲 {lane.name}</strong>
-                                  <span>{lane.distanceKm} км · {lane.street}</span>
-                                </div>
-                              </Tooltip>
-                            </Polyline>
-                          ))}
-                        </>
-                      )}
+                      {/* Сеть велодорожек на карте навигации (постоянно отображаются) */}
+                      {BIKE_LANES.map(lane => (
+                        <Polyline
+                          key={`nav-bg-${lane.id}`}
+                          positions={lane.coordinates}
+                          pathOptions={{
+                            color: '#10b981',
+                            weight: 6,
+                            opacity: 0.35,
+                            lineCap: 'round',
+                            lineJoin: 'round'
+                          }}
+                        />
+                      ))}
+                      {BIKE_LANES.map(lane => (
+                        <Polyline
+                          key={`nav-fg-${lane.id}`}
+                          positions={lane.coordinates}
+                          pathOptions={{
+                            color: '#047857',
+                            weight: 3.5,
+                            opacity: 0.9,
+                            dashArray: '8 6',
+                            lineCap: 'round',
+                            lineJoin: 'round'
+                          }}
+                        >
+                          <Tooltip sticky direction="top">
+                            <div className="bikelane-tooltip">
+                              <strong>🚲 {lane.name}</strong>
+                              <span>{lane.distanceKm} км · {lane.street}</span>
+                            </div>
+                          </Tooltip>
+                        </Polyline>
+                      ))}
 
                       {routeCoordinates.length > 1 ? (
                         <>
@@ -3050,12 +3405,6 @@ function App() {
                         <span className="profile-stat-label">Постов</span>
                       </div>
                     </div>
-
-                    {/* Статус базы данных SQLite на ПК */}
-                    <div className="sqlite-db-status-bar">
-                      <Database size={14} className="sqlite-icon" />
-                      <span>Локальная база данных: <strong>veloquest.sqlite</strong> (аккаунтов: {dbInfo.usersCount || 1}, маршрутов: {savedRoutes.length})</span>
-                    </div>
                   </div>
 
                   {/* Карточка редактирования данных профиля */}
@@ -3204,57 +3553,25 @@ function App() {
                           </div>
                         </div>
 
-                        <div className="form-row-2">
-                          <div className="form-group">
-                            <label className="form-label">
-                              <Phone size={13} /> Телефон (необязательно)
-                            </label>
-                            <div className="phone-input-combo">
-                              <div className="country-code-select-wrap">
-                                <select
-                                  className="country-code-select"
-                                  value={selectedCountryCode}
-                                  onChange={e => setSelectedCountryCode(e.target.value)}
-                                  title="Выбор кода страны"
-                                >
-                                  {COUNTRY_CODES.map(c => (
-                                    <option key={`${c.code}-${c.name}`} value={c.code}>
-                                      {c.flag} {c.code} ({c.name})
-                                    </option>
+                        <div className="form-group">
+                          <label className="form-label">
+                            <Bike size={13} /> Тип / модель велосипеда
+                          </label>
+                          <div className="custom-select-wrapper">
+                            <select
+                              className="form-input form-select"
+                              value={regBikeModel}
+                              onChange={e => setRegBikeModel(e.target.value)}
+                            >
+                              {BIKE_TYPES.map(grp => (
+                                <optgroup key={grp.group} label={grp.group}>
+                                  {grp.options.map(opt => (
+                                    <option key={opt} value={opt}>{opt}</option>
                                   ))}
-                                </select>
-                                <ChevronDown size={12} className="select-arrow-icon" />
-                              </div>
-                              <input
-                                type="tel"
-                                className="form-input phone-number-input"
-                                placeholder="(555) 12-34-56"
-                                value={regPhone}
-                                onChange={e => setRegPhone(e.target.value)}
-                              />
-                            </div>
-                          </div>
-
-                          <div className="form-group">
-                            <label className="form-label">
-                              <Bike size={13} /> Тип / модель велосипеда
-                            </label>
-                            <div className="custom-select-wrapper">
-                              <select
-                                className="form-input form-select"
-                                value={regBikeModel}
-                                onChange={e => setRegBikeModel(e.target.value)}
-                              >
-                                {BIKE_TYPES.map(grp => (
-                                  <optgroup key={grp.group} label={grp.group}>
-                                    {grp.options.map(opt => (
-                                      <option key={opt} value={opt}>{opt}</option>
-                                    ))}
-                                  </optgroup>
-                                ))}
-                              </select>
-                              <ChevronDown size={13} className="select-arrow-icon" />
-                            </div>
+                                </optgroup>
+                              ))}
+                            </select>
+                            <ChevronDown size={13} className="select-arrow-icon" />
                           </div>
                         </div>
 

@@ -42,6 +42,52 @@ db.exec(`
 
 console.log(`[VeloQuest DB] SQLite база данных готова: ${DB_FILE}`)
 
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.gif': 'image/gif',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.webp': 'image/webp'
+}
+
+function serveStatic(req, res, pathname) {
+  const distDir = path.join(__dirname, 'dist')
+  if (!fs.existsSync(distDir)) {
+    sendJson(res, 404, { error: 'dist/ не найден. Сначала выполните npm run build' })
+    return
+  }
+
+  let safePath = path.normalize(pathname).replace(/^(\.\.[\/\\])+/, '')
+  let filePath = path.join(distDir, safePath === '/' ? 'index.html' : safePath)
+
+  if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+    filePath = path.join(distDir, 'index.html')
+  }
+
+  const ext = path.extname(filePath).toLowerCase()
+  const contentType = MIME_TYPES[ext] || 'application/octet-stream'
+
+  try {
+    const content = fs.readFileSync(filePath)
+    res.writeHead(200, {
+      'Content-Type': contentType,
+      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable'
+    })
+    res.end(content)
+  } catch (e) {
+    sendJson(res, 500, { error: 'Error reading file' })
+  }
+}
+
 function sendJson(res, statusCode, data) {
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
@@ -296,14 +342,15 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
-    sendJson(res, 404, { error: 'Not found' })
+    // Если это не API-запрос — отдаём статический файл React-приложения (SPA)
+    serveStatic(req, res, pathname)
   } catch (err) {
     console.error('[VeloQuest Server Error]', err)
     sendJson(res, 500, { error: 'Internal Server Error', message: err.message })
   }
 })
 
-const PORT = 3001
-server.listen(PORT, '127.0.0.1', () => {
-  console.log(`[VeloQuest Server] Сервер базы данных запущен: http://127.0.0.1:${PORT}`)
+const PORT = process.env.PORT || 3001
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`[VeloQuest Server] Сервер базы данных и сайта запущен: http://0.0.0.0:${PORT}`)
 })
