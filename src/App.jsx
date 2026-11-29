@@ -2252,32 +2252,6 @@ function App() {
               <div className="map-tools">
 
                 <section className="map-panel">
-                  {/* Верхняя компактная панель управления: фильтры и геолокация */}
-                  <div className="map-panel-compact-header">
-                    <button
-                      type="button"
-                      className="filter-modal-trigger-btn"
-                      onClick={() => setShowFiltersModal(true)}
-                    >
-                      <SlidersHorizontal size={14} />
-                      <span>Слои и фильтры</span>
-                      <span className="filter-count-badge">
-                        {Object.values(filters).filter(Boolean).length}
-                      </span>
-                    </button>
-
-                    <button
-                      type="button"
-                      className="locate-compact-btn"
-                      onClick={locateMe}
-                      disabled={locating}
-                      title="Определить моё местоположение"
-                    >
-                      <Locate size={14} />
-                      <span>{locating ? 'Ищем...' : 'Где я'}</span>
-                    </button>
-                  </div>
-
                   {locationError && (
                     <p className="location-error">{locationError}</p>
                   )}
@@ -2291,8 +2265,20 @@ function App() {
                   <div className="map-quick-actions">
                     <button
                       type="button"
+                      className="green-button locate-compact-btn"
+                      style={{ flex: 1, margin: 0, padding: '8px 10px', fontSize: '12px', justifyContent: 'center' }}
+                      onClick={locateMe}
+                      disabled={locating}
+                      title="Определить моё местоположение"
+                    >
+                      <Locate size={14} />
+                      <span>{locating ? 'Ищем...' : 'Где я'}</span>
+                    </button>
+
+                    <button
+                      type="button"
                       className="grey-button"
-                      style={{ flex: 1, margin: 0, padding: '7px 10px', fontSize: '12px' }}
+                      style={{ flex: 1, margin: 0, padding: '8px 10px', fontSize: '12px' }}
                       onClick={useMyLocationAsStart}
                     >
                       <Locate size={13} /> Моё место как А
@@ -2302,7 +2288,7 @@ function App() {
                       <button
                         type="button"
                         className="grey-button reset-pill-btn"
-                        style={{ flex: 1, margin: 0, padding: '7px 10px', fontSize: '12px' }}
+                        style={{ margin: 0, padding: '8px 10px', fontSize: '12px' }}
                         onClick={clearRoute}
                       >
                         <Trash2 size={13} /> Сбросить
