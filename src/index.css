@@ -1,0 +1,2818 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap');
+
+/* ══════════════════════════════════════════════════
+   VeloQuest — Умная велокарта и навигация
+   ══════════════════════════════════════════════════ */
+
+:root {
+  /* Фирменная палитра MapMagic */
+  --header-bg:    #222024;     /* Тёмно-графитовый верхний бар и меню */
+  --header-item:  #2f2d33;     /* Активный пункт меню в хедере */
+  --header-hover: #38353d;     /* Hover в хедере */
+  --header-border:#333038;
+
+  --bg-page:      #f4f5f7;     /* Светлый чистый фон страницы */
+  --bg-card:      #ffffff;     /* Белые карточки и плашки */
+  --bg-input:     #ffffff;     /* Белые инпуты */
+  --bg-subtle:    #f8f9fa;     /* Подложка спидометра/блоков */
+
+  --border:       #e2e5eb;     /* Тонкие аккуратные рамки */
+  --border-focus: #ffc72c;     /* Золотистый фокус */
+
+  /* Акценты MapMagic */
+  --yellow:       #ffc72c;     /* Фирменный жёлтый кнопки "+ Добавить" и "Зарегистрироваться" */
+  --yellow-hover: #ffd54f;
+  --yellow-dark:  #e0a814;
+  --yellow-bg:    #fff8e1;
+
+  --track-pink:   #e11d48;     /* Розово-малиновый трек маршрута MapMagic */
+  --track-hover:  #be123c;
+
+  --green:        #10b981;     /* Парки и точка А */
+  --blue:         #0284c7;     /* Места и вода */
+  --purple:       #8b5cf6;     /* Велоточки */
+  --danger:       #ef4444;     /* Опасность и точка Б */
+
+  /* Текст */
+  --text-main:    #18181b;     /* Глубокий тёмный для текста на белом */
+  --text-muted:   #64748b;     /* Второстепенный текст */
+  --text-light:   #f8fafc;     /* Белый текст в хедере */
+  --text-nav:     #d1d5db;     /* Пункты меню в сайдбаре/хедере */
+
+  --shadow-sm:    0 2px 8px rgba(0, 0, 0, 0.06);
+  --shadow-md:    0 4px 16px rgba(0, 0, 0, 0.08);
+  --shadow-lg:    0 10px 30px rgba(0, 0, 0, 0.12);
+
+  --radius-lg:    16px;
+  --radius-md:    12px;
+  --radius-sm:    8px;
+  --radius-pill:  9999px;
+
+  font-family: 'Inter', sans-serif;
+  color: var(--text-main);
+  background: var(--bg-page);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  background: var(--bg-page);
+}
+
+button, input, textarea { font: inherit; }
+button { cursor: pointer; }
+
+/* ── LAYOUT ───────────────────────────────────────── */
+
+.app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  background: var(--bg-page);
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  position: relative;
+  background: var(--bg-page);
+}
+
+/* ── TOPBAR (MapMagic Header с навигацией) ─────────── */
+
+.topbar {
+  height: 60px;
+  padding: 0 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--header-bg);
+  border-bottom: 1px solid var(--header-border);
+  color: #ffffff;
+  position: sticky;
+  top: 0;
+  z-index: 300;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+
+/* Brand Logo */
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.brand-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-pill);
+  background: var(--yellow);
+  display: grid;
+  place-items: center;
+  color: #1a181b;
+  flex-shrink: 0;
+  box-shadow: 0 2px 8px rgba(255, 199, 44, 0.35);
+}
+
+.brand-title h2 {
+  font-size: 16px;
+  font-weight: 900;
+  letter-spacing: -0.3px;
+  color: #ffffff;
+  display: flex;
+  align-items: center;
+}
+
+.brand-title h2 span {
+  color: var(--yellow);
+  margin-left: 2px;
+}
+
+/* Верхняя навигация (вкладки в хедере MapMagic) */
+.topbar-nav {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.topbar-nav-btn {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+  color: #d1d5db;
+  font-size: 13.5px;
+  font-weight: 600;
+  transition: all 0.15s ease;
+  cursor: pointer;
+}
+
+.topbar-nav-btn:hover {
+  background: var(--header-hover);
+  color: #ffffff;
+}
+
+.topbar-nav-btn.active {
+  background: var(--header-item);
+  border-color: var(--header-border);
+  color: #ffffff;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+.topbar-nav-btn.active svg {
+  color: var(--yellow);
+}
+
+.topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.topbar-city {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  color: #9ca3af;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.topbar-city svg {
+  color: var(--yellow);
+}
+
+.topbar-user {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 14px;
+  background: var(--header-item);
+  border: 1px solid var(--header-border);
+  border-radius: var(--radius-pill);
+  color: #ffffff;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.topbar-user:hover {
+  border-color: var(--yellow);
+}
+
+.topbar-user svg {
+  color: var(--yellow);
+}
+
+/* ── HAMBURGER ────────────────────────────────────── */
+
+.hamburger {
+  display: none;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  width: 36px;
+  height: 36px;
+  background: var(--header-item);
+  border: 1px solid var(--header-border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  padding: 8px;
+  transition: all 0.2s ease;
+}
+
+.hamburger:hover {
+  background: var(--header-hover);
+  border-color: var(--yellow);
+}
+
+.hamburger span {
+  display: block;
+  height: 2px;
+  background: var(--yellow);
+  border-radius: 2px;
+  transition: transform 0.25s, opacity 0.25s;
+}
+
+.hamburger.open span:nth-child(1) {
+  transform: translateY(6px) rotate(45deg);
+}
+.hamburger.open span:nth-child(2) {
+  opacity: 0;
+}
+.hamburger.open span:nth-child(3) {
+  transform: translateY(-6px) rotate(-45deg);
+}
+
+/* ── DROPDOWN NAV ─────────────────────────────────── */
+
+.dropdown-nav {
+  position: absolute;
+  top: 58px;
+  right: 20px;
+  z-index: 500;
+  background: var(--header-bg);
+  border: 1px solid var(--header-border);
+  border-radius: var(--radius-md);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-width: 210px;
+  animation: fadeDown 0.18s ease;
+}
+
+@keyframes fadeDown {
+  from { opacity: 0; transform: translateY(-8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+.dropdown-nav-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px;
+  border: none;
+  background: transparent;
+  color: var(--text-nav);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  text-align: left;
+  transition: all 0.15s ease;
+}
+
+.dropdown-nav-item:hover {
+  background: var(--header-hover);
+  color: #ffffff;
+}
+
+.dropdown-nav-item.active {
+  background: var(--header-item);
+  color: var(--yellow);
+}
+
+/* ── CONTENT ──────────────────────────────────────── */
+
+.content {
+  padding: 28px 32px;
+  max-width: 1700px;
+  margin: 0 auto;
+}
+
+.content h1 {
+  font-size: 26px;
+  font-weight: 900;
+  letter-spacing: -0.5px;
+  color: var(--text-main);
+  display: inline-block;
+}
+
+.page-description {
+  color: var(--text-muted);
+  margin: 6px 0 20px;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+/* ── MAP TOOLS (Плавающие панели MapMagic) ────────── */
+
+.map-tools {
+  display: grid;
+  grid-template-columns: 290px minmax(0, 1fr);
+  gap: 18px;
+  height: 580px;
+}
+
+.map-panel {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 20px;
+  overflow-y: auto;
+  box-shadow: var(--shadow-md);
+}
+
+.map-panel::-webkit-scrollbar {
+  width: 5px;
+}
+
+.map-panel::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 4px;
+}
+
+.map-panel h3 {
+  font-size: 13.5px;
+  margin-bottom: 12px;
+  color: var(--text-main);
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.map-panel label {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin: 11px 0;
+  color: #334155;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.map-panel label:hover {
+  color: var(--text-main);
+}
+
+.map-panel input[type="checkbox"] {
+  accent-color: var(--yellow);
+  width: 17px;
+  height: 17px;
+  cursor: pointer;
+}
+
+.map-panel hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 16px 0;
+}
+
+.point-line {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  font-size: 12px;
+  color: #475569;
+  margin: 12px 0;
+  font-weight: 600;
+}
+
+.point-line b {
+  background: var(--yellow);
+  color: #1a181b;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--radius-pill);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  font-weight: 900;
+  box-shadow: 0 2px 6px rgba(255, 199, 44, 0.4);
+}
+
+.point-line .finish-label {
+  background: var(--track-pink);
+  color: #ffffff;
+  box-shadow: 0 2px 6px rgba(225, 29, 72, 0.4);
+}
+
+/* ── BUTTONS (В стиле MapMagic "+ Добавить" / Жёлтый) ── */
+
+.green-button,
+.grey-button {
+  width: 100%;
+  padding: 12px 18px;
+  margin-top: 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  font-weight: 800;
+  font-size: 13px;
+  letter-spacing: 0.2px;
+  transition: all 0.18s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.green-button {
+  background: var(--yellow);
+  color: #181619;
+  box-shadow: 0 2px 10px rgba(255, 199, 44, 0.4);
+}
+
+.green-button:hover:not(:disabled) {
+  background: var(--yellow-hover);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 14px rgba(255, 199, 44, 0.55);
+}
+
+.green-button:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.grey-button {
+  background: #f1f3f6;
+  color: #334155;
+  border: 1px solid #e2e8f0;
+}
+
+.grey-button:hover {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+/* ── Баннер безопасности (только велодорожки и тротуары) ── */
+.safe-bike-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: #f0fdf4;
+  border: 1.5px solid #86efac;
+  border-radius: var(--radius-sm);
+  margin-bottom: 12px;
+}
+
+.safe-bike-banner-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  background: #10b981;
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.safe-bike-banner-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.safe-bike-banner-text strong {
+  font-size: 12px;
+  font-weight: 800;
+  color: #065f46;
+}
+
+.safe-bike-banner-text small {
+  font-size: 10.5px;
+  color: #047857;
+  font-weight: 500;
+}
+
+/* ── Бейдж веломаршрутизации ── */
+.bike-route-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  margin: 10px 0 14px;
+  background: #fff8e1;
+  border: 1px solid #ffe082;
+  border-radius: var(--radius-sm);
+  color: #855c00;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.bike-route-badge svg {
+  color: #d97706;
+  flex-shrink: 0;
+}
+
+/* ── Загрузка умного маршрута ── */
+.route-loading-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  margin-top: 12px;
+  background: #fff8e1;
+  border: 1px solid #ffe082;
+  border-radius: var(--radius-md);
+  color: #855c00;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.spin-icon {
+  animation: spin 1s linear infinite;
+  color: #e0a814;
+  flex-shrink: 0;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* ── ROUTE RESULT ─────────────────────────────────── */
+
+.route-result {
+  background: #fafaf9;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 16px;
+  margin-top: 14px;
+}
+
+.route-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  background: #fdf2f8;
+  color: #be123c;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 700;
+  margin-bottom: 10px;
+}
+
+.route-badge.bikelane-active {
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+
+.bikelane-used-box {
+  margin: 6px 0 12px;
+  background: #f0fdf4;
+  border: 1px solid #bbf7d0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+}
+
+.bikelane-used-title {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  color: #065f46;
+  margin-bottom: 6px;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.bikelane-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.bikelane-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #ffffff;
+  border: 1px solid #86efac;
+  color: #047857;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 3px 7px;
+  border-radius: 4px;
+}
+
+.saved-route-bikelanes {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: #047857;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  padding: 4px 8px;
+  border-radius: 4px;
+  margin: 4px 0 8px;
+  font-weight: 600;
+}
+
+.route-metrics {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 8px;
+  border-bottom: 1px dashed var(--border);
+  padding-bottom: 10px;
+}
+
+.route-metric-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.5px;
+  display: block;
+}
+
+.route-metrics h2 {
+  color: var(--track-pink);
+  font-size: 22px;
+  font-weight: 900;
+  line-height: 1.2;
+}
+
+.route-summary-text {
+  font-size: 12px;
+  color: #334155;
+  margin: 6px 0 10px;
+  line-height: 1.4;
+}
+
+.route-error-text {
+  font-size: 11px;
+  color: #b91c1c;
+  background: #fef2f2;
+  padding: 6px 10px;
+  border-radius: var(--radius-sm);
+  margin-top: 6px;
+}
+
+/* Пошаговые шаги */
+.route-steps-section {
+  margin: 12px 0 14px;
+}
+
+.steps-toggle-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 8px 12px;
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: #1e293b;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.steps-toggle-btn:hover {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+}
+
+.steps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 8px;
+  max-height: 220px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.step-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 8px 10px;
+  background: #ffffff;
+  border: 1px solid #f1f5f9;
+  border-radius: var(--radius-sm);
+  box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+}
+
+.step-card-left {
+  margin-top: 2px;
+}
+
+.step-icon.straight { color: #0284c7; }
+.step-icon.right { color: #f59e0b; }
+.step-icon.left { color: #8b5cf6; }
+.step-icon.arrive { color: #10b981; }
+
+.step-card-content {
+  flex: 1;
+}
+
+.step-instruction {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #1e293b;
+  line-height: 1.35;
+}
+
+.step-dist {
+  font-size: 10.5px;
+  color: #64748b;
+  font-weight: 700;
+}
+
+/* ── КОМПАКТНЫЙ ВЕЛО-HUD НАВИГАЦИИ ───────────────── */
+.nav-page-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.safe-shield-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #047857;
+  padding: 5px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.bike-nav-compact-hud {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-md);
+  margin-bottom: 14px;
+  overflow: hidden;
+  max-width: 800px;
+  width: 100%;
+}
+
+.compact-hud-top {
+  display: flex;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  background: #ffffff;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.compact-maneuver-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex: 1;
+  min-width: 0;
+}
+
+.compact-maneuver-icon-wrap {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: #10b981;
+  color: #ffffff;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  box-shadow: 0 2px 6px rgba(16, 185, 129, 0.3);
+}
+
+.compact-maneuver-details {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.compact-maneuver-dist-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.compact-dist-val {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #047857;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.compact-type-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+.compact-type-badge.bikelane {
+  background: #ecfdf5;
+  color: #065f46;
+  border: 1px solid #a7f3d0;
+}
+
+.compact-type-badge.sidewalk {
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+}
+
+.compact-maneuver-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: #0f172a;
+  line-height: 1.3;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compact-next-preview {
+  font-size: 11px;
+  color: #64748b;
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.compact-next-preview .next-label {
+  font-weight: 700;
+  color: #94a3b8;
+}
+
+/* Компактный спидометр в HUD */
+.compact-bike-computer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-left: 12px;
+  border-left: 1px solid #f1f5f9;
+  flex-shrink: 0;
+}
+
+.compact-speedo-val-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  background: #222024;
+  color: #ffffff;
+  padding: 6px 12px;
+  border-radius: 8px;
+  min-width: 64px;
+}
+
+.speedo-big-num {
+  font-size: 20px;
+  font-weight: 900;
+  line-height: 1;
+  color: #ffc72c;
+}
+
+.speedo-unit-label {
+  font-size: 9px;
+  font-weight: 700;
+  color: #94a3b8;
+  letter-spacing: 0.5px;
+}
+
+.compact-metrics-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.compact-metric-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+
+.metric-caption {
+  font-size: 9px;
+  color: #94a3b8;
+  text-transform: uppercase;
+  font-weight: 700;
+}
+
+.metric-val {
+  font-size: 13px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+/* Панель быстрых действий под HUD */
+.compact-hud-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  background: #f8fafc;
+  flex-wrap: wrap;
+}
+
+.compact-bar-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid transparent;
+  transition: all 0.15s ease;
+}
+
+.compact-bar-btn.start {
+  background: #ffc72c;
+  color: #1a181b;
+  border-color: #f0b719;
+}
+
+.compact-bar-btn.start:hover {
+  background: #f0b719;
+}
+
+.compact-bar-btn.stop {
+  background: #fee2e2;
+  color: #991b1b;
+  border-color: #fca5a5;
+}
+
+.compact-bar-btn.toggle {
+  background: #ffffff;
+  color: #334155;
+  border-color: #cbd5e1;
+}
+
+.compact-bar-btn.toggle:hover,
+.compact-bar-btn.toggle.active {
+  background: #e2e8f0;
+  color: #0f172a;
+}
+
+/* Детальный список шагов («более мелкая навигация») */
+.fine-steps-tray {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 14px;
+  max-height: 240px;
+  overflow-y: auto;
+  background: #ffffff;
+  border-top: 1px solid #f1f5f9;
+}
+
+.fine-step-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  transition: all 0.12s ease;
+}
+
+.fine-step-item.bike-kind {
+  background: #f0fdf4;
+  border-color: #bbf7d0;
+}
+
+.fine-step-num {
+  font-size: 10px;
+  font-weight: 800;
+  color: #94a3b8;
+  min-width: 16px;
+  text-align: center;
+}
+
+.fine-step-icon {
+  display: grid;
+  place-items: center;
+  color: #047857;
+  flex-shrink: 0;
+}
+
+.fine-step-main {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-width: 0;
+}
+
+.fine-step-text {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #0f172a;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fine-step-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.step-type-pill.mini {
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+
+.step-type-pill.bikelane {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.step-type-pill.sidewalk {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.fine-step-distance {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: #64748b;
+  min-width: 44px;
+  text-align: right;
+}
+
+/* Детальная карта пути */
+.nav-map-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.nav-map-zoom-note {
+  font-size: 11px;
+  color: #059669;
+  font-weight: 600;
+  background: #ecfdf5;
+  padding: 3px 8px;
+  border-radius: 4px;
+}
+
+.nav-map.high-res {
+  height: 520px;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+}
+
+/* ── MAP ──────────────────────────────────────────── */
+
+.real-map {
+  min-width: 0;
+  height: 100%;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+}
+
+.real-map .leaflet-container {
+  width: 100%;
+  height: 100%;
+  background: #e8ecef;
+}
+
+.custom-marker {
+  background: transparent;
+  border: none;
+}
+
+.map-pin {
+  width: 36px;
+  height: 36px;
+  border: 3px solid white;
+  border-radius: var(--radius-pill);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  font-size: 16px;
+}
+
+.map-pin.park   { background: var(--green); }
+.map-pin.place  { background: var(--blue); }
+.map-pin.bike   { background: var(--yellow); color: #1a181b; }
+.map-pin.danger { background: var(--danger); }
+.map-pin.start  { background: var(--green); color: #ffffff; font-weight: 900; }
+.map-pin.finish { background: var(--track-pink); color: #ffffff; font-weight: 900; }
+
+.map-note {
+  color: var(--text-muted);
+  font-size: 11px;
+  margin-top: 12px;
+  line-height: 1.5;
+}
+
+/* ── CARDS (Светлые карточки MapMagic) ────────────── */
+
+.feature-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  margin-top: 16px;
+  max-width: 750px;
+  color: var(--text-main);
+  box-shadow: var(--shadow-sm);
+  transition: all 0.2s ease;
+}
+
+.feature-card:hover {
+  box-shadow: var(--shadow-md);
+  border-color: #cbd5e1;
+}
+
+.feature-card h2, .feature-card h3 {
+  color: var(--text-main);
+  font-weight: 800;
+}
+
+.feature-card textarea {
+  width: 100%;
+  min-height: 90px;
+  background: #f8fafc;
+  color: var(--text-main);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  resize: vertical;
+  transition: all 0.15s ease;
+}
+
+.feature-card textarea:focus {
+  outline: none;
+  background: #ffffff;
+  border-color: var(--yellow);
+  box-shadow: 0 0 0 3px rgba(255, 199, 44, 0.25);
+}
+
+.feature-card input {
+  display: block;
+  width: 100%;
+  padding: 12px 14px;
+  background: #f8fafc;
+  color: var(--text-main);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  margin: 12px 0;
+  transition: all 0.15s ease;
+}
+
+.feature-card input:focus {
+  outline: none;
+  background: #ffffff;
+  border-color: var(--yellow);
+  box-shadow: 0 0 0 3px rgba(255, 199, 44, 0.25);
+}
+
+.feature-card p {
+  color: #475569;
+  margin-top: 10px;
+  line-height: 1.6;
+  font-size: 13.5px;
+}
+
+.profile-icon {
+  font-size: 46px;
+  margin-bottom: 12px;
+  color: var(--yellow);
+}
+
+.like-button {
+  background: #fff1f2;
+  color: var(--track-pink);
+  border: 1px solid #ffe4e6;
+  border-radius: var(--radius-pill);
+  padding: 6px 14px;
+  font-size: 14px;
+  margin-top: 12px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  transition: transform 0.15s, background 0.15s;
+}
+
+.like-button:hover {
+  background: #ffe4e6;
+  transform: scale(1.05);
+}
+
+/* ── SPEEDOMETER (Навигация) ──────────────────────── */
+
+.speedometer-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 26px;
+}
+
+.speedometer {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  padding: 26px 32px 20px;
+  width: 100%;
+  max-width: 480px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  box-shadow: var(--shadow-md);
+}
+
+.speedo-svg {
+  width: 220px;
+  height: auto;
+  overflow: visible;
+}
+
+.speedo-stats {
+  display: flex;
+  gap: 24px;
+  margin-top: 16px;
+  width: 100%;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+
+.speedo-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.speedo-label {
+  font-size: 10px;
+  color: var(--text-muted);
+  letter-spacing: 1.2px;
+  text-transform: uppercase;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.speedo-val {
+  font-size: 18px;
+  font-weight: 900;
+  color: var(--text-main);
+}
+
+.speedo-val small {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.speedo-buttons {
+  margin-top: 14px;
+  width: 100%;
+  max-width: 480px;
+}
+
+.speedo-btn {
+  max-width: 480px;
+}
+
+/* ── NAV MAP ──────────────────────────────────────── */
+
+.nav-map-wrap {
+  width: 100%;
+}
+
+.nav-map-title {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text-main);
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.nav-map {
+  height: 420px;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+}
+
+.nav-map .leaflet-container {
+  width: 100%;
+  height: 100%;
+}
+
+.nav-map-empty {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 40px 24px;
+  text-align: center;
+  color: var(--text-muted);
+  box-shadow: var(--shadow-sm);
+}
+
+.nav-map-empty .empty-icon {
+  color: var(--yellow);
+  margin-bottom: 12px;
+}
+
+.nav-map-empty p {
+  margin-bottom: 10px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: #334155;
+}
+
+.nav-map-empty strong {
+  color: var(--text-main);
+}
+
+/* ── MY LOCATION ──────────────────────────────────── */
+
+.my-location {
+  width: 28px;
+  height: 28px;
+  border: 3px solid white;
+  border-radius: var(--radius-pill);
+  background: var(--blue);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 0 0 7px rgba(2, 132, 199, 0.25), 0 2px 10px rgba(0, 0, 0, 0.3);
+  animation: pulse-ring 2s ease infinite;
+}
+
+@keyframes pulse-ring {
+  0%, 100% { box-shadow: 0 0 0 7px rgba(2, 132, 199, 0.25), 0 2px 10px rgba(0, 0, 0, 0.3); }
+  50%      { box-shadow: 0 0 0 12px rgba(2, 132, 199, 0.12), 0 2px 10px rgba(0, 0, 0, 0.3); }
+}
+
+.my-location-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: var(--radius-pill);
+  background: white;
+}
+
+.location-error {
+  color: var(--danger);
+  font-size: 11px;
+  line-height: 1.5;
+  margin-top: 10px;
+}
+
+/* ── BOTTOM NAV (Мобильная навигация) ─────────────── */
+
+.bottom-nav {
+  display: none;
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 1000;
+  background: var(--header-bg);
+  border-top: 1px solid var(--header-border);
+  padding: 0 4px env(safe-area-inset-bottom, 0px);
+}
+
+.bottom-nav-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 8px 4px;
+  border: none;
+  background: transparent;
+  color: #9ca3af;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  cursor: pointer;
+  transition: color 0.15s;
+}
+
+.bottom-nav-item .nav-icon {
+  font-size: 20px;
+  line-height: 1;
+}
+
+.bottom-nav-item.active {
+  color: var(--yellow);
+}
+
+.bottom-nav-item:hover {
+  color: #ffffff;
+}
+
+/* ══════════════════════════════════════════════════
+   RESPONSIVE
+   ══════════════════════════════════════════════════ */
+
+/* ── Планшет / Адаптив для хедера ≤ 860px ────────── */
+@media (max-width: 860px) {
+  .topbar-nav {
+    display: none;
+  }
+
+  .hamburger {
+    display: flex;
+  }
+}
+
+/* ── Планшет ≤ 900px ───────────────────────────── */
+@media (max-width: 900px) {
+  .content {
+    padding: 20px;
+  }
+
+  .map-tools {
+    grid-template-columns: 1fr;
+    height: auto;
+  }
+
+  .real-map {
+    height: 450px;
+    order: -1;
+  }
+}
+
+/* ── Mobile ≤ 600px ───────────────────────────── */
+@media (max-width: 600px) {
+  .topbar-city {
+    display: none;
+  }
+
+  .bottom-nav {
+    display: flex !important;
+  }
+
+  .app {
+    padding-bottom: 64px;
+  }
+
+  .topbar {
+    height: 52px;
+    padding: 0 14px;
+  }
+
+  .nav-map {
+    height: 280px;
+  }
+
+  .speedo-svg {
+    width: 180px;
+  }
+
+  .content {
+    padding: 14px 12px;
+  }
+
+  .content h1 {
+    font-size: 20px;
+    letter-spacing: -0.5px;
+  }
+
+  .page-description {
+    font-size: 12px;
+    margin: 6px 0 12px;
+  }
+
+  .map-tools {
+    grid-template-columns: 1fr;
+    height: auto;
+    gap: 12px;
+  }
+
+  .real-map {
+    height: 300px;
+    order: -1;
+    border-radius: var(--radius-md);
+  }
+
+  .map-panel {
+    border-radius: var(--radius-md);
+    padding: 14px;
+  }
+
+  .feature-card {
+    padding: 16px;
+    border-radius: var(--radius-md);
+    margin-top: 12px;
+  }
+}
+
+/* ── Portrait ≤ 600px ─────────────────────────── */
+@media (max-width: 600px) and (orientation: portrait) {
+  .real-map {
+    height: 320px;
+  }
+
+  .app {
+    padding-bottom: 68px;
+  }
+}
+
+/* ── Landscape ≤ 900px ────────────────────────── */
+@media (max-width: 900px) and (orientation: landscape) {
+  .bottom-nav {
+    display: flex !important;
+  }
+
+  .app {
+    padding-bottom: 56px;
+  }
+
+  .topbar {
+    height: 46px;
+    padding: 0 14px;
+  }
+
+  .nav-map {
+    height: 220px;
+  }
+
+  .content {
+    padding: 10px 14px;
+  }
+
+  .content h1 {
+    font-size: 18px;
+  }
+
+  .page-description {
+    font-size: 11px;
+    margin: 6px 0 10px;
+  }
+
+  .map-tools {
+    display: grid;
+    grid-template-columns: 240px minmax(0, 1fr);
+    height: calc(100dvh - 46px - 56px);
+    gap: 10px;
+  }
+
+  .real-map {
+    height: 100%;
+    order: 0;
+    border-radius: var(--radius-md);
+  }
+
+  .map-panel {
+    overflow-y: auto;
+    border-radius: var(--radius-md);
+    padding: 12px;
+  }
+
+  .map-panel h3 {
+    font-size: 12px;
+    margin-bottom: 10px;
+  }
+
+  .map-panel label {
+    font-size: 11px;
+    margin: 10px 0;
+  }
+
+  .map-panel hr {
+    margin: 12px 0;
+  }
+
+  .green-button,
+  .grey-button {
+    padding: 9px;
+    font-size: 12px;
+  }
+
+  .route-result h2 {
+    font-size: 18px;
+  }
+
+  .feature-card {
+    padding: 14px;
+    max-width: 100%;
+  }
+}
+
+/* ── BIKE LANES LAYER & FILTER ────────────────────── */
+.bikelane-filter-label {
+  display: flex !important;
+  align-items: center;
+  gap: 10px;
+  background: rgba(16, 185, 129, 0.08);
+  border: 1.5px solid rgba(16, 185, 129, 0.35);
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  margin-bottom: 12px !important;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.bikelane-filter-label:hover {
+  background: rgba(16, 185, 129, 0.14);
+  border-color: #10b981;
+}
+
+.bikelane-filter-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: #10b981;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+.bikelane-filter-text {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+
+.bikelane-filter-text strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: #065f46;
+}
+
+.bikelane-filter-text small {
+  font-size: 10.5px;
+  color: #047857;
+  font-weight: 500;
+}
+
+.bikelane-tooltip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px 6px;
+  font-size: 11.5px;
+  color: #1e293b;
+}
+
+.bikelane-tooltip strong {
+  color: #065f46;
+  font-weight: 700;
+}
+
+.bikelane-tooltip span {
+  font-size: 10.5px;
+  color: #64748b;
+}
+
+.bikelane-popup {
+  padding: 4px;
+  min-width: 220px;
+  font-family: inherit;
+}
+
+.bikelane-popup-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.bikelane-badge-icon {
+  font-size: 18px;
+}
+
+.bikelane-popup-header strong {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #065f46;
+  line-height: 1.2;
+}
+
+.bikelane-popup-street {
+  font-size: 12px;
+  color: #475569;
+  margin-bottom: 8px;
+}
+
+.bikelane-popup-meta {
+  background: #f1f5f9;
+  padding: 6px 8px;
+  border-radius: 6px;
+  border-left: 3px solid #10b981;
+  font-size: 11.5px;
+  color: #334155;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bikelane-popup-meta p {
+  margin: 0;
+}
+
+/* ── ELEVATION PROFILE & RELIEF BREAKDOWN ─────────────── */
+
+.elev-metric-gain,
+.elev-metric-loss {
+  display: flex;
+  flex-direction: column;
+}
+
+.text-ascent {
+  color: #d97706 !important;
+  font-weight: 800;
+}
+
+.text-descent {
+  color: #0891b2 !important;
+  font-weight: 800;
+}
+
+.elevation-chart-container {
+  margin-top: 14px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 12px 14px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+.elevation-chart-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+
+.elevation-chart-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.elevation-stats-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gain-tag {
+  background: #fef3c7;
+  color: #b45309;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.loss-tag {
+  background: #e0f2fe;
+  color: #0369a1;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 6px;
+}
+
+.elevation-range-info {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  color: #64748b;
+  margin-bottom: 8px;
+}
+
+.elevation-range-info span {
+  background: #f8fafc;
+  padding: 2px 6px;
+  border-radius: 4px;
+  border: 1px solid #f1f5f9;
+}
+
+.elevation-svg-wrapper {
+  position: relative;
+  width: 100%;
+  border-radius: 8px;
+  background: #fafaf9;
+  border: 1px solid #f5f5f4;
+  overflow: hidden;
+}
+
+.elevation-svg {
+  display: block;
+  width: 100%;
+  height: 110px;
+}
+
+.elevation-tooltip-floating {
+  margin-top: 6px;
+  padding: 6px 10px;
+  background: #1e293b;
+  color: #ffffff;
+  border-radius: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 11.5px;
+  animation: fadeIn 0.15s ease-out;
+}
+
+.tooltip-elev {
+  color: #facc15;
+  font-weight: 700;
+}
+
+.tooltip-dist {
+  color: #cbd5e1;
+}
+
+.tooltip-grade {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-weight: 700;
+}
+
+.tooltip-grade.climb {
+  background: #b45309;
+  color: #fef3c7;
+}
+
+.tooltip-grade.descent {
+  background: #0369a1;
+  color: #e0f2fe;
+}
+
+/* ── СЕГМЕНТЫ: ГДЕ ПРОИСХОДЯТ ПОДЪЕМЫ И СПУСКИ ────────── */
+
+.elevation-segments-box {
+  margin-top: 14px;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 12px 14px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+.segments-box-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+
+.segments-box-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #1e293b;
+}
+
+.segments-box-sub {
+  font-size: 11px;
+  color: #64748b;
+}
+
+.elevation-segments-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.elev-seg-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #f8fafc;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.elev-seg-card:hover {
+  background: #f1f5f9;
+  border-color: #cbd5e1;
+  transform: translateY(-1px);
+}
+
+.elev-seg-card.climb {
+  border-left: 4px solid #f59e0b;
+}
+
+.elev-seg-card.descent {
+  border-left: 4px solid #06b6d4;
+}
+
+.elev-seg-card.flat {
+  border-left: 4px solid #94a3b8;
+}
+
+.elev-seg-card.selected {
+  background: #fffbeb;
+  border-color: #f59e0b;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.25);
+}
+
+.elev-seg-card.descent.selected {
+  background: #ecfeff;
+  border-color: #06b6d4;
+  box-shadow: 0 0 0 2px rgba(6, 182, 212, 0.25);
+}
+
+.elev-seg-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.elev-seg-icon {
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.elev-seg-icon.climb {
+  background: #fef3c7;
+  color: #d97706;
+}
+
+.elev-seg-icon.descent {
+  background: #cffafe;
+  color: #0891b2;
+}
+
+.elev-seg-icon.flat {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.elev-seg-info {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.elev-seg-name-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.elev-seg-street {
+  font-size: 12.5px;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 150px;
+}
+
+.elev-seg-type-badge {
+  font-size: 9.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
+.elev-seg-type-badge.climb {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.elev-seg-type-badge.descent {
+  background: #cffafe;
+  color: #0369a1;
+}
+
+.elev-seg-type-badge.flat {
+  background: #f1f5f9;
+  color: #64748b;
+}
+
+.elev-seg-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 10.5px;
+  color: #64748b;
+  margin-top: 2px;
+}
+
+.elev-seg-right {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  flex-shrink: 0;
+  margin-left: 8px;
+}
+
+.elev-seg-diff {
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.elev-seg-diff.climb {
+  color: #d97706;
+}
+
+.elev-seg-diff.descent {
+  color: #0891b2;
+}
+
+.elev-seg-diff.flat {
+  color: #64748b;
+}
+
+.elev-seg-grade {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #475569;
+}
+
+.clear-highlight-btn {
+  margin-top: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  background: #f8fafc;
+  border: 1px dashed #cbd5e1;
+  border-radius: 6px;
+  font-size: 11px;
+  color: #475569;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.clear-highlight-btn:hover {
+  background: #f1f5f9;
+  color: #0f172a;
+}
+
+/* ── КАРТА: ИНТЕРАКТИВНЫЙ МАРКЕР ВЫСОТЫ ────────────────── */
+
+.elev-hover-marker {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.elev-pulse {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #f59e0b;
+  border: 3px solid #ffffff;
+  box-shadow: 0 0 0 4px rgba(245, 158, 11, 0.4), 0 2px 8px rgba(0, 0, 0, 0.3);
+  animation: elev-bounce 1s infinite alternate ease-in-out;
+}
+
+@keyframes elev-bounce {
+  from { transform: scale(0.9); }
+  to { transform: scale(1.15); }
+}
+
+.elev-hover-tooltip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  background: #1e293b;
+  color: #ffffff;
+  padding: 6px 8px;
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+}
+
+.elev-hover-tooltip strong {
+  color: #facc15;
+  font-size: 12px;
+}
+
+.climb-text {
+  color: #fbbf24;
+  font-weight: 700;
+}
+
+.descent-text {
+  color: #38bdf8;
+  font-weight: 700;
+}
+
+.segment-popup {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.segment-popup strong {
+  color: #0f172a;
+}
+
+.segment-popup p {
+  margin: 3px 0 0 0;
+  color: #475569;
+}
+
+/* ── НАВИГАЦИЯ HUD: РЕЛЬЕФ И ШАГИ ─────────────────────── */
+
+.compact-metric-cell.elev {
+  border-left: 1px solid #e2e8f0;
+  padding-left: 8px;
+}
+
+.elev-text {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px !important;
+}
+
+.gain-label {
+  color: #d97706;
+  font-weight: 800;
+}
+
+.loss-label {
+  color: #0891b2;
+  font-weight: 800;
+}
+
+.step-elev-pill {
+  background: #f1f5f9;
+  color: #475569;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.step-grade-pill {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.step-grade-pill.climb {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.step-grade-pill.descent {
+  background: #cffafe;
+  color: #0369a1;
+}
+
+/* ── ЛЕГЕНДА РЕЛЬЕФА НА КАРТЕ ────────────────────────── */
+
+.route-elev-legend {
+  position: absolute;
+  bottom: 24px;
+  right: 14px;
+  z-index: 500;
+  background: rgba(255, 255, 255, 0.95);
+  backdrop-filter: blur(8px);
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(226, 232, 240, 0.9);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-family: inherit;
+  pointer-events: auto;
+}
+
+.route-elev-legend.nav-legend {
+  bottom: 14px;
+  right: 14px;
+}
+
+.legend-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.legend-items {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #1e293b;
+}
+
+.legend-color-dot {
+  width: 14px;
+  height: 5px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.legend-color-dot.climb {
+  background: #f59e0b; /* теплый янтарно-оранжевый */
+}
+
+.legend-color-dot.descent {
+  background: #06b6d4; /* свежий лазурно-бирюзовый */
+}
+
+.legend-color-dot.flat {
+  background: #4f46e5; /* насыщенный синий индиго */
+}
+
+/* Всплывающая подсказка над сегментом маршрута на карте */
+.route-elev-tooltip {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  padding: 3px 2px;
+  font-family: inherit;
+}
+
+.route-elev-tooltip strong {
+  color: #0f172a;
+  font-size: 11.5px;
+}
+
+.route-elev-tooltip span {
+  color: #475569;
+}
+
+.tooltip-grade-num {
+  font-weight: 700;
+  color: #2563eb;
+}
+
+/* ── ПРОФИЛЬ И РЕГИСТРАЦИЯ ───────────────────────────── */
+
+.profile-page-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.logout-btn-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  background: #fef2f2;
+  color: #ef4444;
+  border: 1px solid #fecaca;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  flex-shrink: 0;
+}
+
+.logout-btn-header:hover {
+  background: #fee2e2;
+  border-color: #fca5a5;
+}
+
+.profile-dashboard-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 680px;
+}
+
+.profile-main-card {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.profile-avatar-wrap {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.profile-big-avatar {
+  width: 72px;
+  height: 72px;
+  border-radius: 20px;
+  background: #ffc72c;
+  color: #1e1b4b;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 4px 12px rgba(255, 199, 44, 0.35);
+  flex-shrink: 0;
+}
+
+.profile-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: #ecfdf5;
+  color: #059669;
+  border: 1px solid #a7f3d0;
+  padding: 3px 8px;
+  border-radius: 20px;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.profile-user-info h2 {
+  margin: 0 0 6px 0;
+  font-size: 20px;
+  color: #0f172a;
+}
+
+.profile-email-text,
+.profile-phone-text,
+.profile-reg-date {
+  margin: 0 0 4px 0;
+  font-size: 12.5px;
+  color: #64748b;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.profile-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px solid #f1f5f9;
+}
+
+.profile-stat-box {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 2px;
+}
+
+.profile-stat-num {
+  font-size: 16px;
+  font-weight: 800;
+  color: #0f172a;
+}
+
+.profile-stat-label {
+  font-size: 10.5px;
+  color: #64748b;
+  font-weight: 600;
+}
+
+.profile-edit-card h3 {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 14px 0;
+  font-size: 14px;
+  color: #0f172a;
+}
+
+/* Формы авторизации и регистрации */
+.auth-container {
+  max-width: 480px;
+  margin: 0 auto 30px auto;
+}
+
+.auth-card {
+  padding: 24px 22px !important;
+}
+
+.auth-tabs-toggle {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: #f1f5f9;
+  padding: 4px;
+  border-radius: 10px;
+  margin-bottom: 20px;
+  gap: 4px;
+}
+
+.auth-tab-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  border: none;
+  background: transparent;
+  color: #64748b;
+  border-radius: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+
+.auth-tab-btn.active {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.form-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.form-row-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+@media (max-width: 480px) {
+  .form-row-2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.form-label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #334155;
+}
+
+.form-input {
+  width: 100%;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  font-size: 13px;
+  color: #0f172a;
+  outline: none;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  box-sizing: border-box;
+}
+
+.form-input:focus {
+  border-color: #ffc72c;
+  box-shadow: 0 0 0 3px rgba(255, 199, 44, 0.25);
+}
+
+/* Обертка для поля пароля с кнопкой "Показать пароль" */
+.password-input-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.password-input {
+  padding-right: 40px !important;
+}
+
+.password-toggle-btn {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: none;
+  color: #64748b;
+  cursor: pointer;
+  padding: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  transition: color 0.15s ease, background 0.15s ease;
+}
+
+.password-toggle-btn:hover {
+  color: #0f172a;
+  background: #f1f5f9;
+}
+
+/* Комбинированное поле телефона (код страны + номер) */
+.phone-input-combo {
+  display: flex;
+  align-items: stretch;
+  width: 100%;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #ffffff;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.phone-input-combo:focus-within {
+  border-color: #ffc72c;
+  box-shadow: 0 0 0 3px rgba(255, 199, 44, 0.25);
+}
+
+.country-code-select-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  background: #f8fafc;
+  border-right: 1px solid #cbd5e1;
+  flex-shrink: 0;
+}
+
+.country-code-select {
+  appearance: none;
+  -webkit-appearance: none;
+  background: transparent;
+  border: none;
+  padding: 9px 24px 9px 10px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #1e293b;
+  cursor: pointer;
+  outline: none;
+}
+
+.country-code-select-wrap .select-arrow-icon {
+  position: absolute;
+  right: 6px;
+  pointer-events: none;
+  color: #64748b;
+}
+
+.phone-number-input {
+  border: none !important;
+  border-radius: 0 !important;
+  box-shadow: none !important;
+  flex: 1;
+}
+
+/* Селектор типа велосипеда */
+.custom-select-wrapper {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.form-select {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 32px !important;
+  cursor: pointer;
+  font-weight: 500;
+  color: #0f172a;
+}
+
+.custom-select-wrapper .select-arrow-icon {
+  position: absolute;
+  right: 10px;
+  pointer-events: none;
+  color: #64748b;
+}
+
+.auth-submit-btn {
+  margin-top: 6px;
+  padding: 10px 16px;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+.auth-switch-note {
+  margin: 8px 0 0 0;
+  text-align: center;
+  font-size: 12px;
+  color: #64748b;
+}
+
+.text-link-btn {
+  background: none;
+  border: none;
+  color: #0284c7;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+  font-size: 12px;
+  text-decoration: underline;
+}
+
+.text-link-btn:hover {
+  color: #0369a1;
+}
+
+.auth-alert {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  margin-bottom: 12px;
+  animation: fadeIn 0.2s ease-out;
+}
+
+.auth-alert.error {
+  background: #fef2f2;
+  color: #b91c1c;
+  border: 1px solid #fecaca;
+}
+
+.auth-alert.success {
+  background: #ecfdf5;
+  color: #047857;
+  border: 1px solid #a7f3d0;
+}
+
+/* ── SQLITE БАЗА ДАННЫХ И МАРШРУТЫ ────────────────────── */
+
+.routes-tab-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+}
+
+.db-badge-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 20px;
+  background: #f0fdf4;
+  color: #166534;
+  border: 1px solid #bbf7d0;
+  font-size: 11.5px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.sqlite-db-status-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  padding: 8px 12px;
+  border-radius: 8px;
+  font-size: 11.5px;
+  color: #475569;
+}
+
+.sqlite-icon {
+  color: #0284c7;
+  flex-shrink: 0;
+}
+
+.saved-route-card {
+  position: relative;
+  transition: all 0.2s ease;
+}
+
+.saved-route-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.delete-route-mini-btn {
+  background: transparent;
+  border: 1px solid #e2e8f0;
+  color: #94a3b8;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.delete-route-mini-btn:hover {
+  background: #fef2f2;
+  border-color: #fca5a5;
+  color: #ef4444;
+}
+
+.saved-route-elev-meta {
+  font-size: 12px;
+  color: #475569;
+}
+
+.gain-text {
+  color: #d97706;
+  font-weight: 700;
+}
+
+.loss-text {
+  color: #0891b2;
+  font-weight: 700;
+}
+
+
+
+
+
