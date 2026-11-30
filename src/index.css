@@ -6,47 +6,66 @@
 
 :root {
   /* Фирменная палитра MapMagic */
-  --header-bg:    #222024;     /* Тёмно-графитовый верхний бар и меню */
-  --header-item:  #2f2d33;     /* Активный пункт меню в хедере */
-  --header-hover: #38353d;     /* Hover в хедере */
-  --header-border:#333038;
+  --header-bg: #222024;
+  /* Тёмно-графитовый верхний бар и меню */
+  --header-item: #2f2d33;
+  /* Активный пункт меню в хедере */
+  --header-hover: #38353d;
+  /* Hover в хедере */
+  --header-border: #333038;
 
-  --bg-page:      #f4f5f7;     /* Светлый чистый фон страницы */
-  --bg-card:      #ffffff;     /* Белые карточки и плашки */
-  --bg-input:     #ffffff;     /* Белые инпуты */
-  --bg-subtle:    #f8f9fa;     /* Подложка спидометра/блоков */
+  --bg-page: #f4f5f7;
+  /* Светлый чистый фон страницы */
+  --bg-card: #ffffff;
+  /* Белые карточки и плашки */
+  --bg-input: #ffffff;
+  /* Белые инпуты */
+  --bg-subtle: #f8f9fa;
+  /* Подложка спидометра/блоков */
 
-  --border:       #e2e5eb;     /* Тонкие аккуратные рамки */
-  --border-focus: #ffc72c;     /* Золотистый фокус */
+  --border: #e2e5eb;
+  /* Тонкие аккуратные рамки */
+  --border-focus: #ffc72c;
+  /* Золотистый фокус */
 
   /* Акценты MapMagic */
-  --yellow:       #ffc72c;     /* Фирменный жёлтый кнопки "+ Добавить" и "Зарегистрироваться" */
+  --yellow: #ffc72c;
+  /* Фирменный жёлтый кнопки "+ Добавить" и "Зарегистрироваться" */
   --yellow-hover: #ffd54f;
-  --yellow-dark:  #e0a814;
-  --yellow-bg:    #fff8e1;
+  --yellow-dark: #e0a814;
+  --yellow-bg: #fff8e1;
 
-  --track-pink:   #e11d48;     /* Розово-малиновый трек маршрута MapMagic */
-  --track-hover:  #be123c;
+  --track-pink: #e11d48;
+  /* Розово-малиновый трек маршрута MapMagic */
+  --track-hover: #be123c;
 
-  --green:        #10b981;     /* Парки и точка А */
-  --blue:         #0284c7;     /* Места и вода */
-  --purple:       #8b5cf6;     /* Велоточки */
-  --danger:       #ef4444;     /* Опасность и точка Б */
+  --green: #10b981;
+  /* Парки и точка А */
+  --blue: #0284c7;
+  /* Места и вода */
+  --purple: #8b5cf6;
+  /* Велоточки */
+  --danger: #ef4444;
+  /* Опасность и точка Б */
 
   /* Текст */
-  --text-main:    #18181b;     /* Глубокий тёмный для текста на белом */
-  --text-muted:   #64748b;     /* Второстепенный текст */
-  --text-light:   #f8fafc;     /* Белый текст в хедере */
-  --text-nav:     #d1d5db;     /* Пункты меню в сайдбаре/хедере */
+  --text-main: #18181b;
+  /* Глубокий тёмный для текста на белом */
+  --text-muted: #64748b;
+  /* Второстепенный текст */
+  --text-light: #f8fafc;
+  /* Белый текст в хедере */
+  --text-nav: #d1d5db;
+  /* Пункты меню в сайдбаре/хедере */
 
-  --shadow-sm:    0 2px 8px rgba(0, 0, 0, 0.06);
-  --shadow-md:    0 4px 16px rgba(0, 0, 0, 0.08);
-  --shadow-lg:    0 10px 30px rgba(0, 0, 0, 0.12);
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.06);
+  --shadow-md: 0 4px 16px rgba(0, 0, 0, 0.08);
+  --shadow-lg: 0 10px 30px rgba(0, 0, 0, 0.12);
 
-  --radius-lg:    16px;
-  --radius-md:    12px;
-  --radius-sm:    8px;
-  --radius-pill:  9999px;
+  --radius-lg: 16px;
+  --radius-md: 12px;
+  --radius-sm: 8px;
+  --radius-pill: 9999px;
 
   font-family: 'Inter', sans-serif;
   color: var(--text-main);
@@ -56,7 +75,11 @@
   -webkit-font-smoothing: antialiased;
 }
 
-* { box-sizing: border-box; margin: 0; padding: 0; }
+* {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
 
 body {
   min-width: 320px;
@@ -64,8 +87,15 @@ body {
   background: var(--bg-page);
 }
 
-button, input, textarea { font: inherit; }
-button { cursor: pointer; }
+button,
+input,
+textarea {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
 
 /* ── LAYOUT ───────────────────────────────────────── */
 
@@ -254,9 +284,11 @@ button { cursor: pointer; }
 .hamburger.open span:nth-child(1) {
   transform: translateY(6px) rotate(45deg);
 }
+
 .hamburger.open span:nth-child(2) {
   opacity: 0;
 }
+
 .hamburger.open span:nth-child(3) {
   transform: translateY(-6px) rotate(-45deg);
 }
@@ -280,8 +312,15 @@ button { cursor: pointer; }
 }
 
 @keyframes fadeDown {
-  from { opacity: 0; transform: translateY(-8px); }
-  to   { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(-8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .dropdown-nav-item {
@@ -563,6 +602,7 @@ button { cursor: pointer; }
     opacity: 0;
     transform: scale(0.95) translateY(12px);
   }
+
   to {
     opacity: 1;
     transform: scale(1) translateY(0);
@@ -759,11 +799,13 @@ button { cursor: pointer; }
 .choice-title {
   margin-bottom: 10px;
 }
+
 .choice-title strong {
   display: block;
   font-size: 13px;
   color: #0f172a;
 }
+
 .choice-title p {
   font-size: 11px;
   color: #64748b;
@@ -796,6 +838,7 @@ button { cursor: pointer; }
   color: #ffffff;
   box-shadow: 0 2px 8px rgba(16, 185, 129, 0.3);
 }
+
 .choice-btn-route:hover {
   background: #059669;
   transform: translateY(-1px);
@@ -806,6 +849,7 @@ button { cursor: pointer; }
   color: #ffffff;
   box-shadow: 0 2px 8px rgba(59, 130, 246, 0.3);
 }
+
 .choice-btn-third:hover {
   background: #2563eb;
   transform: translateY(-1px);
@@ -816,6 +860,7 @@ button { cursor: pointer; }
   color: #64748b;
   border: 1px solid #cbd5e1;
 }
+
 .choice-btn-reset:hover {
   background: #fee2e2;
   color: #dc2626;
@@ -832,9 +877,17 @@ button { cursor: pointer; }
 }
 
 @keyframes pulseBorder {
-  0% { border-color: #93c5fd; }
-  50% { border-color: #2563eb; }
-  100% { border-color: #93c5fd; }
+  0% {
+    border-color: #93c5fd;
+  }
+
+  50% {
+    border-color: #2563eb;
+  }
+
+  100% {
+    border-color: #93c5fd;
+  }
 }
 
 /* Floating overlay on map */
@@ -863,12 +916,14 @@ button { cursor: pointer; }
 .two-points-title {
   text-align: center;
 }
+
 .two-points-title span {
   font-weight: 800;
   font-size: 13px;
   display: block;
   letter-spacing: 0.2px;
 }
+
 .two-points-title small {
   font-size: 11px;
   color: #94a3b8;
@@ -898,6 +953,7 @@ button { cursor: pointer; }
   background: #10b981;
   color: #ffffff;
 }
+
 .btn-action.btn-build:hover {
   background: #059669;
   transform: translateY(-1px);
@@ -907,6 +963,7 @@ button { cursor: pointer; }
   background: #3b82f6;
   color: #ffffff;
 }
+
 .btn-action.btn-add-third:hover {
   background: #2563eb;
   transform: translateY(-1px);
@@ -916,6 +973,7 @@ button { cursor: pointer; }
   background: rgba(255, 255, 255, 0.15);
   color: #f1f5f9;
 }
+
 .btn-action.btn-reset:hover {
   background: #ef4444;
   color: #ffffff;
@@ -1072,8 +1130,13 @@ button { cursor: pointer; }
 }
 
 @keyframes spin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* ── ROUTE RESULT ─────────────────────────────────── */
@@ -1243,17 +1306,28 @@ button { cursor: pointer; }
   background: #ffffff;
   border: 1px solid #f1f5f9;
   border-radius: var(--radius-sm);
-  box-shadow: 0 1px 3px rgba(0,0,0,0.03);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
 }
 
 .step-card-left {
   margin-top: 2px;
 }
 
-.step-icon.straight { color: #0284c7; }
-.step-icon.right { color: #f59e0b; }
-.step-icon.left { color: #8b5cf6; }
-.step-icon.arrive { color: #10b981; }
+.step-icon.straight {
+  color: #0284c7;
+}
+
+.step-icon.right {
+  color: #f59e0b;
+}
+
+.step-icon.left {
+  color: #8b5cf6;
+}
+
+.step-icon.arrive {
+  color: #10b981;
+}
 
 .step-card-content {
   flex: 1;
@@ -1668,14 +1742,45 @@ button { cursor: pointer; }
   font-size: 16px;
 }
 
-.map-pin.park   { background: var(--green); }
-.map-pin.place  { background: var(--blue); }
-.map-pin.bike   { background: var(--yellow); color: #1a181b; }
-.map-pin.danger { background: var(--danger); }
-.map-pin.flag   { background: #dc2626; color: #ffffff; }
-.map-pin.start  { background: var(--green); color: #ffffff; font-weight: 900; }
-.map-pin.mid    { background: #3b82f6; color: #ffffff; font-weight: 900; }
-.map-pin.finish { background: var(--track-pink); color: #ffffff; font-weight: 900; }
+.map-pin.park {
+  background: var(--green);
+}
+
+.map-pin.place {
+  background: var(--blue);
+}
+
+.map-pin.bike {
+  background: var(--yellow);
+  color: #1a181b;
+}
+
+.map-pin.danger {
+  background: var(--danger);
+}
+
+.map-pin.flag {
+  background: #dc2626;
+  color: #ffffff;
+}
+
+.map-pin.start {
+  background: var(--green);
+  color: #ffffff;
+  font-weight: 900;
+}
+
+.map-pin.mid {
+  background: #3b82f6;
+  color: #ffffff;
+  font-weight: 900;
+}
+
+.map-pin.finish {
+  background: var(--track-pink);
+  color: #ffffff;
+  font-weight: 900;
+}
 
 .map-note {
   color: var(--text-muted);
@@ -1703,7 +1808,8 @@ button { cursor: pointer; }
   border-color: #cbd5e1;
 }
 
-.feature-card h2, .feature-card h3 {
+.feature-card h2,
+.feature-card h3 {
   color: var(--text-main);
   font-weight: 800;
 }
@@ -1926,8 +2032,15 @@ button { cursor: pointer; }
 }
 
 @keyframes pulse-ring {
-  0%, 100% { box-shadow: 0 0 0 7px rgba(2, 132, 199, 0.25), 0 2px 10px rgba(0, 0, 0, 0.3); }
-  50%      { box-shadow: 0 0 0 12px rgba(2, 132, 199, 0.12), 0 2px 10px rgba(0, 0, 0, 0.3); }
+
+  0%,
+  100% {
+    box-shadow: 0 0 0 7px rgba(2, 132, 199, 0.25), 0 2px 10px rgba(0, 0, 0, 0.3);
+  }
+
+  50% {
+    box-shadow: 0 0 0 12px rgba(2, 132, 199, 0.12), 0 2px 10px rgba(0, 0, 0, 0.3);
+  }
 }
 
 .my-location-dot {
@@ -2676,8 +2789,13 @@ button { cursor: pointer; }
 }
 
 @keyframes elev-bounce {
-  from { transform: scale(0.9); }
-  to { transform: scale(1.15); }
+  from {
+    transform: scale(0.9);
+  }
+
+  to {
+    transform: scale(1.15);
+  }
 }
 
 .elev-hover-tooltip {
@@ -2827,15 +2945,18 @@ button { cursor: pointer; }
 }
 
 .legend-color-dot.climb {
-  background: #f59e0b; /* теплый янтарно-оранжевый */
+  background: #f59e0b;
+  /* теплый янтарно-оранжевый */
 }
 
 .legend-color-dot.descent {
-  background: #06b6d4; /* свежий лазурно-бирюзовый */
+  background: #06b6d4;
+  /* свежий лазурно-бирюзовый */
 }
 
 .legend-color-dot.flat {
-  background: #4f46e5; /* насыщенный синий индиго */
+  background: #4f46e5;
+  /* насыщенный синий индиго */
 }
 
 /* Всплывающая подсказка над сегментом маршрута на карте */
@@ -3356,11 +3477,21 @@ button { cursor: pointer; }
   cursor: pointer;
   box-shadow: 0 2px 8px rgba(245, 158, 11, 0.35);
   transition: all 0.15s ease;
+  white-space: nowrap;
 }
 
 .topbar-cockpit-btn:hover {
   transform: translateY(-1px);
   box-shadow: 0 4px 12px rgba(245, 158, 11, 0.45);
+}
+
+@media (max-width: 540px) {
+  .topbar-cockpit-btn span {
+    display: none;
+  }
+  .topbar-cockpit-btn {
+    padding: 6px 9px;
+  }
 }
 
 .cockpit-launch-banner {
@@ -3813,6 +3944,7 @@ button { cursor: pointer; }
     box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.7);
     filter: brightness(1);
   }
+
   100% {
     box-shadow: 0 0 0 10px rgba(220, 38, 38, 0);
     filter: brightness(1.2);
@@ -3824,9 +3956,19 @@ button { cursor: pointer; }
 }
 
 @keyframes rotateShake {
-  0%, 100% { transform: rotate(0deg); }
-  25% { transform: rotate(-10deg); }
-  75% { transform: rotate(10deg); }
+
+  0%,
+  100% {
+    transform: rotate(0deg);
+  }
+
+  25% {
+    transform: rotate(-10deg);
+  }
+
+  75% {
+    transform: rotate(10deg);
+  }
 }
 
 /* Модальное окно успешного заезда */
@@ -4173,12 +4315,15 @@ button { cursor: pointer; }
     grid-template-columns: 1fr 1fr;
     gap: 12px;
   }
+
   .speedo-tab-actions-row {
     flex-direction: column;
   }
+
   .speedo-tab-card {
     padding: 24px 16px;
   }
+
   .speedo-fullscreen-primary-btn {
     padding: 14px 16px;
   }
@@ -4233,7 +4378,8 @@ button { cursor: pointer; }
 }
 
 .locate-arrow-icon {
-  transform: rotate(45deg); /* Классическая стрелка компаса/навигации Google/Яндекс Карт */
+  transform: rotate(45deg);
+  /* Классическая стрелка компаса/навигации Google/Яндекс Карт */
   transition: transform 0.2s ease, fill 0.2s ease;
 }
 
@@ -4247,8 +4393,13 @@ button { cursor: pointer; }
 }
 
 @keyframes spinLocate {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .map-locate-error-banner {
@@ -4331,6 +4482,7 @@ button { cursor: pointer; }
     width: 44px;
     height: 44px;
   }
+
   .cockpit-locate-fab {
     bottom: 120px;
     right: 16px;
@@ -4338,8 +4490,3 @@ button { cursor: pointer; }
     height: 46px;
   }
 }
-
-
-
-
-

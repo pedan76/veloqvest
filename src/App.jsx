@@ -2379,6 +2379,16 @@ function App() {
               <MapPin size={14} />
               <span>Бишкек</span>
             </div>
+            <button
+              type="button"
+              className="topbar-cockpit-btn"
+              onClick={() => setIsCockpitOpen(true)}
+              title="Открыть спидометр и карту на весь экран"
+              aria-label="Спидометр"
+            >
+              <Gauge size={15} />
+              <span>Спидометр</span>
+            </button>
             <div className="topbar-user" onClick={() => setActiveTab('Профиль')}>
               <User size={14} />
               <span>{username}</span>
