@@ -571,6 +571,11 @@ function veloquestDatabasePlugin() {
               ORDER BY created_at DESC
             `).all(userId, userId)
 
+            const deletedRows = db.prepare(`
+              SELECT id FROM deleted_routes WHERE user_id = ? OR user_id = 'all'
+            `).all(userId)
+            const deletedRouteIds = deletedRows.map(d => String(d.id))
+
             const routes = rows.map(r => ({
               id: r.id,
               userId: r.user_id,
@@ -588,7 +593,7 @@ function veloquestDatabasePlugin() {
               createdAt: r.created_at
             }))
 
-            return sendJson(res, 200, { ok: true, routes })
+            return sendJson(res, 200, { ok: true, routes, deletedRouteIds })
           }
 
           // 7. Сохранение маршрута (с поддержкой max_speed)

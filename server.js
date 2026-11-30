@@ -701,6 +701,11 @@ const server = http.createServer(async (req, res) => {
         ORDER BY created_at DESC
       `).all(userId, userId)
 
+      const deletedRows = db.prepare(`
+        SELECT id FROM deleted_routes WHERE user_id = ? OR user_id = 'all'
+      `).all(userId)
+      const deletedRouteIds = deletedRows.map(d => String(d.id))
+
       const routes = rows.map(r => ({
         id: r.id,
         userId: r.user_id,
@@ -718,7 +723,7 @@ const server = http.createServer(async (req, res) => {
         createdAt: r.created_at
       }))
 
-      sendJson(res, 200, { ok: true, routes })
+      sendJson(res, 200, { ok: true, routes, deletedRouteIds })
       return
     }
 

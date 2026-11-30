@@ -1,5 +1,5 @@
 
-import { useState, useEffect, useRef, useMemo } from 'react'
+import { useState, useEffect, useRef, useMemo, useCallback } from 'react'
 import {
   MapContainer,
   TileLayer,
@@ -74,7 +74,9 @@ import {
   ArrowLeft,
   Search,
   AtSign,
-  SunMedium
+  SunMedium,
+  RotateCcw,
+  RefreshCw
 } from 'lucide-react'
 
 // Популярные типы и модели велосипедов для выбора
@@ -1681,46 +1683,106 @@ function App() {
     }
   }, [currentUser])
 
-  // Загрузка маршрутов текущего аккаунта из базы данных SQLite
-  useEffect(() => {
-    async function loadUserRoutes() {
-      // Чёрный список удалённых маршрутов, чтобы они гарантированно не всплывали
-      const deletedIds = new Set(
-        JSON.parse(localStorage.getItem('veloquest_deleted_routes') || '[]').map(String)
-      )
+  const [isSyncingRoutes, setIsSyncingRoutes] = useState(false)
 
-      if (currentUser && currentUser.id) {
-        try {
-          const dbRoutes = await apiGetRoutes(currentUser.id)
-          const allDbRoutes = Array.isArray(dbRoutes) ? dbRoutes : (dbRoutes?.routes || [])
-          // Исключаем удалённые маршруты
-          const validDbRoutes = allDbRoutes.filter(r => !deletedIds.has(String(r.id)))
+  // Загрузка и синхронизация маршрутов текущего аккаунта из базы данных SQLite
+  const loadUserRoutes = useCallback(async (isManual = false) => {
+    if (isManual) setIsSyncingRoutes(true)
 
-          setSavedRoutes(validDbRoutes)
-          try {
-            localStorage.setItem('veloquest_saved_routes_' + currentUser.id, JSON.stringify(validDbRoutes))
-          } catch { }
-          return
-        } catch (e) {
-          console.warn('Не удалось загрузить маршруты из SQLite, используем локальные:', e.message)
-        }
-      }
+    // Читаем локальный чёрный список удалённых маршрутов
+    let localDeleted = []
+    try {
+      localDeleted = JSON.parse(localStorage.getItem('veloquest_deleted_routes') || '[]').map(String)
+    } catch { }
 
-      // Fallback на localStorage если аккаунт гостевой или оффлайн
+    const combinedDeletedSet = new Set(localDeleted)
+
+    if (currentUser && currentUser.id) {
       try {
-        const local = localStorage.getItem('veloquest_saved_routes_' + (currentUser?.id || 'guest'))
-        if (local) {
-          const parsed = JSON.parse(local)
-          if (Array.isArray(parsed)) {
-            const clean = parsed.filter(r => !deletedIds.has(String(r.id)))
-            setSavedRoutes(clean)
-          }
+        const resData = await apiGetRoutes(currentUser.id)
+        const allDbRoutes = Array.isArray(resData) ? resData : (resData?.routes || [])
+        const serverDeletedIds = Array.isArray(resData?.deletedRouteIds) ? resData.deletedRouteIds.map(String) : []
+
+        // Синхронизируем список удалённых между всеми устройствами (ПК, телефон)
+        for (const id of serverDeletedIds) {
+          combinedDeletedSet.add(id)
         }
-      } catch { }
+        try {
+          localStorage.setItem('veloquest_deleted_routes', JSON.stringify(Array.from(combinedDeletedSet)))
+        } catch { }
+
+        // Исключаем удалённые маршруты
+        const validDbRoutes = allDbRoutes.filter(r => !combinedDeletedSet.has(String(r.id)))
+
+        setSavedRoutes(validDbRoutes)
+        try {
+          localStorage.setItem('veloquest_saved_routes_' + currentUser.id, JSON.stringify(validDbRoutes))
+        } catch { }
+
+        // Подчищаем гостевой кэш, если там были удалённые id
+        try {
+          const guest = JSON.parse(localStorage.getItem('veloquest_saved_routes_guest') || '[]')
+          if (Array.isArray(guest)) {
+            const cleanGuest = guest.filter(r => !combinedDeletedSet.has(String(r.id)))
+            localStorage.setItem('veloquest_saved_routes_guest', JSON.stringify(cleanGuest))
+          }
+        } catch { }
+
+        if (isManual) {
+          setTimeout(() => setIsSyncingRoutes(false), 500)
+        }
+        return
+      } catch (e) {
+        console.warn('Не удалось загрузить маршруты из SQLite, используем локальные:', e.message)
+      }
     }
 
-    loadUserRoutes()
+    // Fallback на localStorage если аккаунт гостевой или оффлайн
+    try {
+      const local = localStorage.getItem('veloquest_saved_routes_' + (currentUser?.id || 'guest'))
+      if (local) {
+        const parsed = JSON.parse(local)
+        if (Array.isArray(parsed)) {
+          const clean = parsed.filter(r => !combinedDeletedSet.has(String(r.id)))
+          setSavedRoutes(clean)
+        }
+      }
+    } catch { }
+
+    if (isManual) {
+      setTimeout(() => setIsSyncingRoutes(false), 500)
+    }
   }, [currentUser])
+
+  // 1. Загрузка маршрутов при смене пользователя
+  useEffect(() => {
+    loadUserRoutes()
+  }, [loadUserRoutes])
+
+  // 2. Автоматическая синхронизация при открытии вкладки "Маршруты"
+  useEffect(() => {
+    if (activeTab === 'Маршруты') {
+      loadUserRoutes()
+    }
+  }, [activeTab, loadUserRoutes])
+
+  // 3. Автоматическая синхронизация при возврате на страницу (разблокировка телефона, возврат во вкладку)
+  useEffect(() => {
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        loadUserRoutes()
+      }
+    }
+    const handleOnline = () => {
+      loadUserRoutes()
+    }
+    document.addEventListener('visibilitychange', handleVisibility)
+    window.addEventListener('online', handleOnline)
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility)
+      window.removeEventListener('online', handleOnline)
+    }
+  }, [loadUserRoutes])
 
   // Состояние доступности локальной базы данных
   const [dbInfo, setDbInfo] = useState({ ok: true, usersCount: 0, routesCount: 0 })
@@ -1968,7 +2030,10 @@ function App() {
   const [recordedTrack, setRecordedTrack] = useState([])
   const [stopConfirming, setStopConfirming] = useState(false)
   const [rideSavedModal, setRideSavedModal] = useState(null)
+  const [restoredRideToast, setRestoredRideToast] = useState(false)
   const stopTimeoutRef = useRef(null)
+  const prevTimeRef = useRef(null)
+  const prevPosRef = useRef(null)
 
   // Таймер времени текущей поездки
   useEffect(() => {
@@ -2553,37 +2618,55 @@ function App() {
     setSavedRoutes([])
     try {
       localStorage.removeItem('veloquest_user')
+      localStorage.removeItem('veloquest_active_ride')
     } catch { }
+    setRestoredRideToast(false)
     setAuthMode('register')
     setAuthSuccess('')
     setAuthError('')
   }
 
-  function startTracking() {
+  const startTracking = useCallback((isResume = false) => {
     if (!navigator.geolocation) return
     setTracking(true)
     setSpeed(0)
-    setMaxSpeed(0)
-    setRideSeconds(0)
-    setRideDistanceKm(0)
-    setPrevPos(null)
-    setPrevTime(null)
     setStopConfirming(false)
 
-    // 1. Сразу определяем текущее местоположение при старте
-    navigator.geolocation.getCurrentPosition(
-      pos => {
-        const startCoords = [pos.coords.latitude, pos.coords.longitude]
-        setCurrentLocation(startCoords)
-        setRecordedTrack([startCoords])
-        setPrevPos(startCoords)
-        setPrevTime(Date.now())
-      },
-      err => {
-        console.warn('Ошибка начальной геолокации при старте:', err)
-      },
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
-    )
+    if (!isResume) {
+      setMaxSpeed(0)
+      setRideSeconds(0)
+      setRideDistanceKm(0)
+      setPrevPos(null)
+      setPrevTime(null)
+      prevPosRef.current = null
+      prevTimeRef.current = null
+      setRecordedTrack([])
+    } else {
+      prevTimeRef.current = Date.now()
+    }
+
+    if (watchId !== null) {
+      navigator.geolocation.clearWatch(watchId)
+    }
+
+    // 1. При холодном старте сразу определяем текущее местоположение
+    if (!isResume) {
+      navigator.geolocation.getCurrentPosition(
+        pos => {
+          const startCoords = [pos.coords.latitude, pos.coords.longitude]
+          setCurrentLocation(startCoords)
+          setRecordedTrack([startCoords])
+          setPrevPos(startCoords)
+          setPrevTime(Date.now())
+          prevPosRef.current = startCoords
+          prevTimeRef.current = Date.now()
+        },
+        err => {
+          console.warn('Ошибка начальной геолокации при старте:', err)
+        },
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+      )
+    }
 
     // 2. Непрерывное отслеживание движения и отрисовка маршрута в реальном времени
     const id = navigator.geolocation.watchPosition(
@@ -2609,22 +2692,25 @@ function App() {
           setMaxSpeed(prev => Math.max(prev, kmh))
         }
 
-        setPrevPos(prev => {
-          if (prev && prevTime) {
-            const dist = calculateDistance(prev, coords)
-            if (dist > 0.003) {
-              setRideDistanceKm(d => d + dist)
-            }
-            if (pos.coords.speed === null || pos.coords.speed === undefined) {
-              const dt = (now - prevTime) / 3600000
-              const kmh = dt > 0 ? Math.round(dist / dt) : 0
-              setSpeed(kmh)
-              setMaxSpeed(m => Math.max(m, kmh))
-            }
+        const lastPos = prevPosRef.current
+        const lastTime = prevTimeRef.current
+
+        if (lastPos && lastTime) {
+          const dist = calculateDistance(lastPos, coords)
+          if (dist > 0.003) {
+            setRideDistanceKm(d => d + dist)
           }
-          setPrevTime(now)
-          return coords
-        })
+          if (pos.coords.speed === null || pos.coords.speed === undefined) {
+            const dt = (now - lastTime) / 3600000
+            const kmh = dt > 0 ? Math.round(dist / dt) : 0
+            setSpeed(kmh)
+            setMaxSpeed(m => Math.max(m, kmh))
+          }
+        }
+        prevPosRef.current = coords
+        prevTimeRef.current = now
+        setPrevPos(coords)
+        setPrevTime(now)
       },
       err => {
         console.warn('Ошибка watchPosition:', err)
@@ -2632,7 +2718,191 @@ function App() {
       { enableHighAccuracy: true, maximumAge: 0 }
     )
     setWatchId(id)
-  }
+  }, [watchId])
+
+  // Сброс и отмена активной поездки
+  const cancelActiveRide = useCallback(() => {
+    if (watchId !== null) {
+      navigator.geolocation.clearWatch(watchId)
+      setWatchId(null)
+    }
+    setTracking(false)
+    setSpeed(0)
+    setMaxSpeed(0)
+    setRideSeconds(0)
+    setRideDistanceKm(0)
+    setPrevPos(null)
+    setPrevTime(null)
+    prevTimeRef.current = null
+    prevPosRef.current = null
+    setRecordedTrack([])
+    setStopConfirming(false)
+    setRestoredRideToast(false)
+    try {
+      localStorage.removeItem('veloquest_active_ride')
+    } catch { }
+  }, [watchId])
+
+  // Восстановление активной поездки при перезагрузке страницы
+  useEffect(() => {
+    try {
+      const savedRideStr = localStorage.getItem('veloquest_active_ride')
+      if (savedRideStr) {
+        const savedRide = JSON.parse(savedRideStr)
+        // Проверяем актуальность сессии (не старше 24 часов)
+        if (savedRide && savedRide.timestamp && (Date.now() - savedRide.timestamp < 24 * 3600 * 1000)) {
+          if (Array.isArray(savedRide.recordedTrack) && savedRide.recordedTrack.length > 0) {
+            setRecordedTrack(savedRide.recordedTrack)
+          }
+          if (typeof savedRide.rideSeconds === 'number' && savedRide.rideSeconds > 0) {
+            setRideSeconds(savedRide.rideSeconds)
+          }
+          if (typeof savedRide.rideDistanceKm === 'number' && savedRide.rideDistanceKm > 0) {
+            setRideDistanceKm(savedRide.rideDistanceKm)
+          }
+          if (typeof savedRide.maxSpeed === 'number' && savedRide.maxSpeed > 0) {
+            setMaxSpeed(savedRide.maxSpeed)
+          }
+          if (savedRide.prevPos) {
+            setPrevPos(savedRide.prevPos)
+            prevPosRef.current = savedRide.prevPos
+          }
+          if (savedRide.isCockpitOpen) {
+            setIsCockpitOpen(true)
+          }
+          if (savedRide.startPoint) setStartPoint(savedRide.startPoint)
+          if (savedRide.midPoint) setMidPoint(savedRide.midPoint)
+          if (savedRide.finishPoint) setFinishPoint(savedRide.finishPoint)
+          if (savedRide.routeCoordinates && savedRide.routeCoordinates.length > 0) {
+            setRouteCoordinates(savedRide.routeCoordinates)
+          }
+          if (savedRide.routeDistance) setRouteDistance(savedRide.routeDistance)
+          if (savedRide.routeDuration) setRouteDuration(savedRide.routeDuration)
+          if (savedRide.routeSteps) setRouteSteps(savedRide.routeSteps)
+          if (savedRide.routeSummary) setRouteSummary(savedRide.routeSummary)
+          if (savedRide.usedBikeLanes) setUsedBikeLanes(savedRide.usedBikeLanes)
+          if (savedRide.bikeLaneDistance) setBikeLaneDistance(savedRide.bikeLaneDistance)
+          if (savedRide.routeElevation) setRouteElevation(savedRide.routeElevation)
+
+          if (savedRide.tracking) {
+            startTracking(true)
+            setRestoredRideToast(true)
+            setTimeout(() => setRestoredRideToast(false), 7000)
+          }
+        } else {
+          localStorage.removeItem('veloquest_active_ride')
+        }
+      }
+    } catch (e) {
+      console.warn('Ошибка восстановления активной поездки:', e)
+    }
+  }, [startTracking])
+
+  // Сохранение активной сессии поездки в localStorage, чтобы при перезагрузке ничего не стёрлось
+  useEffect(() => {
+    if (tracking || (recordedTrack.length > 0 && rideSeconds > 0)) {
+      try {
+        const payload = {
+          tracking,
+          isCockpitOpen,
+          rideSeconds,
+          rideDistanceKm,
+          maxSpeed,
+          recordedTrack,
+          prevPos,
+          startPoint,
+          midPoint,
+          finishPoint,
+          routeCoordinates,
+          routeDistance,
+          routeDuration,
+          routeSteps,
+          routeSummary,
+          usedBikeLanes,
+          bikeLaneDistance,
+          routeElevation,
+          timestamp: Date.now()
+        }
+        localStorage.setItem('veloquest_active_ride', JSON.stringify(payload))
+      } catch (e) { }
+    }
+  }, [
+    tracking,
+    isCockpitOpen,
+    rideSeconds,
+    rideDistanceKm,
+    maxSpeed,
+    recordedTrack,
+    prevPos,
+    startPoint,
+    midPoint,
+    finishPoint,
+    routeCoordinates,
+    routeDistance,
+    routeDuration,
+    routeSteps,
+    routeSummary,
+    usedBikeLanes,
+    bikeLaneDistance,
+    routeElevation
+  ])
+
+  // Сохранение перед закрытием/перезагрузкой страницы
+  useEffect(() => {
+    const handleSaveBeforeUnload = () => {
+      if (tracking || (recordedTrack.length > 0 && rideSeconds > 0)) {
+        try {
+          const payload = {
+            tracking,
+            isCockpitOpen,
+            rideSeconds,
+            rideDistanceKm,
+            maxSpeed,
+            recordedTrack,
+            prevPos,
+            startPoint,
+            midPoint,
+            finishPoint,
+            routeCoordinates,
+            routeDistance,
+            routeDuration,
+            routeSteps,
+            routeSummary,
+            usedBikeLanes,
+            bikeLaneDistance,
+            routeElevation,
+            timestamp: Date.now()
+          }
+          localStorage.setItem('veloquest_active_ride', JSON.stringify(payload))
+        } catch (e) { }
+      }
+    }
+    window.addEventListener('beforeunload', handleSaveBeforeUnload)
+    window.addEventListener('pagehide', handleSaveBeforeUnload)
+    return () => {
+      window.removeEventListener('beforeunload', handleSaveBeforeUnload)
+      window.removeEventListener('pagehide', handleSaveBeforeUnload)
+    }
+  }, [
+    tracking,
+    isCockpitOpen,
+    rideSeconds,
+    rideDistanceKm,
+    maxSpeed,
+    recordedTrack,
+    prevPos,
+    startPoint,
+    midPoint,
+    finishPoint,
+    routeCoordinates,
+    routeDistance,
+    routeDuration,
+    routeSteps,
+    routeSummary,
+    usedBikeLanes,
+    bikeLaneDistance,
+    routeElevation
+  ])
 
   // Защита от случайного нажатия: СТОП требует 2 нажатий
   function handleStopClick() {
@@ -2656,6 +2926,9 @@ function App() {
     setWatchId(null)
     setTracking(false)
     setSpeed(0)
+    try {
+      localStorage.removeItem('veloquest_active_ride')
+    } catch { }
 
     const trackPoints = recordedTrack
     const totalDist = rideDistanceKm > 0
@@ -3792,11 +4065,23 @@ function App() {
                       : 'Сохраняй маршруты и открывай их снова.'}
                   </p>
                 </div>
-                {currentUser && (
-                  <div className="db-badge-pill" title="Хранилище данных синхронизировано">
-                    <Database size={13} /> Хранилище активно
-                  </div>
-                )}
+                <div className="routes-tab-header-actions">
+                  {currentUser && (
+                    <div className="db-badge-pill" title="Хранилище данных синхронизировано">
+                      <Database size={13} /> Хранилище активно
+                    </div>
+                  )}
+                  <button
+                    type="button"
+                    className="sync-routes-pill-btn"
+                    onClick={() => loadUserRoutes(true)}
+                    disabled={isSyncingRoutes}
+                    title="Синхронизировать маршруты с базой данных"
+                  >
+                    <RefreshCw size={13} className={isSyncingRoutes ? 'spin-icon' : ''} />
+                    <span>{isSyncingRoutes ? 'Синхронизация…' : 'Синхронизировать'}</span>
+                  </button>
+                </div>
               </div>
 
               {savedRoutes.length === 0 && (
@@ -4678,15 +4963,38 @@ function App() {
             {/* Кнопка Старт / Стоп поездки */}
             <div className="cockpit-ride-toggle">
               {!tracking ? (
-                <button
-                  type="button"
-                  className="cockpit-btn-start"
-                  onClick={startTracking}
-                  title="Запустить поездку и замер скорости"
-                >
-                  <Play size={18} />
-                  <span>СТАРТ</span>
-                </button>
+                (rideSeconds > 0 || recordedTrack.length > 0) ? (
+                  <div className="cockpit-paused-actions">
+                    <button
+                      type="button"
+                      className="cockpit-btn-start"
+                      onClick={() => startTracking(true)}
+                      title="Продолжить запись поездки"
+                    >
+                      <Play size={18} />
+                      <span>ПРОДОЛЖИТЬ</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="cockpit-btn-reset"
+                      onClick={cancelActiveRide}
+                      title="Сбросить поездку и начать заново"
+                    >
+                      <RotateCcw size={16} />
+                      <span>СБРОС</span>
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    className="cockpit-btn-start"
+                    onClick={() => startTracking(false)}
+                    title="Запустить поездку и замер скорости"
+                  >
+                    <Play size={18} />
+                    <span>СТАРТ</span>
+                  </button>
+                )
               ) : (
                 <button
                   type="button"
@@ -4931,6 +5239,48 @@ function App() {
         <div className="route-saved-toast">
           <CheckCircle2 size={18} color="#10b981" />
           <span>Маршрут сохранён в ваших маршрутах!</span>
+        </div>
+      )}
+
+      {/* Всплывающее уведомление о восстановлении активной поездки после перезагрузки */}
+      {restoredRideToast && (
+        <div className="restored-ride-banner">
+          <div className="restored-ride-content">
+            <span className="restored-ride-badge">🚴 Активная поездка</span>
+            <span className="restored-ride-desc">
+              Восстановлена после перезагрузки: {rideDistanceKm > 0 ? `${rideDistanceKm.toFixed(2)} км` : 'в процессе'}, {formatRideTime(rideSeconds)}
+            </span>
+          </div>
+          <div className="restored-ride-actions">
+            {!isCockpitOpen && (
+              <button
+                type="button"
+                className="restored-ride-btn open"
+                onClick={() => {
+                  setIsCockpitOpen(true)
+                  setRestoredRideToast(false)
+                }}
+              >
+                В спидометр
+              </button>
+            )}
+            <button
+              type="button"
+              className="restored-ride-btn cancel"
+              onClick={cancelActiveRide}
+              title="Сбросить текущую поездку"
+            >
+              Сбросить
+            </button>
+            <button
+              type="button"
+              className="restored-ride-close"
+              onClick={() => setRestoredRideToast(false)}
+              title="Закрыть уведомление"
+            >
+              <X size={15} />
+            </button>
+          </div>
         </div>
       )}
     </div>

@@ -96,8 +96,11 @@ export async function apiGetRoutes(userId) {
   if (!res.ok) {
     throw new Error(data.error || 'Ошибка получения маршрутов')
   }
-  if (Array.isArray(data)) return data
-  return data.routes || []
+  if (Array.isArray(data)) return { routes: data, deletedRouteIds: [] }
+  return {
+    routes: data.routes || [],
+    deletedRouteIds: data.deletedRouteIds || []
+  }
 }
 
 export async function apiSaveRoute(routeData) {

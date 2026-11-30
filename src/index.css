@@ -6571,3 +6571,170 @@ button {
   color: #b45309;
   font-size: 13px;
 }
+
+/* ── СИНХРОНИЗАЦИЯ МАРШРУТОВ И КНОПКА ОБНОВЛЕНИЯ ── */
+.routes-tab-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.sync-routes-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border-radius: 20px;
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.sync-routes-pill-btn:hover:not(:disabled) {
+  background: #e2e8f0;
+  color: #0f172a;
+  border-color: #94a3b8;
+}
+
+.sync-routes-pill-btn:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+.spin-icon {
+  animation: spinSlow 0.9s linear infinite;
+}
+
+@keyframes spinSlow {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ── ПАУЗА / ПРОДОЛЖЕНИЕ И СБРОС В СПИДОМЕТРЕ ── */
+.cockpit-paused-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cockpit-btn-reset {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #e2e8f0;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  font-size: 13.5px;
+  font-weight: 800;
+  padding: 11px 16px;
+  border-radius: var(--radius-pill);
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  transition: all 0.15s ease;
+}
+
+.cockpit-btn-reset:hover {
+  background: rgba(239, 68, 68, 0.28);
+  border-color: #ef4444;
+  color: #fca5a5;
+  transform: scale(1.02);
+}
+
+/* ── БАННЕР ВОССТАНОВЛЕНИЯ ПОЕЗДКИ ПОСЛЕ ПЕРЕЗАГРУЗКИ ── */
+.restored-ride-banner {
+  position: fixed;
+  bottom: 84px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #0f172a;
+  color: #f8fafc;
+  padding: 10px 16px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  box-shadow: 0 16px 36px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.15);
+  z-index: 99999;
+  animation: toastFadeIn 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+  max-width: 94vw;
+}
+
+.restored-ride-content {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.restored-ride-badge {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #38bdf8;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+}
+
+.restored-ride-desc {
+  font-size: 13px;
+  color: #e2e8f0;
+  font-weight: 600;
+}
+
+.restored-ride-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.restored-ride-btn {
+  font-size: 12px;
+  font-weight: 800;
+  padding: 6px 12px;
+  border-radius: 9999px;
+  border: none;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.restored-ride-btn.open {
+  background: #0284c7;
+  color: #ffffff;
+}
+
+.restored-ride-btn.open:hover {
+  background: #0369a1;
+}
+
+.restored-ride-btn.cancel {
+  background: rgba(255, 255, 255, 0.12);
+  color: #cbd5e1;
+}
+
+.restored-ride-btn.cancel:hover {
+  background: rgba(239, 68, 68, 0.25);
+  color: #fca5a5;
+}
+
+.restored-ride-close {
+  background: none;
+  border: none;
+  color: #94a3b8;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  padding: 4px;
+}
+
+.restored-ride-close:hover {
+  color: #f8fafc;
+}
