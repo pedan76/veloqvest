@@ -2195,12 +2195,17 @@ function App() {
 
   async function handleAddFriend(e) {
     if (e) e.preventDefault()
-    if (!searchNickname.trim() || !currentUser?.id) return
+    const targetNick = searchNickname.trim()
+    if (!targetNick || !currentUser?.id) return
+    if (!/^[a-zA-Z0-9]{3,30}$/.test(targetNick)) {
+      setAddFriendError('Никнейм должен состоять только из английских букв и цифр (a-z, 0-9)')
+      return
+    }
     setAddFriendLoading(true)
     setAddFriendError('')
     setAddFriendSuccess('')
     try {
-      const newFriend = await apiAddFriend(currentUser.id, searchNickname.trim())
+      const newFriend = await apiAddFriend(currentUser.id, targetNick)
       setFriends(prev => [newFriend, ...prev.filter(f => f.id !== newFriend.id)])
       setActiveFriend(newFriend)
       setAddFriendSuccess(`«${newFriend.name}» добавлен в друзья!`)
@@ -2305,15 +2310,21 @@ function App() {
   }
 
   async function saveUsername() {
-    if (!editName.trim()) return
+    const cleanNick = editName.trim()
+    if (!cleanNick) return
     setProfileError('')
     setProfileSavedMsg('')
+
+    if (!/^[a-zA-Z0-9]{3,30}$/.test(cleanNick)) {
+      setProfileError('Никнейм может содержать только английские буквы и цифры (от 3 до 30 символов, без пробелов).')
+      return
+    }
 
     if (currentUser && currentUser.id) {
       try {
         const updatedUser = await apiUpdateProfile({
           userId: currentUser.id,
-          name: editName.trim(),
+          name: cleanNick,
           bikeModel: editBikeModel.trim()
         })
         if (updatedUser) {
@@ -2352,8 +2363,13 @@ function App() {
     setAuthError('')
     setAuthSuccess('')
 
-    if (!regName.trim()) {
-      setAuthError('Пожалуйста, укажи своё имя или никнейм.')
+    const cleanNick = regName.trim()
+    if (!cleanNick) {
+      setAuthError('Пожалуйста, укажи свой никнейм.')
+      return
+    }
+    if (!/^[a-zA-Z0-9]{3,30}$/.test(cleanNick)) {
+      setAuthError('Никнейм может содержать только английские буквы и цифры (a-z, A-Z, 0-9) без пробелов и спецсимволов, от 3 до 30 символов.')
       return
     }
     if (!regEmail.trim() || !regEmail.includes('@')) {
@@ -3853,10 +3869,13 @@ function App() {
                         <Search size={15} className="input-search-icon" />
                         <input
                           type="text"
-                          placeholder="Никнейм велосипедиста..."
+                          placeholder="Английский никнейм (например, Nazar)..."
                           value={searchNickname}
-                          onChange={e => setSearchNickname(e.target.value)}
-                          maxLength={50}
+                          onChange={e => {
+                            const filtered = e.target.value.replace(/[^a-zA-Z0-9]/g, '')
+                            setSearchNickname(filtered)
+                          }}
+                          maxLength={30}
                         />
                         <button
                           type="submit"
@@ -4185,13 +4204,20 @@ function App() {
                     )}
 
                     <div className="form-group">
-                      <label className="form-label">Имя или никнейм</label>
+                      <label className="form-label">Никнейм (только английские буквы и цифры)</label>
                       <input
                         className="form-input"
                         value={editName}
-                        onChange={event => setEditName(event.target.value)}
-                        placeholder="Твоё имя"
+                        onChange={event => {
+                          const filtered = event.target.value.replace(/[^a-zA-Z0-9]/g, '')
+                          setEditName(filtered)
+                        }}
+                        placeholder="Например: Rider77, Nazar"
+                        maxLength={30}
                       />
+                      <small className="form-field-hint">
+                        Только английские буквы и цифры (a-z, A-Z, 0-9) без пробелов
+                      </small>
                     </div>
 
                     <div className="form-group">
@@ -4269,16 +4295,26 @@ function App() {
                       <form className="auth-form" onSubmit={handleRegister}>
                         <div className="form-group">
                           <label className="form-label">
-                            <User size={13} /> Твоё имя или никнейм *
+                            <User size={13} /> Твой никнейм (только английские буквы и цифры) *
                           </label>
                           <input
                             type="text"
                             className="form-input"
-                            placeholder="Например: Азамат Велосипедист"
+                            placeholder="Например: Rider77, Alex, BikeKG"
                             value={regName}
-                            onChange={e => setRegName(e.target.value)}
+                            onChange={e => {
+                              // Разрешены строго только английские буквы и цифры: никаких русских букв, пробелов и спецсимволов
+                              const filtered = e.target.value.replace(/[^a-zA-Z0-9]/g, '')
+                              setRegName(filtered)
+                            }}
+                            pattern="[a-zA-Z0-9]{3,30}"
+                            title="Только английские буквы и цифры (a-z, A-Z, 0-9), от 3 до 30 символов"
+                            maxLength={30}
                             required
                           />
+                          <small className="form-field-hint">
+                            Только английские буквы и цифры (a-z, 0-9) без пробелов и знаков
+                          </small>
                         </div>
 
                         <div className="form-group">

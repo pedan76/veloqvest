@@ -103,6 +103,13 @@ function validatePassword(password) {
   return hasMinLength && hasNumber && hasUppercase
 }
 
+// Строгая проверка никнейма: только английские буквы и цифры (a-z, A-Z, 0-9), от 3 до 30 символов
+function validateNickname(nickname) {
+  if (!nickname || typeof nickname !== 'string') return false
+  const clean = nickname.trim()
+  return /^[a-zA-Z0-9]{3,30}$/.test(clean)
+}
+
 function getClientIp(req) {
   const forwarded = req.headers['x-forwarded-for']
   if (forwarded) {
@@ -258,6 +265,10 @@ const server = http.createServer(async (req, res) => {
         }
       } else if (type === 'register') {
         if (cleanName) {
+          if (!validateNickname(cleanName)) {
+            sendJson(res, 400, { error: 'Никнейм может содержать только английские буквы и цифры (a-z, A-Z, 0-9) без пробелов и спецсимволов (от 3 до 30 символов)' })
+            return
+          }
           const existingName = db.prepare('SELECT id FROM users WHERE LOWER(name) = LOWER(?)').get(cleanName)
           if (existingName) {
             sendJson(res, 409, { error: `Никнейм «${cleanName}» уже занят. Пожалуйста, выберите другой никнейм.` })
@@ -444,6 +455,11 @@ const server = http.createServer(async (req, res) => {
       const cleanPhone = sanitizeInput(phone, 30)
       const cleanBikeModel = sanitizeInput(bikeModel, 50) || 'Велосипед'
 
+      if (!validateNickname(cleanName)) {
+        sendJson(res, 400, { error: 'Никнейм может содержать только английские буквы и цифры (a-z, A-Z, 0-9) без пробелов и спецсимволов (от 3 до 30 символов)' })
+        return
+      }
+
       // Если передавался проверочный код — проверяем его
       if (code) {
         const cleanCode = sanitizeInput(code, 10)
@@ -567,6 +583,10 @@ const server = http.createServer(async (req, res) => {
       const cleanPhone = phone ? sanitizeInput(phone, 30) : null
 
       if (cleanName) {
+        if (!validateNickname(cleanName)) {
+          sendJson(res, 400, { error: 'Никнейм может содержать только английские буквы и цифры (a-z, A-Z, 0-9) без пробелов и спецсимволов (от 3 до 30 символов)' })
+          return
+        }
         const existingName = db.prepare('SELECT id FROM users WHERE LOWER(name) = LOWER(?) AND id != ?').get(cleanName, userId)
         if (existingName) {
           sendJson(res, 409, { error: `Никнейм «${cleanName}» уже занят другим велосипедистом. Пожалуйста, выберите другой.` })

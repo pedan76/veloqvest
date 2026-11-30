@@ -97,6 +97,13 @@ function validatePassword(password) {
   return hasMinLength && hasNumber && hasUppercase
 }
 
+// Строгая проверка никнейма: только английские буквы и цифры (a-z, A-Z, 0-9), от 3 до 30 символов
+function validateNickname(nickname) {
+  if (!nickname || typeof nickname !== 'string') return false
+  const clean = nickname.trim()
+  return /^[a-zA-Z0-9]{3,30}$/.test(clean)
+}
+
 console.log(`[VeloQuest DB] SQLite база данных готова в файле: ${DB_FILE}`)
 
 function parseJsonBody(req, maxBytes = 2 * 1024 * 1024) {
@@ -187,6 +194,9 @@ function veloquestDatabasePlugin() {
               }
             } else if (type === 'register') {
               if (cleanName) {
+                if (!validateNickname(cleanName)) {
+                  return sendJson(res, 400, { error: 'Никнейм может содержать только английские буквы и цифры (a-z, A-Z, 0-9) без пробелов и спецсимволов (от 3 до 30 символов)' })
+                }
                 const existingName = db.prepare('SELECT id FROM users WHERE LOWER(name) = LOWER(?)').get(cleanName)
                 if (existingName) {
                   return sendJson(res, 409, { error: `Никнейм «${cleanName}» уже занят. Пожалуйста, выберите другой никнейм.` })
@@ -345,6 +355,10 @@ function veloquestDatabasePlugin() {
             const cleanPhone = sanitizeInput(phone, 30)
             const cleanBikeModel = sanitizeInput(bikeModel, 50) || 'Велосипед'
 
+            if (!validateNickname(cleanName)) {
+              return sendJson(res, 400, { error: 'Никнейм может содержать только английские буквы и цифры (a-z, A-Z, 0-9) без пробелов и спецсимволов (от 3 до 30 символов)' })
+            }
+
             if (code) {
               const cleanCode = sanitizeInput(code, 10)
               const row = db.prepare('SELECT code, expires_at, attempts FROM verification_codes WHERE email = ?').get(cleanEmail)
@@ -450,6 +464,9 @@ function veloquestDatabasePlugin() {
             const cleanPhone = phone ? sanitizeInput(phone, 30) : null
 
             if (cleanName) {
+              if (!validateNickname(cleanName)) {
+                return sendJson(res, 400, { error: 'Никнейм может содержать только английские буквы и цифры (a-z, A-Z, 0-9) без пробелов и спецсимволов (от 3 до 30 символов)' })
+              }
               const existingName = db.prepare('SELECT id FROM users WHERE LOWER(name) = LOWER(?) AND id != ?').get(cleanName, userId)
               if (existingName) {
                 return sendJson(res, 409, { error: `Никнейм «${cleanName}» уже занят другим велосипедистом. Пожалуйста, выберите другой.` })
