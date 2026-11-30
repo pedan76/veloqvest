@@ -73,21 +73,22 @@ import {
   ExternalLink,
   ArrowLeft,
   Search,
-  AtSign
+  AtSign,
+  SunMedium
 } from 'lucide-react'
 
 // Популярные типы и модели велосипедов для выбора
 const BIKE_TYPES = [
   {
     group: 'Популярные категории', options: [
-      'Горный (MTB / Cross-Country)',
-      'Городской (City / Commuter)',
-      'Гравийный / Туринг (Gravel / Touring)',
-      'Шоссейный (Road bike)',
-      'Электровелосипед (E-Bike)',
-      'Складной (Folding bike)',
-      'Гибрид (Hybrid)',
-      'BMX / Dirt'
+      'Горный MTB',
+      'Городской',
+      'Гравийный',
+      'Шоссейный',
+      'Электровелосипед',
+      'Складной',
+      'Гибрид',
+      'BMX'
     ]
   },
   {
@@ -125,9 +126,9 @@ const BISHKEK = [42.8746, 74.5698]
 const POPULAR_ROUTES = [
   {
     id: 'flagpole_mountain',
-    title: 'Горный флагшток (Боз-Болток)',
+    title: 'Горный флагшток Боз-Болток',
     badge: 'Горы · Подъём ~400 м',
-    description: 'Культовый горный заезд от вашего местоположения к гигантскому Государственному Флагштоку на горе Боз-Болток (высота 1200 м). Лучшая панорама на весь Бишкек!',
+    description: 'Культовый горный заезд от вашего местоположения к гигантскому Государственному Флагштоку на горе Боз-Болток, высота 1200 м. Лучшая панорама на весь Бишкек!',
     coords: [42.7483, 74.5950],
     diff: 'Сложный',
     elevationGain: '+410 м',
@@ -163,14 +164,14 @@ const places = [
   },
   {
     id: 3,
-    name: 'Парк Победы им. Д. Асанова (Южные ворота)',
+    name: 'Парк Победы им. Д. Асанова — Южные ворота',
     type: 'park',
     position: [42.8275, 74.6120],
     description: 'Зелёный парк на юге города с гладкими аллеями и прямым выездом на велодорожку по Южной магистрали.'
   },
   {
     id: 4,
-    name: 'Парк Ататюрка (Дружбы)',
+    name: 'Парк Ататюрка',
     type: 'park',
     position: [42.8398, 74.5992],
     description: 'Уютный тенистый парк с грунтовыми и асфальтированными дорожками. Отличная прохлада в жаркие дни.'
@@ -180,7 +181,7 @@ const places = [
     name: 'Ботанический сад им. Э. Гареева',
     type: 'park',
     position: [42.8530, 74.6315],
-    description: 'Огромная природная территория с гравийными и лесными тропами — идеальное место для кросс-кантри (MTB).'
+    description: 'Огромная природная территория с гравийными и лесными тропами — идеальное место для кросс-кантри MTB.'
   },
   {
     id: 6,
@@ -205,7 +206,7 @@ const places = [
   },
   {
     id: 9,
-    name: 'Бульвар Эркиндик (Дзержинка)',
+    name: 'Бульвар Эркиндик',
     type: 'park',
     position: [42.8680, 74.6080],
     description: 'Живописная пешеходная аллея от ж/д вокзала до площади Ала-Тоо, любимый зелёный маршрут горожан.'
@@ -252,11 +253,11 @@ const places = [
     name: 'Мост по ул. Л. Толстого / Байтик Баатыра',
     type: 'danger',
     position: [42.8640, 74.6105],
-    description: 'Опасные продольные решётки ливнёвок (риск застревания узкого колеса!), сужение дороги под ж/д путями.'
+    description: 'Опасные продольные решётки ливнёвок, сужение дороги под ж/д путями. Рекомендуется осторожность.'
   },
   {
     id: 16,
-    name: 'Район Ошского рынка (ул. Киевская / Бейшеналиевой)',
+    name: 'Район Ошского рынка — ул. Киевская / Бейшеналиевой',
     type: 'danger',
     position: [42.8745, 74.5720],
     description: 'Хаотичный поток пешеходов, тележек и такси, разбитый асфальт. Высокий риск падений и кражи велосипеда.'
@@ -277,7 +278,7 @@ const places = [
   },
   {
     id: 19,
-    name: 'Район Западного автовокзала (пр. Чуй / ул. Фучика)',
+    name: 'Район Западного автовокзала',
     type: 'danger',
     position: [42.8750, 74.5510],
     description: 'Внезапные маневры междугородних микроавтобусов, припаркованные вторым рядом машины, закрытый обзор.'
@@ -314,7 +315,7 @@ const places = [
   },
   {
     id: 24,
-    name: 'Пит-стоп райдеров «Bike & Coffee» (Южные ворота)',
+    name: 'Пит-стоп райдеров «Bike & Coffee» — Южные ворота',
     type: 'bike',
     position: [42.8285, 74.6110],
     description: 'Удобная точка сбора: велопарковка, питьевая вода, кофе, бесплатная подкачка перед выездом в горы.'
@@ -337,15 +338,15 @@ const places = [
   // ── ДОСТОПРИМЕЧАТЕЛЬНОСТИ И ФЛАГШТОКИ (place / flag) ───────
   {
     id: 27,
-    name: 'Главный флагшток Кыргызстана (пл. Ала-Тоо)',
+    name: 'Главный флагшток Кыргызстана — пл. Ала-Тоо',
     type: 'flag',
     icon: '🇰🇬',
     position: [42.87639, 74.60389],
-    description: 'Главный государственный флагшток Кыргызской Республики на площади Ала-Тоо (почётный караул)'
+    description: 'Главный государственный флагшток Кыргызской Республики на площади Ала-Тоо, почётный караул'
   },
   {
     id: 28,
-    name: 'Флагшток на горе Боз-Болток (Панорама)',
+    name: 'Флагшток на горе Боз-Болток — Панорама',
     type: 'flag',
     icon: '🚩',
     position: [42.79586, 74.60859],
@@ -374,7 +375,7 @@ const places = [
   },
   {
     id: 32,
-    name: 'Панорама Бишкека (выше 12-го мкр)',
+    name: 'Панорама Бишкека — 12-й микрорайон',
     type: 'place',
     position: [42.8020, 74.6350],
     description: 'Смотровая площадка в предгорьях с захватывающим панорамным видом на весь ночной Бишкек.'
@@ -408,7 +409,7 @@ const BIKE_LANES = [
   {
     id: 'aitmatov',
     name: 'Велодорожка по пр. Чингиза Айтматова',
-    street: 'пр. Ч. Айтматова (бывш. пр. Мира)',
+    street: 'пр. Чингиза Айтматова',
     distanceKm: '4.8',
     surface: 'Обособленная велодорожка до центра',
     coordinates: [
@@ -427,7 +428,7 @@ const BIKE_LANES = [
   {
     id: 'baitik',
     name: 'Велодорожка по ул. Байтик Баатыра / Абдрахманова',
-    street: 'ул. Байтик Баатыра — ул. Абдрахманова (Советская)',
+    street: 'ул. Байтик Баатыра — ул. Абдрахманова',
     distanceKm: '5.6',
     surface: 'Асфальтированная дорожка вдоль парков',
     coordinates: [
@@ -447,7 +448,7 @@ const BIKE_LANES = [
   {
     id: 'chuy',
     name: 'Велополоса по проспекту Чуй',
-    street: 'пр. Чуй (пл. Ала-Тоо — центр)',
+    street: 'пр. Чуй — центр',
     distanceKm: '4.2',
     surface: 'Центральная выделенная велополоса',
     coordinates: [
@@ -467,7 +468,7 @@ const BIKE_LANES = [
   {
     id: 'erkindik',
     name: 'Велопешеходная аллея Эркиндик',
-    street: 'бульвар Эркиндик (Дзержинка)',
+    street: 'бульвар Эркиндик',
     distanceKm: '2.1',
     surface: 'Парковая аллея, плитка и асфальт',
     coordinates: [
@@ -678,11 +679,11 @@ function PasswordChecklist({ password }) {
         </div>
         <div className={`password-rule-item ${hasUppercase ? 'met' : ''}`}>
           {hasUppercase ? <Check size={12} strokeWidth={3} className="rule-icon check" /> : <span className="rule-dot" />}
-          <span>Заглавная английская буква (A-Z)</span>
+          <span>Заглавная латинская буква A-Z</span>
         </div>
         <div className={`password-rule-item ${hasNumber ? 'met' : ''}`}>
           {hasNumber ? <Check size={12} strokeWidth={3} className="rule-icon check" /> : <span className="rule-dot" />}
-          <span>Хотя бы одна цифра (0-9)</span>
+          <span>Хотя бы одна цифра</span>
         </div>
         <div className={`password-rule-item ${hasNoCyrillic && pass.length > 0 ? 'met' : (pass && !hasNoCyrillic ? 'error' : '')}`}>
           {hasNoCyrillic && pass.length > 0 ? (
@@ -692,7 +693,7 @@ function PasswordChecklist({ password }) {
           ) : (
             <span className="rule-dot" />
           )}
-          <span>Без русских букв (только латиница)</span>
+          <span>Без русских букв, только латиница</span>
         </div>
       </div>
       {pass && !hasNoCyrillic && (
@@ -825,11 +826,11 @@ function findBikeLaneWaypoints(start, finish) {
   }
 
   const S = nodes.length
-  nodes.push({ coord: start, laneId: 'start', laneName: 'Старт (тротуар)' })
+  nodes.push({ coord: start, laneId: 'start', laneName: 'Старт — тротуар' })
   adj.push([])
 
   const F = nodes.length
-  nodes.push({ coord: finish, laneId: 'finish', laneName: 'Финиш (тротуар)' })
+  nodes.push({ coord: finish, laneId: 'finish', laneName: 'Финиш — тротуар' })
   adj.push([])
 
   // Прямое ребро с высоким штрафом 2.5 (автодороги опасны, направляем на велодорожки)
@@ -1461,7 +1462,7 @@ function ElevationProfileChart({
             <span className="tooltip-dist">📏 {hoveredPoint.dist} км · {hoveredPoint.street}</span>
             {hoveredPoint.grade !== 0 && (
               <span className={`tooltip-grade ${hoveredPoint.grade > 0 ? 'climb' : 'descent'}`}>
-                {hoveredPoint.grade > 0 ? `🔺 +${hoveredPoint.grade}% (подъём)` : `🔻 ${hoveredPoint.grade}% (спуск)`}
+                {hoveredPoint.grade > 0 ? `🔺 +${hoveredPoint.grade}% подъём` : `🔻 ${hoveredPoint.grade}% спуск`}
               </span>
             )}
           </div>
@@ -1593,7 +1594,67 @@ function App() {
   const [regEmail, setRegEmail] = useState('')
   const [regPassword, setRegPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
-  const [regBikeModel, setRegBikeModel] = useState('Горный (MTB / Cross-Country)')
+  const [regBikeModel, setRegBikeModel] = useState('Горный MTB')
+
+  // ── Screen Wake Lock API (экран автоматически не отключается во время использования) ──
+  const [keepScreenAwake, setKeepScreenAwake] = useState(true)
+  const [screenWakeLock, setScreenWakeLock] = useState(false)
+  const wakeLockRef = useRef(null)
+
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('wakeLock' in navigator)) {
+      return
+    }
+
+    let isMounted = true
+
+    const requestWakeLock = async () => {
+      if (!keepScreenAwake || document.visibilityState !== 'visible') return
+      try {
+        if (wakeLockRef.current !== null) return
+        const sentinel = await navigator.wakeLock.request('screen')
+        wakeLockRef.current = sentinel
+        if (isMounted) setScreenWakeLock(true)
+
+        sentinel.addEventListener('release', () => {
+          wakeLockRef.current = null
+          if (isMounted) setScreenWakeLock(false)
+        })
+      } catch (err) {
+        if (isMounted) setScreenWakeLock(false)
+      }
+    }
+
+    const releaseWakeLock = async () => {
+      if (wakeLockRef.current) {
+        try {
+          await wakeLockRef.current.release()
+        } catch (e) {}
+        wakeLockRef.current = null
+        if (isMounted) setScreenWakeLock(false)
+      }
+    }
+
+    if (keepScreenAwake) {
+      requestWakeLock()
+    } else {
+      releaseWakeLock()
+    }
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible' && keepScreenAwake) {
+        requestWakeLock()
+      }
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+
+    return () => {
+      isMounted = false
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      releaseWakeLock()
+    }
+  }, [keepScreenAwake])
 
   const [username, setUsername] = useState(() => {
     try {
@@ -1788,7 +1849,7 @@ function App() {
 
           const leg1StepsWithoutArrival = leg1.steps.filter(s => s.maneuver?.type !== 'arrive')
           const transitStep = {
-            instruction: 'Промежуточная точка (Б): продолжение движения к финишу (В)',
+            instruction: 'Промежуточная точка Б: продолжение движения к точке В',
             name: 'Точка Б',
             distance: 0,
             maneuver: { type: 'continue', modifier: 'straight' },
@@ -1869,7 +1930,7 @@ function App() {
         setRouteDistance(directDist.toFixed(2))
         setRouteDuration(directTime)
         setRouteSteps([])
-        setRouteSummary(midPoint ? 'Прямой ориентир (3 точки)' : 'Прямой ориентир')
+        setRouteSummary(midPoint ? 'Прямой ориентир через точку Б' : 'Прямой ориентир')
         setUsedBikeLanes([])
         setBikeLaneDistance(0)
         setRouteElevation(fallbackElev)
@@ -2245,17 +2306,17 @@ function App() {
 
     const cleanUser = regUsername.trim().toLowerCase()
     if (!cleanUser) {
-      setAuthError('Укажите уникальный Username (логин для друзей).')
+      setAuthError('Укажите уникальный Username.')
       return
     }
     if (!/^[a-zA-Z0-9]{3,25}$/.test(cleanUser)) {
-      setAuthError('Username может содержать только английские буквы и цифры (a-z, 0-9) от 3 до 25 символов без пробелов.')
+      setAuthError('Username может содержать только английские буквы и цифры от 3 до 25 символов без пробелов.')
       return
     }
 
     const cleanDisplay = regName.trim()
     if (!cleanDisplay || cleanDisplay.length < 2) {
-      setAuthError('Пожалуйста, укажите отображаемое имя (никнейм) от 2 символов.')
+      setAuthError('Пожалуйста, укажите имя в профиле от 2 символов.')
       return
     }
 
@@ -2270,7 +2331,7 @@ function App() {
     }
 
     if (!validatePasswordStandard(regPassword)) {
-      setAuthError('Пароль должен содержать минимум 8 символов, заглавную английскую букву (A-Z) и цифру.')
+      setAuthError('Пароль должен содержать минимум 8 символов, заглавную английскую букву и цифру.')
       return
     }
 
@@ -2321,7 +2382,7 @@ function App() {
         setEditName(userFromDb.name)
         setEditBikeModel(userFromDb.bikeModel || '')
         localStorage.setItem('veloquest_user', JSON.stringify(userFromDb))
-        setAuthSuccess('Двухэтапная регистрация успешно пройдена! Аккаунт защищён и сохранён в SQLite. 💾🚲')
+        setAuthSuccess('Регистрация успешно завершена! Добро пожаловать в VeloQuest. 🚲')
         setVerifyModalOpen(false)
         setRegPassword('')
         setVerifyCode('')
@@ -2374,7 +2435,7 @@ function App() {
     }
 
     if (!validatePasswordStandard(resetNewPassword)) {
-      setAuthError('Новый пароль должен содержать минимум 8 символов, заглавную английскую букву (A-Z) и цифру.')
+      setAuthError('Новый пароль должен содержать минимум 8 символов, заглавную латинскую букву и цифру.')
       return
     }
 
@@ -2603,7 +2664,7 @@ function App() {
         maxSpeed: currentMaxSpeed,
         coordinates: trackPoints.length > 0 ? trackPoints : [startP, finishP],
         steps: [],
-        summary: `Заезд ${nowDateStr} в ${nowTimeStr} (макс. ${currentMaxSpeed} км/ч)`,
+        summary: `Заезд ${nowDateStr} в ${nowTimeStr} · макс. ${currentMaxSpeed} км/ч`,
         usedBikeLanes: [],
         bikeLaneDistance: 0,
         elevation: null,
@@ -2717,6 +2778,15 @@ function App() {
               <MapPin size={14} />
               <span>Бишкек</span>
             </div>
+            <button
+              type="button"
+              className={`topbar-wake-pill ${keepScreenAwake ? 'active' : ''}`}
+              onClick={() => setKeepScreenAwake(prev => !prev)}
+              title={keepScreenAwake ? 'Экран не гаснет' : 'Автоотключение экрана'}
+            >
+              <SunMedium size={14} />
+              <span className="wake-pill-text">{keepScreenAwake ? 'Экран 🔆' : 'Авто'}</span>
+            </button>
             <button
               type="button"
               className="topbar-cockpit-btn"
@@ -2847,7 +2917,7 @@ function App() {
                         setMidPoint(null)
                       }}
                     >
-                      <Trash2 size={13} /> Убрать 3-ю точку (оставить 2)
+                      <Trash2 size={13} /> Убрать точку В
                     </button>
                   )}
 
@@ -2960,7 +3030,7 @@ function App() {
                             setMidPoint(null)
                           }}
                         >
-                          <Route size={15} /> Сделать маршрут (2 точки)
+                          <Route size={15} /> Проложить маршрут
                         </button>
                         <button
                           type="button"
@@ -2989,7 +3059,7 @@ function App() {
                     <div className="picking-third-banner">
                       <MapPin size={16} />
                       <span style={{ fontSize: '12px', fontWeight: 700 }}>
-                        Кликните на карту, чтобы поставить 3-ю точку (Финиш В)
+                        Кликните на карту, чтобы поставить точку В — финиш
                       </span>
                       <button
                         type="button"
@@ -3088,7 +3158,7 @@ function App() {
                                     setRouteSteps([])
                                   }}
                                 >
-                                  Старт (А)
+                                  Старт А
                                 </button>
                                 <button
                                   type="button"
@@ -3116,7 +3186,7 @@ function App() {
                                     }
                                   }}
                                 >
-                                  {isSelectingThirdPoint ? 'Сюда (В)' : 'Сюда (Б)'}
+                                  {isSelectingThirdPoint ? 'Финиш В' : 'Финиш Б'}
                                 </button>
                               </div>
                             </div>
@@ -3139,25 +3209,25 @@ function App() {
 
                     {startPoint && (
                       <Marker position={startPoint} icon={startIcon}>
-                        <Popup><strong>Точка А</strong> (Старт маршрута)</Popup>
+                        <Popup><strong>Точка А</strong> — Старт</Popup>
                       </Marker>
                     )}
 
                     {pendingSecondPoint && (
                       <Marker position={pendingSecondPoint} icon={midIcon}>
-                        <Popup><strong>Точка 2</strong> (Ожидание выбора действия)</Popup>
+                        <Popup><strong>Точка 2</strong> — Выбор действия</Popup>
                       </Marker>
                     )}
 
                     {midPoint && (
                       <Marker position={midPoint} icon={midIcon}>
-                        <Popup><strong>Точка Б</strong> (Промежуточная остановка)</Popup>
+                        <Popup><strong>Точка Б</strong> — Промежуточная остановка</Popup>
                       </Marker>
                     )}
 
                     {finishPoint && (
                       <Marker position={finishPoint} icon={midPoint ? finishIconC : finishIconB}>
-                        <Popup><strong>{midPoint ? 'Точка В (Финиш)' : 'Точка Б (Финиш)'}</strong></Popup>
+                        <Popup><strong>{midPoint ? 'Точка В — Финиш' : 'Точка Б — Финиш'}</strong></Popup>
                       </Marker>
                     )}
 
@@ -3249,7 +3319,7 @@ function App() {
                                 <Tooltip sticky direction="top">
                                   <div className="route-elev-tooltip">
                                     <strong>{seg.slopeType === 'climb' ? '🔺 Подъём' : seg.slopeType === 'descent' ? '🔻 Спуск' : '➡️ Равнина'}</strong>
-                                    <span>Высота: {seg.startElev ?? ''} м → {seg.endElev ?? ''} м {seg.diff !== undefined ? `(${seg.diff > 0 ? `+${seg.diff}` : seg.diff} м)` : ''}</span>
+                                    <span>Высота: {seg.startElev ?? ''} м → {seg.endElev ?? ''} м {seg.diff !== undefined ? ` · ${seg.diff > 0 ? `+${seg.diff}` : seg.diff} м` : ''}</span>
                                     {seg.grade !== undefined && seg.grade !== 0 && (
                                       <span className="tooltip-grade-num">Уклон: {seg.grade > 0 ? `+${seg.grade}%` : `${seg.grade}%`}</span>
                                     )}
@@ -3286,7 +3356,7 @@ function App() {
                             <Popup>
                               <div className="segment-popup">
                                 <strong>{highlightedSegment.type === 'climb' ? '🔺 Подъём' : '🔻 Спуск'}: {highlightedSegment.street}</strong>
-                                <p>Перепад: <strong>{highlightedSegment.diff > 0 ? `+${highlightedSegment.diff}` : highlightedSegment.diff} м</strong> ({highlightedSegment.grade}%)</p>
+                                <p>Перепад: <strong>{highlightedSegment.diff > 0 ? `+${highlightedSegment.diff}` : highlightedSegment.diff} м</strong> · уклон {highlightedSegment.grade}%</p>
                                 <p>Дистанция: {highlightedSegment.lengthKm} км</p>
                               </div>
                             </Popup>
@@ -3299,7 +3369,7 @@ function App() {
                             <Tooltip permanent direction="top" offset={[0, -10]}>
                               <div className="elev-hover-tooltip">
                                 <strong>⛰️ {hoveredProfilePoint.elev} м</strong>
-                                <span>{hoveredProfilePoint.street} ({hoveredProfilePoint.dist} км)</span>
+                                <span>{hoveredProfilePoint.street} · {hoveredProfilePoint.dist} км</span>
                                 {hoveredProfilePoint.grade !== 0 && (
                                   <span className={hoveredProfilePoint.grade > 0 ? 'climb-text' : 'descent-text'}>
                                     {hoveredProfilePoint.grade > 0 ? `🔺 +${hoveredProfilePoint.grade}%` : `🔻 ${hoveredProfilePoint.grade}%`}
@@ -3348,7 +3418,7 @@ function App() {
                     type="button"
                     className={`map-locate-fab ${locating ? 'locating' : ''} ${currentLocation ? 'located' : ''}`}
                     onClick={handleLocateMe}
-                    title="Найти меня (моё точное местоположение)"
+                    title="Найти меня"
                     aria-label="Найти моё местоположение"
                   >
                     {locating ? (
@@ -3697,13 +3767,13 @@ function App() {
                   <h1>Мои маршруты</h1>
                   <p className="page-description">
                     {currentUser
-                      ? `Маршруты аккаунта ${currentUser.name} (синхронизировано с базой данных SQLite).`
+                      ? `Маршруты аккаунта ${currentUser.name}. Данные сохранены.`
                       : 'Сохраняй маршруты и открывай их снова.'}
                   </p>
                 </div>
                 {currentUser && (
-                  <div className="db-badge-pill" title="Данные маршрутов хранятся локально в veloquest.sqlite">
-                    <Database size={13} /> SQLite подключен
+                  <div className="db-badge-pill" title="Хранилище данных синхронизировано">
+                    <Database size={13} /> Хранилище активно
                   </div>
                 )}
               </div>
@@ -3737,7 +3807,7 @@ function App() {
                       <h3><Route size={14} /> {isRide ? 'Заезд со спидометра' : `Маршрут №${savedRoutes.length - index}`}</h3>
                       <button
                         className="delete-route-mini-btn"
-                        title="Удалить маршрут из базы данных"
+                        title="Удалить маршрут"
                         onClick={() => deleteSavedRoute(route.id)}
                       >
                         <Trash2 size={13} />
@@ -3756,7 +3826,7 @@ function App() {
                     {route.usedBikeLanes && route.usedBikeLanes.length > 0 && (
                       <div className="saved-route-bikelanes">
                         <Bike size={13} />
-                        <span>По велодорожкам: <strong>{route.usedBikeLanes.join(', ')}</strong> (~{route.bikeLaneDistance} км)</span>
+                        <span>По велодорожкам: <strong>{route.usedBikeLanes.join(', ')}</strong> · {route.bikeLaneDistance} км</span>
                       </div>
                     )}
                     {route.summary && <p><strong>Детали:</strong> {route.summary}</p>}
@@ -3867,7 +3937,7 @@ function App() {
                     {/* Неизменяемый Username профиля */}
                     <div className="form-group">
                       <label className="form-label">
-                        <AtSign size={13} /> Username (логин аккаунта)
+                        <AtSign size={13} /> Username
                       </label>
                       <div className="readonly-username-wrap">
                         <span className="readonly-username-text">
@@ -3876,24 +3946,24 @@ function App() {
                         <span className="readonly-username-badge">Нельзя изменить</span>
                       </div>
                       <small className="form-field-hint">
-                        Уникальный неизменяемый логин вашего профиля в VeloQuest
+                        Уникальный логин вашего профиля в VeloQuest
                       </small>
                     </div>
 
-                    {/* Отображаемое имя (никнейм) — можно менять на любое в любое время */}
+                    {/* Отображаемое имя в профиле */}
                     <div className="form-group">
                       <label className="form-label">
-                        <User size={13} /> Отображаемое имя (никнейм)
+                        <User size={13} /> Имя в профиле
                       </label>
                       <input
                         className="form-input"
                         value={editName}
                         onChange={event => setEditName(event.target.value)}
-                        placeholder="Ваше имя (русское или английское)"
+                        placeholder="Ваше имя"
                         maxLength={50}
                       />
                       <small className="form-field-hint">
-                        Вы можете в любой момент изменить отображаемое имя (русскими или английскими буквами)
+                        Вы можете в любой момент изменить отображаемое имя
                       </small>
                     </div>
 
@@ -3973,7 +4043,7 @@ function App() {
                         {/* Поле 1: Неизменяемый уникальный Username */}
                         <div className="form-group">
                           <label className="form-label">
-                            <AtSign size={13} /> Уникальный Username (логин для друзей) *
+                            <AtSign size={13} /> Уникальный Username *
                           </label>
                           <div className="username-prefix-input-wrap">
                             <span className="username-prefix-at">@</span>
@@ -3991,14 +4061,14 @@ function App() {
                             />
                           </div>
                           <small className="form-field-hint">
-                            Только английские буквы и цифры (a-z, 0-9). <strong>Нельзя изменить после регистрации!</strong> По нему друзья будут находить вас.
+                            Только английские буквы и цифры. <strong>Нельзя изменить после регистрации.</strong>
                           </small>
                         </div>
 
-                        {/* Поле 2: Отображаемое имя (никнейм) — можно менять в любое время */}
+                        {/* Поле 2: Отображаемое имя */}
                         <div className="form-group">
                           <label className="form-label">
-                            <User size={13} /> Отображаемое имя (никнейм) *
+                            <User size={13} /> Имя в профиле *
                           </label>
                           <input
                             type="text"
@@ -4010,13 +4080,13 @@ function App() {
                             required
                           />
                           <small className="form-field-hint">
-                            Любое имя (русское или английское). Его можно менять в профиле в любой момент.
+                            Ваше имя для отображения. Его можно изменить в любой момент.
                           </small>
                         </div>
 
                         <div className="form-group">
                           <label className="form-label">
-                            <Mail size={13} /> Электронная почта (Gmail / Email) *
+                            <Mail size={13} /> Электронная почта *
                           </label>
                           <input
                             type="email"
@@ -4033,13 +4103,13 @@ function App() {
 
                         <div className="form-group">
                           <label className="form-label">
-                            <Lock size={13} /> Пароль (без русских букв) *
+                            <Lock size={13} /> Пароль *
                           </label>
                           <div className="password-input-wrapper">
                             <input
                               type={showPassword ? 'text' : 'password'}
                               className="form-input password-input"
-                              placeholder="Минимум 8 символов, заглавная, цифра (латиница)"
+                              placeholder="Минимум 8 символов, заглавная, цифра"
                               value={regPassword}
                               onChange={e => setRegPassword(e.target.value)}
                               required
@@ -4085,7 +4155,7 @@ function App() {
                           disabled={verifyLoading}
                         >
                           {verifyLoading ? <Loader2 size={16} className="spin-icon" /> : <ShieldCheck size={16} />}
-                          <span>Продолжить (отправить код на почту)</span>
+                          <span>Продолжить</span>
                         </button>
 
                         <p className="auth-switch-note">
@@ -4486,7 +4556,7 @@ function App() {
               type="button"
               className={`cockpit-locate-fab ${locating ? 'locating' : ''} ${currentLocation ? 'located' : ''}`}
               onClick={handleLocateMe}
-              title="Найти меня (центрировать карту)"
+              title="Найти меня"
               aria-label="Найти моё местоположение"
             >
               {locating ? (
@@ -4499,14 +4569,25 @@ function App() {
 
           {/* Плавающий спидометр и приборная панель сверху */}
           <div className="cockpit-hud-topbar">
-            <button
-              type="button"
-              className="cockpit-exit-btn"
-              onClick={() => setIsCockpitOpen(false)}
-              title="Закрыть окно спидометра"
-            >
-              <X size={20} />
-            </button>
+            <div className="cockpit-topbar-left-actions">
+              <button
+                type="button"
+                className="cockpit-exit-btn"
+                onClick={() => setIsCockpitOpen(false)}
+                title="Закрыть окно спидометра"
+              >
+                <X size={20} />
+              </button>
+              <button
+                type="button"
+                className={`cockpit-wake-btn ${keepScreenAwake ? 'active' : ''}`}
+                onClick={() => setKeepScreenAwake(prev => !prev)}
+                title={keepScreenAwake ? 'Экран не гаснет' : 'Автоотключение экрана'}
+              >
+                <SunMedium size={18} />
+                <span className="cockpit-wake-text">{keepScreenAwake ? 'Экран вкл.' : 'Экран авто'}</span>
+              </button>
+            </div>
 
             {/* Главный блок спидометра */}
             <div className="cockpit-speedo-card">
@@ -4558,12 +4639,12 @@ function App() {
                   type="button"
                   className={`cockpit-btn-stop ${stopConfirming ? 'confirming-active' : ''}`}
                   onClick={handleStopClick}
-                  title={stopConfirming ? 'Нажмите ещё раз для подтверждения остановки' : 'Остановить поездку (требует 2 нажатий)'}
+                  title={stopConfirming ? 'Нажмите ещё раз для подтверждения остановки' : 'Остановить поездку'}
                 >
                   {stopConfirming ? (
                     <>
                       <AlertTriangle size={18} className="pulse-icon" />
-                      <span>ЕЩЁ РАЗ ДЛЯ СТОП (2/2)</span>
+                      <span>ПОДТВЕРДИТЕ СТОП</span>
                     </>
                   ) : (
                     <>
@@ -4665,7 +4746,7 @@ function App() {
               <div style={{ textAlign: 'left' }}>
                 <strong>Письмо отправлено на Gmail</strong>
                 <small style={{ display: 'block', color: '#64748b', marginTop: '2px' }}>
-                  Откройте почту <strong>{regEmail}</strong> (проверьте также папку «Спам»), скопируйте 6-значный код и введите его ниже.
+                  Откройте почту <strong>{regEmail}</strong>, скопируйте 6-значный код и введите его ниже. Если письма нет во входящих, проверьте папку «Спам».
                 </small>
               </div>
             </div>
@@ -4737,17 +4818,17 @@ function App() {
               <Award size={38} color="#f59e0b" />
             </div>
             <h3>🎉 Поездка завершена и сохранена!</h3>
-            <p className="ride-saved-subtitle">Маршрут поездки сохранён в базу данных.</p>
+            <p className="ride-saved-subtitle">Маршрут поездки успешно сохранён в истории.</p>
 
             {rideSavedModal.distance >= 2.0 ? (
               <div className="ride-qualify-pill success">
                 <ShieldCheck size={16} color="#00e676" />
-                <span>Заезд засчитан в общую статистику (+{rideSavedModal.distance} км)</span>
+                <span>Заезд засчитан в статистику: +{rideSavedModal.distance} км</span>
               </div>
             ) : (
               <div className="ride-qualify-pill warning">
                 <AlertTriangle size={16} color="#f59e0b" />
-                <span>Дистанция {rideSavedModal.distance} км &lt; 2 км: сохранена в историю, но не идёт в официальную статистику (защита от накрутки).</span>
+                <span>Поездка сохранена в истории. В официальный рейтинг зачисляются поездки от 2 км.</span>
               </div>
             )}
 

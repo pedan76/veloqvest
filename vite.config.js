@@ -132,10 +132,10 @@ function getPasswordErrorMessage(password) {
     return 'Пароль не должен содержать русские буквы. Используйте только английские буквы, цифры и спецсимволы.'
   }
   if (!/[A-Z]/.test(password)) {
-    return 'Пароль должен содержать хотя бы одну заглавную английскую букву (A-Z)'
+    return 'Пароль должен содержать хотя бы одну заглавную латинскую букву'
   }
   if (!/\d/.test(password)) {
-    return 'Пароль должен содержать хотя бы одну цифру (0-9)'
+    return 'Пароль должен содержать хотя бы одну цифру'
   }
   return null
 }
@@ -238,7 +238,7 @@ function veloquestDatabasePlugin() {
             } else if (type === 'register') {
               if (cleanUsername) {
                 if (!validateUsername(cleanUsername)) {
-                  return sendJson(res, 400, { error: 'Username может содержать только английские буквы и цифры (a-z, 0-9) от 3 до 25 символов' })
+                  return sendJson(res, 400, { error: 'Username может содержать только английские буквы и цифры от 3 до 25 символов' })
                 }
                 const existingUser = db.prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?)').get(cleanUsername)
                 if (existingUser) {
@@ -398,7 +398,7 @@ function veloquestDatabasePlugin() {
 
             const cleanUsername = sanitizeInput(username || name, 30).trim().toLowerCase()
             if (!validateUsername(cleanUsername)) {
-              return sendJson(res, 400, { error: 'Username может содержать только английские буквы и цифры (a-z, 0-9) от 3 до 25 символов' })
+              return sendJson(res, 400, { error: 'Username может содержать только английские буквы и цифры от 3 до 25 символов' })
             }
 
             const cleanName = sanitizeInput(name || cleanUsername, 50).trim()

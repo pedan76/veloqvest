@@ -3578,9 +3578,41 @@ button {
   box-shadow: 0 4px 12px rgba(245, 158, 11, 0.45);
 }
 
+.topbar-wake-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: #94a3b8;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.topbar-wake-pill.active {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(245, 158, 11, 0.5);
+  color: #f59e0b;
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.2);
+}
+
+.topbar-wake-pill:hover {
+  filter: brightness(1.15);
+  transform: translateY(-1px);
+}
+
 @media (max-width: 540px) {
-  .topbar-cockpit-btn span {
+  .topbar-cockpit-btn span,
+  .topbar-wake-pill .wake-pill-text {
     display: none;
+  }
+  .topbar-wake-pill {
+    padding: 6px 8px;
   }
 
   .topbar-cockpit-btn {
@@ -3649,6 +3681,14 @@ button {
   pointer-events: none;
 }
 
+.cockpit-topbar-left-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+  flex-shrink: 0;
+}
+
 .cockpit-exit-btn {
   pointer-events: auto;
   width: 44px;
@@ -3669,6 +3709,49 @@ button {
 .cockpit-exit-btn:hover {
   background: rgba(239, 68, 68, 0.9);
   border-color: #ef4444;
+}
+
+.cockpit-wake-btn {
+  pointer-events: auto;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 22px;
+  background: rgba(15, 23, 42, 0.85);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: #94a3b8;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  font-size: 13px;
+  font-weight: 700;
+  transition: all 0.2s ease;
+  flex-shrink: 0;
+}
+
+.cockpit-wake-btn.active {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: #f59e0b;
+  color: #fbbf24;
+  box-shadow: 0 0 16px rgba(245, 158, 11, 0.35);
+}
+
+.cockpit-wake-btn:hover {
+  filter: brightness(1.15);
+}
+
+@media (max-width: 640px) {
+  .cockpit-wake-text {
+    display: none;
+  }
+  .cockpit-wake-btn {
+    width: 44px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 50%;
+  }
 }
 
 .cockpit-speedo-card {

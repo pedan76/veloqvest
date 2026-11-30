@@ -141,10 +141,10 @@ function getPasswordErrorMessage(password) {
     return 'Пароль не должен содержать русские буквы. Используйте только английские буквы, цифры и спецсимволы.'
   }
   if (!/[A-Z]/.test(password)) {
-    return 'Пароль должен содержать хотя бы одну заглавную английскую букву (A-Z)'
+    return 'Пароль должен содержать хотя бы одну заглавную латинскую букву'
   }
   if (!/\d/.test(password)) {
-    return 'Пароль должен содержать хотя бы одну цифру (0-9)'
+    return 'Пароль должен содержать хотя бы одну цифру'
   }
   return null
 }
@@ -313,7 +313,7 @@ const server = http.createServer(async (req, res) => {
       } else if (type === 'register') {
         if (cleanUsername) {
           if (!validateUsername(cleanUsername)) {
-            sendJson(res, 400, { error: 'Username может содержать только английские буквы и цифры (a-z, 0-9) от 3 до 25 символов' })
+            sendJson(res, 400, { error: 'Username может содержать только английские буквы и цифры от 3 до 25 символов' })
             return
           }
           const existingUser = db.prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?)').get(cleanUsername)
@@ -502,7 +502,7 @@ const server = http.createServer(async (req, res) => {
 
       const cleanUsername = sanitizeInput(username || name, 30).trim().toLowerCase()
       if (!validateUsername(cleanUsername)) {
-        sendJson(res, 400, { error: 'Username может содержать только английские буквы и цифры (a-z, 0-9) от 3 до 25 символов' })
+        sendJson(res, 400, { error: 'Username может содержать только английские буквы и цифры от 3 до 25 символов' })
         return
       }
 
