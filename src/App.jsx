@@ -3927,7 +3927,7 @@ function App() {
                               <div className="gmail-demo-banner">
                                 <div className="gmail-demo-header">
                                   <Mail size={14} />
-                                  <span>Письмо Gmail (симуляция входящего)</span>
+                                  <span>Служба безопасности VeloQuest (Gmail)</span>
                                 </div>
                                 <div className="gmail-demo-code-row">
                                   <span className="gmail-code-label">Код сброса пароля:</span>
@@ -4344,7 +4344,7 @@ function App() {
               <div className="gmail-demo-banner">
                 <div className="gmail-demo-header">
                   <Mail size={13} />
-                  <span>Входящее Gmail (симуляция)</span>
+                  <span>Служба безопасности VeloQuest (Gmail)</span>
                 </div>
                 <div className="gmail-demo-code-row">
                   <span className="gmail-code-label">Код подтверждения:</span>

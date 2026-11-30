@@ -1,0 +1,116 @@
+import nodemailer from 'nodemailer'
+
+const SMTP_HOST = process.env.SMTP_HOST || 'smtp.gmail.com'
+const SMTP_PORT = parseInt(process.env.SMTP_PORT || '465', 10)
+const SMTP_SECURE = process.env.SMTP_SECURE !== 'false' && (SMTP_PORT === 465 || SMTP_PORT === 587)
+const SMTP_USER = process.env.SMTP_USER || process.env.GMAIL_USER || ''
+const SMTP_PASS = process.env.SMTP_PASS || process.env.GMAIL_PASS || process.env.GMAIL_APP_PASSWORD || ''
+
+let transporter = null
+
+function getTransporter() {
+  const user = process.env.SMTP_USER || process.env.GMAIL_USER || SMTP_USER
+  const pass = process.env.SMTP_PASS || process.env.GMAIL_PASS || process.env.GMAIL_APP_PASSWORD || SMTP_PASS
+
+  if (user && pass) {
+    return nodemailer.createTransport({
+      service: 'gmail',
+      host: SMTP_HOST,
+      port: SMTP_PORT,
+      secure: SMTP_PORT === 465,
+      auth: {
+        user,
+        pass
+      }
+    })
+  }
+  return null
+}
+
+export async function sendVerificationEmail({ to, code, type }) {
+  const isReset = type === 'reset'
+  const subject = isReset
+    ? `VeloQuest — Код для восстановления пароля: ${code}`
+    : `VeloQuest — Код подтверждения: ${code}`
+
+  const html = `
+    <!DOCTYPE html>
+    <html lang="ru">
+    <head>
+      <meta charset="utf-8">
+      <title>${subject}</title>
+    </head>
+    <body style="margin: 0; padding: 20px; background-color: #f1f5f9; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;">
+      <div style="max-width: 520px; margin: 0 auto; background: #ffffff; border-radius: 20px; overflow: hidden; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08); border: 1px solid #e2e8f0;">
+        
+        <!-- Шапка письма -->
+        <div style="background: linear-gradient(135deg, #090d16 0%, #1e293b 100%); padding: 30px 24px; text-align: center; border-bottom: 3px solid #06b6d4;">
+          <h1 style="color: #ffffff; font-size: 26px; margin: 0; font-weight: 900; letter-spacing: -0.5px;">
+            🚴 Velo<span style="color: #06b6d4;">Quest</span>
+          </h1>
+          <p style="color: #94a3b8; font-size: 13px; margin: 8px 0 0 0; letter-spacing: 0.3px;">
+            Безопасная велонавигация и сообщество Бишкека
+          </p>
+        </div>
+
+        <!-- Тело письма -->
+        <div style="padding: 36px 30px; text-align: center;">
+          <h2 style="font-size: 20px; color: #0f172a; margin: 0 0 12px 0; font-weight: 800;">
+            ${isReset ? 'Восстановление доступа к аккаунту' : 'Подтверждение регистрации'}
+          </h2>
+          <p style="font-size: 14.5px; color: #475569; line-height: 1.55; margin: 0 0 26px 0;">
+            ${isReset
+              ? 'Вы запросили сброс пароля для вашего профиля в VeloQuest. Введите проверочный код ниже на сайте:'
+              : 'Вы регистрируетесь в VeloQuest. Для подтверждения вашей почты введите проверочный код:'}
+          </p>
+
+          <!-- Блок с крупным кодом -->
+          <div style="background: #f0fdfa; border: 2px dashed #06b6d4; border-radius: 16px; padding: 18px 28px; margin: 0 auto 26px auto; display: inline-block;">
+            <span style="font-family: 'Courier New', Courier, monospace; font-size: 36px; font-weight: 900; letter-spacing: 8px; color: #0891b2;">
+              ${code}
+            </span>
+          </div>
+
+          <p style="font-size: 12.5px; color: #64748b; margin: 0 0 12px 0; line-height: 1.5;">
+            ⏱️ Код действителен в течение <strong>10 минут</strong>.<br>
+            Никому не сообщайте этот код во избежание взлома.
+          </p>
+          <p style="font-size: 11.5px; color: #94a3b8; margin: 0;">
+            Если вы не совершали это действие, просто проигнорируйте письмо.
+          </p>
+        </div>
+
+        <!-- Подвал письма -->
+        <div style="background: #f8fafc; border-top: 1px solid #e2e8f0; padding: 18px 24px; text-align: center;">
+          <p style="color: #94a3b8; font-size: 12px; margin: 0;">
+            © ${new Date().getFullYear()} VeloQuest Бишкек · Кыргызстан
+          </p>
+        </div>
+
+      </div>
+    </body>
+    </html>
+  `
+
+  const activeTransporter = getTransporter()
+
+  if (activeTransporter) {
+    try {
+      const user = process.env.SMTP_USER || process.env.GMAIL_USER || SMTP_USER
+      const info = await activeTransporter.sendMail({
+        from: `"VeloQuest Бишкек" <${user}>`,
+        to,
+        subject,
+        html
+      })
+      console.log(`[VeloQuest Mailer] Письмо успешно отправлено на ${to} (Message ID: ${info.messageId})`)
+      return { ok: true, sent: true, messageId: info.messageId }
+    } catch (err) {
+      console.error(`[VeloQuest Mailer] Ошибка отправки на ${to}:`, err.message)
+      return { ok: true, sent: false, error: err.message }
+    }
+  } else {
+    console.warn(`[VeloQuest Mailer] SMTP не настроен в .env (SMTP_USER / SMTP_PASS). Код для ${to}: ${code}`)
+    return { ok: true, sent: false, note: 'SMTP_NOT_CONFIGURED' }
+  }
+}

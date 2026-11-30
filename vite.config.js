@@ -3,6 +3,7 @@ import { defineConfig } from 'vite'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
+import { sendVerificationEmail } from './mailer.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DB_FILE = path.join(__dirname, 'veloquest.sqlite')
@@ -133,10 +134,16 @@ function veloquestDatabasePlugin() {
 
             console.log(`[VeloQuest Auth Vite] Код подтверждения для ${cleanEmail}: ${code}`)
 
+            // Реальная отправка письма на почту через nodemailer
+            const mailResult = await sendVerificationEmail({ to: cleanEmail, code, type })
+
             return sendJson(res, 200, {
               ok: true,
-              message: `Код подтверждения отправлен на ${cleanEmail}`,
-              demoCode: code
+              message: mailResult.sent
+                ? `Письмо с кодом отправлено на ${cleanEmail}. Проверьте папку «Входящие» или «Спам».`
+                : `Код подтверждения подготовлен для ${cleanEmail}`,
+              emailSent: mailResult.sent,
+              demoCode: mailResult.sent ? null : code
             })
           }
 
