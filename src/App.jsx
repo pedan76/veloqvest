@@ -1416,6 +1416,7 @@ function App() {
   const [highlightedSegment, setHighlightedSegment] = useState(null)
 
   const [savedRoutes, setSavedRoutes] = useState([])
+  const [isRouteSaved, setIsRouteSaved] = useState(false)
   const [filters, setFilters] = useState({
     park: true,
     place: true,
@@ -1605,6 +1606,7 @@ function App() {
 
   // Автоматический расчёт умного веломаршрута (поддержка 2 или 3 точек)
   useEffect(() => {
+    setIsRouteSaved(false)
     if (!startPoint || !finishPoint) {
       setRouteCoordinates([])
       setRouteDistance(0)
@@ -1858,10 +1860,12 @@ function App() {
     setHoveredProfilePoint(null)
     setHighlightedSegment(null)
     setShowSteps(false)
+    setIsRouteSaved(false)
   }
 
   async function saveRoute() {
-    if (!startPoint || !finishPoint) return
+    if (!startPoint || !finishPoint || isRouteSaved) return
+    setIsRouteSaved(true)
 
     const route = {
       id: Date.now(),
@@ -2372,10 +2376,27 @@ function App() {
                       </button>
 
                       <button
-                        className="grey-button"
+                        type="button"
+                        className={`grey-button ${isRouteSaved ? 'saved-success-btn' : ''}`}
                         onClick={saveRoute}
+                        disabled={isRouteSaved}
+                        style={isRouteSaved ? {
+                          background: '#f0fdf4',
+                          color: '#15803d',
+                          borderColor: '#86efac',
+                          cursor: 'default',
+                          opacity: 1
+                        } : {}}
                       >
-                        <Save size={14} /> Сохранить маршрут
+                        {isRouteSaved ? (
+                          <>
+                            <CheckCircle2 size={14} color="#16a34a" /> Маршрут сохранён
+                          </>
+                        ) : (
+                          <>
+                            <Save size={14} /> Сохранить маршрут
+                          </>
+                        )}
                       </button>
                     </div>
                   )}
