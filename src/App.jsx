@@ -1379,7 +1379,7 @@ function ElevationProfileChart({
 const NAV_ITEMS = [
   { key: 'Карта', icon: Map, label: 'Карта' },
   { key: 'Маршруты', icon: Route, label: 'Маршруты' },
-  { key: 'Навигация', icon: Compass, label: 'Навигация' },
+  { key: 'Спидометр', icon: Gauge, label: 'Спидометр' },
   { key: 'Сообщество', icon: Users, label: 'Сообщество' },
   { key: 'Профиль', icon: User, label: 'Профиль' },
 ]
@@ -2317,7 +2317,12 @@ function App() {
             <button
               key={item.key}
               className={`bottom-nav-item ${activeTab === item.key ? 'active' : ''}`}
-              onClick={() => setActiveTab(item.key)}
+              onClick={() => {
+                if (item.key === 'Спидометр') {
+                  setIsCockpitOpen(true)
+                }
+                setActiveTab(item.key)
+              }}
             >
               <Icon size={20} strokeWidth={activeTab === item.key ? 2.2 : 1.6} />
               <span>{item.label}</span>
@@ -2347,7 +2352,12 @@ function App() {
                   <button
                     key={item.key}
                     className={`topbar-nav-btn ${isActive ? 'active' : ''}`}
-                    onClick={() => setActiveTab(item.key)}
+                    onClick={() => {
+                      if (item.key === 'Спидометр') {
+                        setIsCockpitOpen(true)
+                      }
+                      setActiveTab(item.key)
+                    }}
                   >
                     <Icon size={16} strokeWidth={isActive ? 2.2 : 1.8} />
                     <span>{item.label}</span>
@@ -2358,15 +2368,6 @@ function App() {
           </div>
 
           <div className="topbar-right">
-            <button
-              type="button"
-              className="topbar-cockpit-btn"
-              onClick={() => setIsCockpitOpen(true)}
-              title="Открыть отдельное окно со спидометром и картой"
-            >
-              <Gauge size={14} />
-              <span>Спидометр</span>
-            </button>
             <div className="topbar-city">
               <MapPin size={14} />
               <span>Бишкек</span>
@@ -2395,7 +2396,12 @@ function App() {
                 <button
                   key={item.key}
                   className={`dropdown-nav-item ${activeTab === item.key ? 'active' : ''}`}
-                  onClick={() => setActiveTab(item.key)}
+                  onClick={() => {
+                    if (item.key === 'Спидометр') {
+                      setIsCockpitOpen(true)
+                    }
+                    setActiveTab(item.key)
+                  }}
                 >
                   <Icon size={16} /> {item.label}
                 </button>
@@ -2529,22 +2535,15 @@ function App() {
                       )}
 
                       <button
-                        className="green-button"
-                        onClick={() => setActiveTab('Навигация')}
-                      >
-                        <Compass size={14} /> Запустить навигацию
-                      </button>
-
-                      <button
                         type="button"
                         className="green-button cockpit-launch-btn"
-                        style={{ background: '#f59e0b', color: '#18181b', fontWeight: 800 }}
+                        style={{ background: 'linear-gradient(135deg, #06b6d4 0%, #0284c7 100%)', color: '#ffffff', fontWeight: 800, padding: '12px 16px', fontSize: '14.5px' }}
                         onClick={() => {
                           setIsCockpitOpen(true)
-                          startTracking()
+                          if (!tracking) startTracking()
                         }}
                       >
-                        <Gauge size={15} /> 🚴 Открыть спидометр на весь экран
+                        <Gauge size={16} /> 🚴 Запустить спидометр и поездку
                       </button>
 
                       <button
@@ -3098,353 +3097,115 @@ function App() {
             </>
           )}
 
-          {activeTab === 'Навигация' && (
-            <>
-              <div className="nav-page-header">
+          {activeTab === 'Спидометр' && (
+            <div className="speedo-tab-page">
+              <div className="speedo-tab-header">
                 <div>
-                  <h1>Навигация</h1>
+                  <h1>Велосипедный спидометр</h1>
                   <p className="page-description">
-                    Безопасный маршрут по велодорожкам и тротуарам Бишкека.
+                    Точный GPS-спидометр, запись трека поездки и живая карта на весь экран.
                   </p>
                 </div>
               </div>
 
-              <div className="cockpit-launch-banner">
+              {/* Главная карточка спидометра */}
+              <div className="speedo-tab-card">
+                <div className="speedo-tab-gauge-section">
+                  <div className="speedo-tab-circle">
+                    <span className="speedo-tab-speed-val">{speed}</span>
+                    <span className="speedo-tab-speed-unit">км/ч</span>
+                  </div>
+                  <div className="speedo-tab-status-wrap">
+                    {tracking ? (
+                      <span className="speedo-status-badge live">
+                        <span className="live-dot" /> Запись маршрута активна
+                      </span>
+                    ) : (
+                      <span className="speedo-status-badge idle">
+                        Готов к поездке
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="speedo-tab-stats-grid">
+                  <div className="speedo-stat-box">
+                    <span className="speedo-stat-label">ВРЕМЯ</span>
+                    <span className="speedo-stat-val">{formatRideTime(rideSeconds)}</span>
+                  </div>
+                  <div className="speedo-stat-box">
+                    <span className="speedo-stat-label">ДИСТАНЦИЯ</span>
+                    <span className="speedo-stat-val">
+                      {rideDistanceKm > 0 ? `${rideDistanceKm.toFixed(2)} км` : routeDistance > 0 ? `${routeDistance} км` : '0.0 км'}
+                    </span>
+                  </div>
+                  <div className="speedo-stat-box">
+                    <span className="speedo-stat-label">МАКС. СКОРОСТЬ</span>
+                    <span className="speedo-stat-val text-amber">{maxSpeed} км/ч</span>
+                  </div>
+                  <div className="speedo-stat-box">
+                    <span className="speedo-stat-label">СРЕДНЯЯ СКОРОСТЬ</span>
+                    <span className="speedo-stat-val">
+                      {rideSeconds > 0 && rideDistanceKm > 0 ? (rideDistanceKm / (rideSeconds / 3600)).toFixed(1) : 0} км/ч
+                    </span>
+                  </div>
+                </div>
+
+                {/* Главная кнопка открытия полноэкранного режима */}
                 <button
                   type="button"
-                  className="cockpit-open-fullscreen-btn"
+                  className="speedo-fullscreen-primary-btn"
                   onClick={() => setIsCockpitOpen(true)}
                 >
-                  <Gauge size={22} color="#10b981" />
-                  <div style={{ textAlign: 'left' }}>
+                  <Gauge size={24} color="#06b6d4" />
+                  <div className="btn-text-col">
                     <strong>Открыть спидометр и карту на весь экран</strong>
-                    <small>Режим поездки: большой спидометр, живая карта и повороты слева</small>
+                    <small>Живая карта под спидометром, подсказки манёвров слева и HUD</small>
                   </div>
-                  <ChevronRight size={18} style={{ marginLeft: 'auto' }} />
+                  <ChevronRight size={20} className="btn-chevron" />
                 </button>
-              </div>
 
-              {/* Компактный вело-HUD подсказок и скорости */}
-              {routeCoordinates.length > 1 && (
-                <div className="bike-nav-compact-hud">
-                  <div className="compact-hud-top">
-                    <div className="compact-maneuver-box">
-                      <div className="compact-maneuver-icon-wrap">
-                        {routeSteps.length > 1 ? renderStepIcon(routeSteps[1]) : <CornerUpRight size={22} />}
-                      </div>
-                      <div className="compact-maneuver-details">
-                        <div className="compact-maneuver-dist-row">
-                          <span className="compact-dist-val">
-                            {routeSteps.length > 1
-                              ? `Через ${routeSteps[0].distance >= 1000 ? (routeSteps[0].distance / 1000).toFixed(1) + ' км' : Math.round(routeSteps[0].distance) + ' м'}:`
-                              : 'Текущий участок:'}
-                          </span>
-                          {routeSteps.length > 1 && (
-                            <span className={`compact-type-badge ${isBikeLaneStreet(routeSteps[1]?.name) ? 'bikelane' : 'sidewalk'}`}>
-                              {isBikeLaneStreet(routeSteps[1]?.name) ? <><Bike size={11} /> Велодорожка</> : <><Footprints size={11} /> Тротуар</>}
-                            </span>
-                          )}
-                        </div>
-                        <h2 className="compact-maneuver-title">
-                          {routeSteps.length > 1 ? formatStepInstruction(routeSteps[1]) : (routeSummary ? `через ${routeSummary}` : 'Следуйте по велодорожкам')}
-                        </h2>
-                        {routeSteps.length > 2 && (
-                          <div className="compact-next-preview">
-                            <span className="next-label">Затем:</span> {formatStepInstruction(routeSteps[2])}
-                          </div>
-                        )}
-                      </div>
-                    </div>
-
-                    {/* Компактный велокомпьютер со спидометром */}
-                    <div className="compact-bike-computer">
-                      <div className="compact-speedo-val-box">
-                        <span className="speedo-big-num">{speed}</span>
-                        <span className="speedo-unit-label">км/ч</span>
-                      </div>
-                      <div className="compact-metrics-grid">
-                        <div className="compact-metric-cell">
-                          <span className="metric-caption">Осталось</span>
-                          <span className="metric-val">{routeDistance > 0 ? `${routeDistance} км` : '—'}</span>
-                        </div>
-                        <div className="compact-metric-cell">
-                          <span className="metric-caption">Время</span>
-                          <span className="metric-val">{routeDuration > 0 ? `~${routeDuration} мин` : '—'}</span>
-                        </div>
-                        {routeElevation && routeElevation.ascent !== undefined && (
-                          <div className="compact-metric-cell elev">
-                            <span className="metric-caption">Рельеф</span>
-                            <span className="metric-val elev-text">
-                              <span className="gain-label">▲{routeElevation.ascent}м</span> <span className="loss-label">▼{routeElevation.descent}м</span>
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Быстрые действия: Трекинг + Список шагов */}
-                  <div className="compact-hud-bar">
-                    {!tracking ? (
-                      <button className="compact-bar-btn start" onClick={startTracking}>
-                        <Play size={13} /> Старт GPS трекера
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className={`compact-bar-btn stop ${stopConfirming ? 'confirming-active' : ''}`}
-                        onClick={handleStopClick}
-                        title={stopConfirming ? 'Нажмите ещё раз для подтверждения остановки' : 'Остановить поездку (требует 2 нажатий)'}
-                      >
-                        {stopConfirming ? (
-                          <>
-                            <AlertTriangle size={13} /> Ещё раз для стоп (2/2)
-                          </>
-                        ) : (
-                          <>
-                            <Square size={13} /> Стоп GPS (макс {maxSpeed} км/ч)
-                          </>
-                        )}
-                      </button>
-                    )}
-
+                {/* Кнопки управления трекингом */}
+                <div className="speedo-tab-actions-row">
+                  {!tracking ? (
                     <button
-                      className={`compact-bar-btn toggle ${showSteps ? 'active' : ''}`}
-                      onClick={() => setShowSteps(prev => !prev)}
+                      type="button"
+                      className="speedo-tab-start-btn"
+                      onClick={() => {
+                        startTracking()
+                        setIsCockpitOpen(true)
+                      }}
                     >
-                      <ListOrdered size={13} /> {showSteps ? 'Скрыть пошаговый план' : `Пошаговый план (${routeSteps.length} участков)`}
+                      <Play size={18} /> Старт поездки и спидометра
                     </button>
-                  </div>
-
-                  {/* Раскрывающийся подробный список мелких шагов */}
-                  {showSteps && routeSteps.length > 0 && (
-                    <div className="fine-steps-tray">
-                      {routeSteps.map((step, idx) => {
-                        const isBike = isBikeLaneStreet(step.name)
-                        return (
-                          <div className={`fine-step-item ${isBike ? 'bike-kind' : 'walk-kind'}`} key={idx}>
-                            <div className="fine-step-num">{idx + 1}</div>
-                            <div className="fine-step-icon">
-                              {renderStepIcon(step)}
-                            </div>
-                            <div className="fine-step-main">
-                              <p className="fine-step-text">{formatStepInstruction(step)}</p>
-                              <div className="fine-step-meta">
-                                <span className={`step-type-pill mini ${isBike ? 'bikelane' : 'sidewalk'}`}>
-                                  {isBike ? '🚲 Велодорожка' : '🚶 Тротуар'}
-                                </span>
-                                {step.elevation !== undefined && (
-                                  <span className="step-elev-pill mini">
-                                    ⛰️ {step.elevation} м
-                                  </span>
-                                )}
-                                {step.grade !== undefined && step.grade !== 0 && (
-                                  <span className={`step-grade-pill mini ${step.grade > 0 ? 'climb' : 'descent'}`}>
-                                    {step.grade > 0 ? `▲ +${step.grade}%` : `▼ ${step.grade}%`}
-                                  </span>
-                                )}
-                                <span className="fine-step-distance">
-                                  {step.distance >= 1000 ? `${(step.distance / 1000).toFixed(1)} км` : `${Math.round(step.distance)} м`}
-                                </span>
-                              </div>
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* Мини-карта маршрута с повышенным приближением (zoom 16) */}
-              <div className="nav-map-wrap">
-                <div className="nav-map-header-row">
-                  <h3 className="nav-map-title"><MapPin size={16} /> Детальная карта пути</h3>
-                </div>
-                {startPoint && finishPoint ? (
-                  <div className="nav-map high-res">
-                    <MapContainer
-                      center={startPoint}
-                      zoom={16}
-                      scrollWheelZoom={true}
+                  ) : (
+                    <button
+                      type="button"
+                      className={`speedo-tab-stop-btn ${stopConfirming ? 'confirming-active' : ''}`}
+                      onClick={handleStopClick}
                     >
-                      <TileLayer
-                        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-                        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                      />
-                      <MapCenter position={currentLocation} />
-                      <Marker position={startPoint} icon={startIcon}>
-                        <Popup>Точка А — начало</Popup>
-                      </Marker>
-                      {midPoint && (
-                        <Marker position={midPoint} icon={midIcon}>
-                          <Popup>Точка Б — промежуточная</Popup>
-                        </Marker>
-                      )}
-                      <Marker position={finishPoint} icon={midPoint ? finishIconC : finishIconB}>
-                        <Popup>{midPoint ? 'Точка В — финиш' : 'Точка Б — конец'}</Popup>
-                      </Marker>
-                      {currentLocation && (
-                        <Marker position={currentLocation} icon={myLocationIcon}>
-                          <Popup>Ты здесь!</Popup>
-                        </Marker>
-                      )}
-
-                      {/* Живой трек движения по GPS */}
-                      {recordedTrack.length > 1 && (
-                        <Polyline
-                          positions={recordedTrack}
-                          pathOptions={{
-                            color: '#06b6d4',
-                            weight: 6,
-                            opacity: 0.98,
-                            lineCap: 'round',
-                            lineJoin: 'round'
-                          }}
-                        />
-                      )}
-
-                      {/* Сеть велодорожек на карте навигации (постоянно отображаются) */}
-                      {BIKE_LANES.map(lane => (
-                        <Polyline
-                          key={`nav-bg-${lane.id}`}
-                          positions={lane.coordinates}
-                          pathOptions={{
-                            color: '#10b981',
-                            weight: 6,
-                            opacity: 0.35,
-                            lineCap: 'round',
-                            lineJoin: 'round'
-                          }}
-                        />
-                      ))}
-                      {BIKE_LANES.map(lane => (
-                        <Polyline
-                          key={`nav-fg-${lane.id}`}
-                          positions={lane.coordinates}
-                          pathOptions={{
-                            color: '#047857',
-                            weight: 3.5,
-                            opacity: 0.9,
-                            dashArray: '8 6',
-                            lineCap: 'round',
-                            lineJoin: 'round'
-                          }}
-                        >
-                          <Tooltip sticky direction="top">
-                            <div className="bikelane-tooltip">
-                              <strong>🚲 {lane.name}</strong>
-                              <span>{lane.distanceKm} км · {lane.street}</span>
-                            </div>
-                          </Tooltip>
-                        </Polyline>
-                      ))}
-
-                      {routeCoordinates.length > 1 ? (
+                      {stopConfirming ? (
                         <>
-                          {/* Подложка маршрута */}
-                          <Polyline
-                            positions={routeCoordinates}
-                            pathOptions={{
-                              color: '#1e1b4b',
-                              weight: 9,
-                              opacity: 0.28,
-                              lineCap: 'round',
-                              lineJoin: 'round'
-                            }}
-                          />
-
-                          {/* Цветные сегменты маршрута по высотам */}
-                          {routeElevation && routeElevation.coloredSegments && routeElevation.coloredSegments.length > 0 ? (
-                            routeElevation.coloredSegments.map((seg, sIdx) => (
-                              <Polyline
-                                key={`nav-colored-seg-${sIdx}`}
-                                positions={seg.coords}
-                                pathOptions={{
-                                  color: seg.color,
-                                  weight: 6,
-                                  opacity: 0.98,
-                                  lineCap: 'round',
-                                  lineJoin: 'round'
-                                }}
-                              >
-                                <Tooltip sticky direction="top">
-                                  <div className="route-elev-tooltip">
-                                    <strong>{seg.slopeType === 'climb' ? '🔺 Подъём' : seg.slopeType === 'descent' ? '🔻 Спуск' : '➡️ Равнина'}</strong>
-                                    <span>Высота: {seg.startElev} м → {seg.endElev} м ({seg.diff > 0 ? `+${seg.diff}` : seg.diff} м)</span>
-                                    {seg.grade !== 0 && (
-                                      <span className="tooltip-grade-num">Уклон: {seg.grade > 0 ? `+${seg.grade}%` : `${seg.grade}%`}</span>
-                                    )}
-                                  </div>
-                                </Tooltip>
-                              </Polyline>
-                            ))
-                          ) : (
-                            <Polyline
-                              positions={routeCoordinates}
-                              pathOptions={{
-                                color: '#4f46e5',
-                                weight: 6,
-                                opacity: 0.95,
-                                lineCap: 'round',
-                                lineJoin: 'round'
-                              }}
-                            />
-                          )}
-
-                          {/* Подсветка сегмента рельефа на карте навигации */}
-                          {highlightedSegment && highlightedSegment.coords && (
-                            <Polyline
-                              positions={highlightedSegment.coords}
-                              pathOptions={{
-                                color: highlightedSegment.type === 'climb' ? '#f59e0b' : highlightedSegment.type === 'descent' ? '#06b6d4' : '#10b981',
-                                weight: 9,
-                                opacity: 0.95,
-                                lineCap: 'round',
-                                lineJoin: 'round'
-                              }}
-                            />
-                          )}
-                          <MapRouteFit coordinates={routeCoordinates} />
+                          <AlertTriangle size={18} /> ЕЩЁ РАЗ ДЛЯ СТОП (2/2)
                         </>
                       ) : (
-                        <Polyline
-                          positions={[startPoint, finishPoint]}
-                          pathOptions={{ color: '#6366f1', weight: 5, dashArray: '8 8' }}
-                        />
+                        <>
+                          <Square size={18} /> ОСТАНОВИТЬ И СОХРАНИТЬ
+                        </>
                       )}
-                    </MapContainer>
-
-                    {/* Легенда высот на навигационной карте */}
-                    {routeCoordinates.length > 1 && (
-                      <div className="route-elev-legend nav-legend">
-                        <span className="legend-title">Рельеф:</span>
-                        <div className="legend-items">
-                          <span className="legend-item climb">
-                            <span className="legend-color-dot climb" /> Подъём
-                          </span>
-                          <span className="legend-item descent">
-                            <span className="legend-color-dot descent" /> Спуск
-                          </span>
-                          <span className="legend-item flat">
-                            <span className="legend-color-dot flat" /> Равнина
-                          </span>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                ) : (
-                  <div className="nav-map-empty">
-                    <Compass size={32} className="empty-icon" />
-                    <p>Маршрут не выбран.</p>
-                    <p>Перейди на вкладку <strong>Карта</strong>, выбери точки А и Б.</p>
-                    <button className="green-button speedo-btn" onClick={() => setActiveTab('Карта')}>
-                      <Map size={14} /> Открыть карту
                     </button>
-                  </div>
-                )}
+                  )}
+
+                  <button
+                    type="button"
+                    className="speedo-tab-map-btn"
+                    onClick={() => setActiveTab('Карта')}
+                  >
+                    <Map size={16} /> На карту Бишкека
+                  </button>
+                </div>
               </div>
-            </>
+            </div>
           )}
 
           {activeTab === 'Маршруты' && (
