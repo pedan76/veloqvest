@@ -2914,10 +2914,6 @@ function App() {
                     Безопасный маршрут по велодорожкам и тротуарам Бишкека.
                   </p>
                 </div>
-                <div className="safe-shield-badge">
-                  <ShieldCheck size={16} />
-                  <span>Только велодорожки и тротуары</span>
-                </div>
               </div>
 
               {/* Компактный вело-HUD подсказок и скорости */}
@@ -3043,7 +3039,6 @@ function App() {
               <div className="nav-map-wrap">
                 <div className="nav-map-header-row">
                   <h3 className="nav-map-title"><MapPin size={16} /> Детальная карта пути</h3>
-                  <span className="nav-map-zoom-note">Масштаб 1:16 (улицы, тротуары и полосы)</span>
                 </div>
                 {startPoint && finishPoint ? (
                   <div className="nav-map high-res">
