@@ -2549,6 +2549,8 @@ function App() {
     setCurrentUser(null)
     setUsername('Велосипедист')
     setEditName('Велосипедист')
+    setEditBikeModel('Горный MTB')
+    setSavedRoutes([])
     try {
       localStorage.removeItem('veloquest_user')
     } catch { }

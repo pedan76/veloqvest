@@ -148,6 +148,16 @@ function validateUsername(username) {
 
 console.log(`[VeloQuest DB] SQLite база данных готова в файле: ${DB_FILE}`)
 
+function safeJsonParse(val, fallback = null) {
+  if (val === null || val === undefined) return fallback
+  if (typeof val === 'object') return val
+  try {
+    return JSON.parse(val)
+  } catch (e) {
+    return fallback
+  }
+}
+
 function parseJsonBody(req, maxBytes = 2 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     let data = ''
@@ -564,17 +574,17 @@ function veloquestDatabasePlugin() {
             const routes = rows.map(r => ({
               id: r.id,
               userId: r.user_id,
-              start: JSON.parse(r.start_point),
-              finish: JSON.parse(r.finish_point),
+              start: safeJsonParse(r.start_point, [42.8746, 74.5698]),
+              finish: safeJsonParse(r.finish_point, [42.8746, 74.5698]),
               distance: r.distance,
               time: r.time,
               maxSpeed: r.max_speed || 0,
               summary: r.summary,
-              usedBikeLanes: r.used_bike_lanes ? JSON.parse(r.used_bike_lanes) : [],
+              usedBikeLanes: safeJsonParse(r.used_bike_lanes, []),
               bikeLaneDistance: r.bike_lane_distance,
-              coordinates: JSON.parse(r.coordinates),
-              steps: r.steps ? JSON.parse(r.steps) : [],
-              elevation: r.elevation ? JSON.parse(r.elevation) : null,
+              coordinates: safeJsonParse(r.coordinates, []),
+              steps: safeJsonParse(r.steps, []),
+              elevation: safeJsonParse(r.elevation, null),
               createdAt: r.created_at
             }))
 
