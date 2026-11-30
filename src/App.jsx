@@ -2447,7 +2447,7 @@ function App() {
           if (Array.isArray(guestRoutes) && guestRoutes.length > 0) {
             for (const r of guestRoutes) {
               const toSave = { ...r, userId: loggedUser.id }
-              apiSaveRoute(toSave).catch(() => {})
+              apiSaveRoute(toSave).catch(() => { })
             }
             localStorage.removeItem('veloquest_saved_routes_guest')
           }
@@ -3833,15 +3833,15 @@ function App() {
                     <div className="profile-stats-grid">
                       <div className="profile-stat-box">
                         <span className="profile-stat-num">{savedRoutes.length}</span>
-                        <span className="profile-stat-label">Маршрутов в SQLite</span>
+                        <span className="profile-stat-label">Маршрутов</span>
                       </div>
                       <div className="profile-stat-box">
-                        <span className="profile-stat-num">{maxSpeed > 0 ? `${maxSpeed} км/ч` : '—'}</span>
-                        <span className="profile-stat-label">Макс. скорость</span>
+                        <span className="profile-stat-num">{userStats.totalKm.toFixed(1)} км</span>
+                        <span className="profile-stat-label">Дистанция</span>
                       </div>
                       <div className="profile-stat-box">
-                        <span className="profile-stat-num">{friends.length}</span>
-                        <span className="profile-stat-label">Друзей</span>
+                        <span className="profile-stat-num">{userStats.ridesCount}</span>
+                        <span className="profile-stat-label">Поездок</span>
                       </div>
                     </div>
                   </div>
@@ -3864,10 +3864,10 @@ function App() {
                       </div>
                     )}
 
-                    {/* Неизменяемый Username для поиска друзей */}
+                    {/* Неизменяемый Username профиля */}
                     <div className="form-group">
                       <label className="form-label">
-                        <AtSign size={13} /> Username (логин для друзей)
+                        <AtSign size={13} /> Username (логин аккаунта)
                       </label>
                       <div className="readonly-username-wrap">
                         <span className="readonly-username-text">
@@ -3876,7 +3876,7 @@ function App() {
                         <span className="readonly-username-badge">Нельзя изменить</span>
                       </div>
                       <small className="form-field-hint">
-                        Уникальный неизменяемый логин, по которому друзья находят вас в поиске
+                        Уникальный неизменяемый логин вашего профиля в VeloQuest
                       </small>
                     </div>
 
