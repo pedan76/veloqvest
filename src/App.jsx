@@ -1629,7 +1629,7 @@ function App() {
       if (wakeLockRef.current) {
         try {
           await wakeLockRef.current.release()
-        } catch (e) {}
+        } catch (e) { }
         wakeLockRef.current = null
         if (isMounted) setScreenWakeLock(false)
       }
@@ -1666,11 +1666,20 @@ function App() {
     } catch { }
     return 'Велосипедист'
   })
-  const [editName, setEditName] = useState('Велосипедист')
-  const [editBikeModel, setEditBikeModel] = useState('')
+  const [editName, setEditName] = useState(() => currentUser?.name || 'Велосипедист')
+  const [editBikeModel, setEditBikeModel] = useState(() => currentUser?.bikeModel || currentUser?.bike_model || 'Горный MTB')
   const [profileSavedMsg, setProfileSavedMsg] = useState('')
   const [profileError, setProfileError] = useState('')
   const [routeSavedToast, setRouteSavedToast] = useState(false)
+
+  // Синхронизация данных профиля при смене пользователя или загрузке
+  useEffect(() => {
+    if (currentUser) {
+      if (currentUser.name) setEditName(currentUser.name)
+      const bModel = currentUser.bikeModel || currentUser.bike_model
+      if (bModel) setEditBikeModel(bModel)
+    }
+  }, [currentUser])
 
   // Загрузка маршрутов текущего аккаунта из базы данных SQLite
   useEffect(() => {
@@ -2261,20 +2270,28 @@ function App() {
     setProfileError('')
     setProfileSavedMsg('')
 
+    const bikeToSave = editBikeModel.trim() || 'Горный MTB'
+
     if (currentUser && currentUser.id) {
       try {
         const updatedUser = await apiUpdateProfile({
           userId: currentUser.id,
           name: cleanNick,
-          bikeModel: editBikeModel.trim()
+          bikeModel: bikeToSave
         })
         if (updatedUser) {
-          setCurrentUser(updatedUser)
-          setUsername(updatedUser.name)
+          const userWithBike = {
+            ...updatedUser,
+            bikeModel: updatedUser.bikeModel || bikeToSave
+          }
+          setCurrentUser(userWithBike)
+          setUsername(userWithBike.name)
+          setEditName(userWithBike.name)
+          setEditBikeModel(userWithBike.bikeModel)
           try {
-            localStorage.setItem('veloquest_user', JSON.stringify(updatedUser))
+            localStorage.setItem('veloquest_user', JSON.stringify(userWithBike))
           } catch { }
-          setProfileSavedMsg('Имя и данные профиля успешно обновлены! 💾')
+          setProfileSavedMsg('Данные профиля и тип велосипеда сохранены! 💾')
           setTimeout(() => setProfileSavedMsg(''), 3000)
           return
         }
@@ -2285,16 +2302,18 @@ function App() {
     }
 
     const updated = currentUser
-      ? { ...currentUser, name: editName.trim(), bikeModel: editBikeModel.trim() }
-      : { name: editName.trim(), bikeModel: editBikeModel.trim(), registeredAt: new Date().toLocaleDateString('ru-RU') }
+      ? { ...currentUser, name: cleanNick, bikeModel: bikeToSave }
+      : { name: cleanNick, bikeModel: bikeToSave, registeredAt: new Date().toLocaleDateString('ru-RU') }
 
     setCurrentUser(updated)
-    setUsername(editName.trim())
+    setUsername(cleanNick)
+    setEditName(cleanNick)
+    setEditBikeModel(bikeToSave)
     try {
       localStorage.setItem('veloquest_user', JSON.stringify(updated))
     } catch { }
 
-    setProfileSavedMsg('Данные профиля успешно сохранены!')
+    setProfileSavedMsg('Данные профиля и тип велосипеда сохранены!')
     setTimeout(() => setProfileSavedMsg(''), 3000)
   }
 
@@ -3837,12 +3856,27 @@ function App() {
                         ⛰️ Рельеф: <span className="gain-text">▲+{route.elevation.ascent} м</span> · <span className="loss-text">▼-{route.elevation.descent} м</span>
                       </p>
                     )}
-                    <button
-                      className="green-button"
-                      onClick={() => openSavedRoute(route)}
-                    >
-                      <Map size={14} /> Открыть на карте
-                    </button>
+                    <div className="saved-route-card-actions">
+                      <button
+                        type="button"
+                        className="green-button"
+                        onClick={() => openSavedRoute(route)}
+                        title="Показать маршрут на интерактивной карте"
+                      >
+                        <Map size={14} /> На карте
+                      </button>
+                      <button
+                        type="button"
+                        className="cockpit-launch-route-btn"
+                        onClick={() => {
+                          openSavedRoute(route)
+                          setIsCockpitOpen(true)
+                        }}
+                        title="Запустить поездку по этому маршруту в спидометре"
+                      >
+                        <Gauge size={14} /> В спидометр
+                      </button>
+                    </div>
                   </div>
                 )
               })}
@@ -3897,6 +3931,10 @@ function App() {
                       <p className="profile-reg-date">
                         <Calendar size={13} /> С нами с: {currentUser.registeredAt || '2026 г.'}
                       </p>
+                      <div className="profile-bike-hero-badge">
+                        <Bike size={16} color="#10b981" />
+                        <span>Велосипед: <strong>{currentUser.bikeModel || currentUser.bike_model || editBikeModel || 'Горный MTB'}</strong></span>
+                      </div>
                     </div>
 
                     {/* Статистика велосипедиста */}
@@ -3968,20 +4006,33 @@ function App() {
                     </div>
 
                     <div className="form-group">
-                      <label className="form-label">Модель велосипеда</label>
-                      <select
-                        className="form-input form-select"
-                        value={editBikeModel}
-                        onChange={event => setEditBikeModel(event.target.value)}
-                      >
-                        {BIKE_TYPES.map(grp => (
-                          <optgroup key={grp.group} label={grp.group}>
-                            {grp.options.map(opt => (
-                              <option key={opt} value={opt}>{opt}</option>
-                            ))}
-                          </optgroup>
-                        ))}
-                      </select>
+                      <label className="form-label">
+                        <Bike size={13} /> Модель велосипеда
+                      </label>
+                      <div className="custom-select-wrapper">
+                        <select
+                          className="form-input form-select"
+                          value={editBikeModel}
+                          onChange={event => setEditBikeModel(event.target.value)}
+                        >
+                          {editBikeModel && !BIKE_TYPES.some(grp => grp.options.includes(editBikeModel)) && (
+                            <optgroup label="Текущий велосипед">
+                              <option value={editBikeModel}>{editBikeModel}</option>
+                            </optgroup>
+                          )}
+                          {BIKE_TYPES.map(grp => (
+                            <optgroup key={grp.group} label={grp.group}>
+                              {grp.options.map(opt => (
+                                <option key={opt} value={opt}>{opt}</option>
+                              ))}
+                            </optgroup>
+                          ))}
+                        </select>
+                        <ChevronDown size={13} className="select-arrow-icon" />
+                      </div>
+                      <small className="form-field-hint">
+                        Выберите категорию или популярный бренд вашего велосипеда
+                      </small>
                     </div>
 
                     <button

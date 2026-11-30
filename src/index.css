@@ -3076,6 +3076,27 @@ button {
   gap: 6px;
 }
 
+.profile-bike-hero-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.12) 0%, rgba(6, 182, 212, 0.12) 100%);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  color: #065f46;
+  padding: 6px 14px;
+  border-radius: var(--radius-pill);
+  font-size: 13px;
+  font-weight: 600;
+  margin-top: 6px;
+  width: fit-content;
+  box-shadow: 0 2px 8px rgba(16, 185, 129, 0.12);
+}
+
+.profile-bike-hero-badge strong {
+  color: #047857;
+  font-weight: 800;
+}
+
 .profile-stats-grid {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -3554,6 +3575,55 @@ button {
   font-weight: 700;
 }
 
+.saved-route-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.saved-route-card-actions .green-button {
+  flex: 1;
+  margin: 0;
+  justify-content: center;
+}
+
+.cockpit-launch-route-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: linear-gradient(135deg, #06b6d4 0%, #0284c7 100%);
+  color: #ffffff;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 10px 14px;
+  font-weight: 700;
+  font-size: 13px;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(6, 182, 212, 0.3);
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.cockpit-launch-route-btn:hover {
+  filter: brightness(1.1);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(6, 182, 212, 0.45);
+}
+
+@media (max-width: 500px) {
+  .saved-route-card-actions {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .saved-route-card-actions .green-button,
+  .cockpit-launch-route-btn {
+    width: 100%;
+  }
+}
+
 /* ── ОТДЕЛЬНОЕ ОКНО: ПОЛНОЭКРАННЫЙ СПИДОМЕТР И ВЕЛОКОМПЬЮТЕР ── */
 
 .topbar-cockpit-btn {
@@ -3607,10 +3677,12 @@ button {
 }
 
 @media (max-width: 540px) {
+
   .topbar-cockpit-btn span,
   .topbar-wake-pill .wake-pill-text {
     display: none;
   }
+
   .topbar-wake-pill {
     padding: 6px 8px;
   }
@@ -3746,6 +3818,7 @@ button {
   .cockpit-wake-text {
     display: none;
   }
+
   .cockpit-wake-btn {
     width: 44px;
     padding: 0;
@@ -5358,13 +5431,15 @@ button {
 
 /* Предотвращение нежелательного зума на iPhone при фокусе в поля ввода */
 @media screen and (max-width: 768px) {
+
   input[type="text"],
   input[type="email"],
   input[type="password"],
   input[type="tel"],
   select,
   textarea {
-    font-size: 16px !important; /* iOS Safari не зумит при font-size >= 16px */
+    font-size: 16px !important;
+    /* iOS Safari не зумит при font-size >= 16px */
   }
 }
 
@@ -5634,7 +5709,8 @@ button {
   }
 
   .stat-card-sub {
-    display: none; /* скрываем мелкую подпись на самых узких экранах для читаемости */
+    display: none;
+    /* скрываем мелкую подпись на самых узких экранах для читаемости */
   }
 
   .popular-card-banner {
@@ -6468,6 +6544,7 @@ button {
     opacity: 0;
     transform: translate(-50%, 15px);
   }
+
   to {
     opacity: 1;
     transform: translate(-50%, 0);
