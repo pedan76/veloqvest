@@ -169,7 +169,23 @@ export async function sendVerificationEmail({ to, code, type }) {
     </html>
   `
 
-  // 1. Приоритет: Resend HTTP API (порт 443 — работает на Render Free без блокировок)
+  // 1. Приоритет: Brevo HTTP API (порт 443 — отправляет на любые почты без блокировок)
+  const brevoKey = process.env.BREVO_API_KEY
+  if (brevoKey) {
+    try {
+      const res = await sendViaBrevo(brevoKey, { to, subject, html })
+      console.log(`[VeloQuest Mailer] Письмо отправлено через Brevo API на ${to} (ID: ${res.id})`)
+      return { ok: true, sent: true, messageId: res.id }
+    } catch (err) {
+      console.error(`[VeloQuest Mailer] Ошибка Brevo API для ${to}:`, err.message)
+      // Если есть Resend, пробуем его как запасной вариант
+      if (!process.env.RESEND_API_KEY) {
+        return { ok: false, sent: false, error: `Ошибка отправки письма через Brevo: ${err.message}`, code }
+      }
+    }
+  }
+
+  // 2. Запасной вариант: Resend HTTP API (порт 443)
   const resendKey = process.env.RESEND_API_KEY
   if (resendKey) {
     try {
@@ -179,19 +195,6 @@ export async function sendVerificationEmail({ to, code, type }) {
     } catch (err) {
       console.error(`[VeloQuest Mailer] Ошибка Resend API для ${to}:`, err.message)
       return { ok: false, sent: false, error: `Ошибка отправки письма через Resend: ${err.message}`, code }
-    }
-  }
-
-  // 2. Приоритет: Brevo HTTP API (порт 443 — работает на Render Free без блокировок)
-  const brevoKey = process.env.BREVO_API_KEY
-  if (brevoKey) {
-    try {
-      const res = await sendViaBrevo(brevoKey, { to, subject, html })
-      console.log(`[VeloQuest Mailer] Письмо отправлено через Brevo API на ${to} (ID: ${res.id})`)
-      return { ok: true, sent: true, messageId: res.id }
-    } catch (err) {
-      console.error(`[VeloQuest Mailer] Ошибка Brevo API для ${to}:`, err.message)
-      return { ok: false, sent: false, error: `Ошибка отправки письма через Brevo: ${err.message}`, code }
     }
   }
 
