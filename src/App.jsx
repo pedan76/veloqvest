@@ -1614,17 +1614,23 @@ function App() {
   // Загрузка маршрутов текущего аккаунта из базы данных SQLite
   useEffect(() => {
     async function loadUserRoutes() {
+      // Чёрный список удалённых маршрутов, чтобы они гарантированно не всплывали
+      const deletedIds = new Set(
+        JSON.parse(localStorage.getItem('veloquest_deleted_routes') || '[]').map(String)
+      )
+
       if (currentUser && currentUser.id) {
         try {
           const dbRoutes = await apiGetRoutes(currentUser.id)
-          const validDbRoutes = Array.isArray(dbRoutes) ? dbRoutes : (dbRoutes?.routes || [])
-          if (validDbRoutes.length > 0) {
-            setSavedRoutes(validDbRoutes)
-            try {
-              localStorage.setItem('veloquest_saved_routes_' + currentUser.id, JSON.stringify(validDbRoutes))
-            } catch { }
-            return
-          }
+          const allDbRoutes = Array.isArray(dbRoutes) ? dbRoutes : (dbRoutes?.routes || [])
+          // Исключаем удалённые маршруты
+          const validDbRoutes = allDbRoutes.filter(r => !deletedIds.has(String(r.id)))
+
+          setSavedRoutes(validDbRoutes)
+          try {
+            localStorage.setItem('veloquest_saved_routes_' + currentUser.id, JSON.stringify(validDbRoutes))
+          } catch { }
+          return
         } catch (e) {
           console.warn('Не удалось загрузить маршруты из SQLite, используем локальные:', e.message)
         }
@@ -1635,8 +1641,9 @@ function App() {
         const local = localStorage.getItem('veloquest_saved_routes_' + (currentUser?.id || 'guest'))
         if (local) {
           const parsed = JSON.parse(local)
-          if (Array.isArray(parsed) && parsed.length > 0) {
-            setSavedRoutes(parsed)
+          if (Array.isArray(parsed)) {
+            const clean = parsed.filter(r => !deletedIds.has(String(r.id)))
+            setSavedRoutes(clean)
           }
         }
       } catch { }
@@ -2119,21 +2126,36 @@ function App() {
   }
 
   async function deleteSavedRoute(routeId) {
+    const idStr = String(routeId)
+
+    // 1. Помещаем в постоянный чёрный список удалённых, чтобы маршрут не воскресал
+    try {
+      const deletedList = JSON.parse(localStorage.getItem('veloquest_deleted_routes') || '[]')
+      if (!deletedList.includes(idStr)) {
+        localStorage.setItem('veloquest_deleted_routes', JSON.stringify([...deletedList, idStr]))
+      }
+    } catch { }
+
+    // 2. Немедленно удаляем из локального стейта и из localStorage
+    setSavedRoutes(prev => {
+      const filtered = prev.filter(r => String(r.id) !== idStr)
+      try {
+        if (currentUser?.id) {
+          localStorage.setItem('veloquest_saved_routes_' + currentUser.id, JSON.stringify(filtered))
+        }
+        localStorage.setItem('veloquest_saved_routes_guest', JSON.stringify(filtered))
+      } catch { }
+      return filtered
+    })
+
+    // 3. Отправляем запрос на удаление в БД SQLite
     if (currentUser && currentUser.id) {
       try {
-        await apiDeleteRoute(routeId)
+        await apiDeleteRoute(routeId, currentUser.id)
       } catch (e) {
         console.warn('Ошибка удаления из SQLite:', e.message)
       }
     }
-
-    setSavedRoutes(prev => {
-      const filtered = prev.filter(r => r.id !== routeId)
-      try {
-        localStorage.setItem('veloquest_saved_routes_' + (currentUser?.id || 'guest'), JSON.stringify(filtered))
-      } catch { }
-      return filtered
-    })
   }
 
   function openSavedRoute(route) {
@@ -2568,6 +2590,8 @@ function App() {
       const startP = trackPoints[0] || currentLocation || BISHKEK
       const finishP = trackPoints[trackPoints.length - 1] || currentLocation || BISHKEK
 
+      const currentMaxSpeed = Math.round(maxSpeed || 0)
+
       const savedRide = {
         id: 'ride_' + Date.now(),
         userId: currentUser?.id || 'guest',
@@ -2576,9 +2600,10 @@ function App() {
         finish: finishP,
         distance: totalDist,
         time: totalMinutes,
+        maxSpeed: currentMaxSpeed,
         coordinates: trackPoints.length > 0 ? trackPoints : [startP, finishP],
         steps: [],
-        summary: `Заезд ${nowDateStr} в ${nowTimeStr} (макс. ${maxSpeed} км/ч)`,
+        summary: `Заезд ${nowDateStr} в ${nowTimeStr} (макс. ${currentMaxSpeed} км/ч)`,
         usedBikeLanes: [],
         bikeLaneDistance: 0,
         elevation: null,
@@ -3698,41 +3723,59 @@ function App() {
                 </div>
               )}
 
-              {savedRoutes.map((route, index) => (
-                <div className="feature-card saved-route-card" key={route.id}>
-                  <div className="saved-route-header-row">
-                    <h3><Route size={14} /> Маршрут №{savedRoutes.length - index}</h3>
+              {savedRoutes.map((route, index) => {
+                let maxSpeedVal = Number(route.maxSpeed || route.max_speed || 0)
+                if (!maxSpeedVal && route.summary) {
+                  const m = route.summary.match(/макс\.\s*(\d+(?:\.\d+)?)\s*км\/ч/i)
+                  if (m) maxSpeedVal = parseFloat(m[1])
+                }
+                const isRide = String(route.id).startsWith('ride_') || maxSpeedVal > 0
+
+                return (
+                  <div className="feature-card saved-route-card" key={route.id}>
+                    <div className="saved-route-header-row">
+                      <h3><Route size={14} /> {isRide ? 'Заезд со спидометра' : `Маршрут №${savedRoutes.length - index}`}</h3>
+                      <button
+                        className="delete-route-mini-btn"
+                        title="Удалить маршрут из базы данных"
+                        onClick={() => deleteSavedRoute(route.id)}
+                      >
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+
+                    <p>🚲 <strong>{isRide ? 'Записанная поездка GPS' : 'Велосипедный маршрут'}</strong></p>
+
+                    {maxSpeedVal > 0 && (
+                      <div className="saved-route-speed-pill">
+                        <Zap size={13} color="#d97706" />
+                        <span>Макс. скорость: <strong>{maxSpeedVal} км/ч</strong></span>
+                      </div>
+                    )}
+
+                    {route.usedBikeLanes && route.usedBikeLanes.length > 0 && (
+                      <div className="saved-route-bikelanes">
+                        <Bike size={13} />
+                        <span>По велодорожкам: <strong>{route.usedBikeLanes.join(', ')}</strong> (~{route.bikeLaneDistance} км)</span>
+                      </div>
+                    )}
+                    {route.summary && <p><strong>Детали:</strong> {route.summary}</p>}
+                    <p><strong>Дистанция:</strong> {route.distance} км</p>
+                    <p><Clock size={12} /> <strong>Время:</strong> {route.time} мин.</p>
+                    {route.elevation && route.elevation.ascent !== undefined && (
+                      <p className="saved-route-elev-meta">
+                        ⛰️ Рельеф: <span className="gain-text">▲+{route.elevation.ascent} м</span> · <span className="loss-text">▼-{route.elevation.descent} м</span>
+                      </p>
+                    )}
                     <button
-                      className="delete-route-mini-btn"
-                      title="Удалить маршрут из базы данных"
-                      onClick={() => deleteSavedRoute(route.id)}
+                      className="green-button"
+                      onClick={() => openSavedRoute(route)}
                     >
-                      <Trash2 size={13} />
+                      <Map size={14} /> Открыть на карте
                     </button>
                   </div>
-                  <p>🚲 <strong>Велосипедный маршрут</strong></p>
-                  {route.usedBikeLanes && route.usedBikeLanes.length > 0 && (
-                    <div className="saved-route-bikelanes">
-                      <Bike size={13} />
-                      <span>По велодорожкам: <strong>{route.usedBikeLanes.join(', ')}</strong> (~{route.bikeLaneDistance} км)</span>
-                    </div>
-                  )}
-                  {route.summary && <p><strong>Улицы:</strong> через {route.summary}</p>}
-                  <p><strong>Расстояние по дорогам:</strong> {route.distance} км</p>
-                  <p><Clock size={12} /> <strong>Примерное время:</strong> {route.time} мин.</p>
-                  {route.elevation && route.elevation.ascent !== undefined && (
-                    <p className="saved-route-elev-meta">
-                      ⛰️ Рельеф: <span className="gain-text">▲+{route.elevation.ascent} м</span> · <span className="loss-text">▼-{route.elevation.descent} м</span>
-                    </p>
-                  )}
-                  <button
-                    className="green-button"
-                    onClick={() => openSavedRoute(route)}
-                  >
-                    <Map size={14} /> Открыть на карте
-                  </button>
-                </div>
-              ))}
+                )
+              })}
             </>
           )}
 

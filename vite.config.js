@@ -99,6 +99,21 @@ try {
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(LOWER(username));')
 } catch (e) {}
 
+// Добавляем колонку max_speed для таблицы routes
+try {
+  db.exec('ALTER TABLE routes ADD COLUMN max_speed REAL DEFAULT 0;')
+} catch (e) {}
+
+// Таблица удалённых маршрутов (защита от возврата удалённых маршрутов)
+db.exec(`
+  CREATE TABLE IF NOT EXISTS deleted_routes (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    deleted_at TEXT NOT NULL
+  );
+  CREATE INDEX IF NOT EXISTS idx_deleted_routes_user ON deleted_routes(user_id);
+`)
+
 function validatePassword(password) {
   if (!password || typeof password !== 'string') return false
   if (password.length > 128) return false
@@ -532,14 +547,20 @@ function veloquestDatabasePlugin() {
             })
           }
 
-          // 6. Получение маршрутов
+          // 6. Получение маршрутов (исключая удалённые)
           if (pathname.startsWith('/api/routes') && req.method === 'GET') {
             const userId = url.searchParams.get('userId')
             if (!userId) {
               return sendJson(res, 400, { error: 'userId обязателен в запросе' })
             }
 
-            const rows = db.prepare('SELECT * FROM routes WHERE user_id = ? ORDER BY created_at DESC').all(userId)
+            const rows = db.prepare(`
+              SELECT * FROM routes 
+              WHERE user_id = ? 
+                AND id NOT IN (SELECT id FROM deleted_routes WHERE user_id = ? OR user_id = 'all')
+              ORDER BY created_at DESC
+            `).all(userId, userId)
+
             const routes = rows.map(r => ({
               id: r.id,
               userId: r.user_id,
@@ -547,6 +568,7 @@ function veloquestDatabasePlugin() {
               finish: JSON.parse(r.finish_point),
               distance: r.distance,
               time: r.time,
+              maxSpeed: r.max_speed || 0,
               summary: r.summary,
               usedBikeLanes: r.used_bike_lanes ? JSON.parse(r.used_bike_lanes) : [],
               bikeLaneDistance: r.bike_lane_distance,
@@ -556,27 +578,36 @@ function veloquestDatabasePlugin() {
               createdAt: r.created_at
             }))
 
-            return sendJson(res, 200, routes)
+            return sendJson(res, 200, { ok: true, routes })
           }
 
-          // 7. Сохранение маршрута
+          // 7. Сохранение маршрута (с поддержкой max_speed)
           if (pathname === '/api/routes' && req.method === 'POST') {
             const routeData = await parseJsonBody(req)
-            const { userId, start, finish, distance, time, summary, usedBikeLanes, bikeLaneDistance, coordinates, steps, elevation } = routeData
+            const { userId, start, finish, distance, time, maxSpeed, max_speed, summary, usedBikeLanes, bikeLaneDistance, coordinates, steps, elevation } = routeData
 
             if (!userId || !start || !finish || !coordinates) {
               return sendJson(res, 400, { error: 'Не все данные маршрута переданы' })
             }
 
-            const routeId = 'rt_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6)
-            const createdAt = new Date().toISOString()
+            const routeId = (routeData.id && String(routeData.id).length >= 4)
+              ? String(routeData.id)
+              : ('rt_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6))
+
+            const createdAt = routeData.createdAt || new Date().toISOString()
             const cleanSummary = sanitizeInput(summary || '', 500)
+            const maxSpeedNum = Number(maxSpeed || max_speed) || 0
+
+            // Если маршрут ранее был удален, убираем из deleted_routes
+            try {
+              db.prepare('DELETE FROM deleted_routes WHERE id = ?').run(routeId)
+            } catch (e) { }
 
             db.prepare(`
-              INSERT INTO routes (
-                id, user_id, start_point, finish_point, distance, time, summary,
+              INSERT OR REPLACE INTO routes (
+                id, user_id, start_point, finish_point, distance, time, max_speed, summary,
                 used_bike_lanes, bike_lane_distance, coordinates, steps, elevation, created_at
-              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+              ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             `).run(
               routeId,
               userId,
@@ -584,6 +615,7 @@ function veloquestDatabasePlugin() {
               JSON.stringify(finish),
               Number(distance) || 0,
               Number(time) || 0,
+              maxSpeedNum,
               cleanSummary,
               JSON.stringify(usedBikeLanes || []),
               Number(bikeLaneDistance) || 0,
@@ -595,10 +627,12 @@ function veloquestDatabasePlugin() {
 
             const saved = {
               id: routeId,
+              userId,
               start,
               finish,
               distance,
               time,
+              maxSpeed: maxSpeedNum,
               summary: cleanSummary,
               usedBikeLanes,
               bikeLaneDistance,
@@ -611,10 +645,25 @@ function veloquestDatabasePlugin() {
             return sendJson(res, 201, { ok: true, route: saved })
           }
 
-          // 8. Удаление маршрута
+          // 8. Удаление маршрута (с фиксацией в deleted_routes, чтобы он не вернулся)
           if (pathname.startsWith('/api/routes/') && req.method === 'DELETE') {
-            const routeId = sanitizeInput(pathname.replace('/api/routes/', ''), 50)
-            db.prepare('DELETE FROM routes WHERE id = ?').run(routeId)
+            const routeId = sanitizeInput(pathname.replace('/api/routes/', ''), 60)
+            const userId = url.searchParams.get('userId') || 'all'
+
+            try {
+              db.prepare('INSERT OR REPLACE INTO deleted_routes (id, user_id, deleted_at) VALUES (?, ?, ?)').run(
+                routeId,
+                userId,
+                new Date().toISOString()
+              )
+            } catch (e) { }
+
+            if (userId && userId !== 'all') {
+              db.prepare('DELETE FROM routes WHERE id = ? OR (user_id = ? AND (id = ? OR id LIKE ?))').run(routeId, userId, routeId, `%${routeId}%`)
+            } else {
+              db.prepare('DELETE FROM routes WHERE id = ?').run(routeId)
+            }
+
             return sendJson(res, 200, { ok: true, deletedId: routeId })
           }
 

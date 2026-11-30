@@ -113,8 +113,9 @@ export async function apiSaveRoute(routeData) {
   return data.route
 }
 
-export async function apiDeleteRoute(routeId) {
-  const res = await fetch(`${API_BASE}/routes/${routeId}`, {
+export async function apiDeleteRoute(routeId, userId = null) {
+  const query = userId ? `?userId=${encodeURIComponent(userId)}` : ''
+  const res = await fetch(`${API_BASE}/routes/${encodeURIComponent(routeId)}${query}`, {
     method: 'DELETE'
   })
   const data = await res.json()
