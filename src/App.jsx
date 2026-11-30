@@ -653,14 +653,24 @@ function formatStepInstruction(step) {
   return `${action} ${roadText}`.trim()
 }
 
-function renderStepIcon(step) {
-  const modifier = step.maneuver?.modifier || ''
-  const type = step.maneuver?.type || ''
+function renderStepIcon(step, size = 16) {
+  const modifier = step?.maneuver?.modifier || ''
+  const type = step?.maneuver?.type || ''
 
-  if (type === 'arrive') return <CheckCircle2 size={16} className="step-icon arrive" />
-  if (modifier.includes('right')) return <CornerUpRight size={16} className="step-icon right" />
-  if (modifier.includes('left')) return <CornerUpLeft size={16} className="step-icon left" />
-  return <ArrowUp size={16} className="step-icon straight" />
+  if (type === 'arrive') return <CheckCircle2 size={size} className="step-icon arrive" />
+  if (modifier.includes('right')) return <CornerUpRight size={size} className="step-icon right" />
+  if (modifier.includes('left')) return <CornerUpLeft size={size} className="step-icon left" />
+  return <ArrowUp size={size} className="step-icon straight" />
+}
+
+function formatRideTime(totalSec) {
+  const hrs = Math.floor(totalSec / 3600)
+  const mins = Math.floor((totalSec % 3600) / 60)
+  const secs = totalSec % 60
+  if (hrs > 0) {
+    return `${hrs}:${mins < 10 ? '0' : ''}${mins}:${secs < 10 ? '0' : ''}${secs}`
+  }
+  return `${mins < 10 ? '0' : ''}${mins}:${secs < 10 ? '0' : ''}${secs}`
 }
 
 function calculateDistance(a, b) {
@@ -1744,6 +1754,22 @@ function App() {
   const [watchId, setWatchId] = useState(null)
   const [prevPos, setPrevPos] = useState(null)
   const [prevTime, setPrevTime] = useState(null)
+  const [rideSeconds, setRideSeconds] = useState(0)
+  const [rideDistanceKm, setRideDistanceKm] = useState(0)
+  const [isCockpitOpen, setIsCockpitOpen] = useState(false)
+
+  // Таймер времени текущей поездки
+  useEffect(() => {
+    let interval = null
+    if (tracking) {
+      interval = setInterval(() => {
+        setRideSeconds(s => s + 1)
+      }, 1000)
+    }
+    return () => {
+      if (interval) clearInterval(interval)
+    }
+  }, [tracking])
 
   function locateMe() {
     if (!navigator.geolocation) {
@@ -2116,6 +2142,8 @@ function App() {
     setTracking(true)
     setSpeed(0)
     setMaxSpeed(0)
+    setRideSeconds(0)
+    setRideDistanceKm(0)
     setPrevPos(null)
     setPrevTime(null)
 
@@ -2123,24 +2151,30 @@ function App() {
       pos => {
         const coords = [pos.coords.latitude, pos.coords.longitude]
         const now = Date.now()
+        setCurrentLocation(coords)
 
-        if (pos.coords.speed !== null && pos.coords.speed !== undefined) {
+        if (pos.coords.speed !== null && pos.coords.speed !== undefined && pos.coords.speed >= 0) {
           const kmh = Math.round(pos.coords.speed * 3.6)
           setSpeed(kmh)
           setMaxSpeed(prev => Math.max(prev, kmh))
-        } else {
-          setPrevPos(prev => {
-            if (prev && prevTime) {
-              const dist = calculateDistance(prev, coords)
+        }
+
+        setPrevPos(prev => {
+          if (prev && prevTime) {
+            const dist = calculateDistance(prev, coords)
+            if (dist > 0.003) {
+              setRideDistanceKm(d => d + dist)
+            }
+            if (pos.coords.speed === null || pos.coords.speed === undefined) {
               const dt = (now - prevTime) / 3600000
               const kmh = dt > 0 ? Math.round(dist / dt) : 0
               setSpeed(kmh)
               setMaxSpeed(m => Math.max(m, kmh))
             }
-            setPrevTime(now)
-            return coords
-          })
-        }
+          }
+          setPrevTime(now)
+          return coords
+        })
       },
       () => { },
       { enableHighAccuracy: true, maximumAge: 0 }
@@ -2207,6 +2241,15 @@ function App() {
           </div>
 
           <div className="topbar-right">
+            <button
+              type="button"
+              className="topbar-cockpit-btn"
+              onClick={() => setIsCockpitOpen(true)}
+              title="Открыть отдельное окно со спидометром и картой"
+            >
+              <Gauge size={14} />
+              <span>Спидометр</span>
+            </button>
             <div className="topbar-city">
               <MapPin size={14} />
               <span>Бишкек</span>
@@ -2373,6 +2416,18 @@ function App() {
                         onClick={() => setActiveTab('Навигация')}
                       >
                         <Compass size={14} /> Запустить навигацию
+                      </button>
+
+                      <button
+                        type="button"
+                        className="green-button cockpit-launch-btn"
+                        style={{ background: '#f59e0b', color: '#18181b', fontWeight: 800 }}
+                        onClick={() => {
+                          setIsCockpitOpen(true)
+                          startTracking()
+                        }}
+                      >
+                        <Gauge size={15} /> 🚴 Открыть спидометр на весь экран
                       </button>
 
                       <button
@@ -2935,6 +2990,21 @@ function App() {
                     Безопасный маршрут по велодорожкам и тротуарам Бишкека.
                   </p>
                 </div>
+              </div>
+
+              <div className="cockpit-launch-banner">
+                <button
+                  type="button"
+                  className="cockpit-open-fullscreen-btn"
+                  onClick={() => setIsCockpitOpen(true)}
+                >
+                  <Gauge size={22} color="#10b981" />
+                  <div style={{ textAlign: 'left' }}>
+                    <strong>Открыть спидометр и карту на весь экран</strong>
+                    <small>Режим поездки: большой спидометр, живая карта и повороты слева</small>
+                  </div>
+                  <ChevronRight size={18} style={{ marginLeft: 'auto' }} />
+                </button>
               </div>
 
               {/* Компактный вело-HUD подсказок и скорости */}
@@ -3661,6 +3731,249 @@ function App() {
 
         </div>
       </main>
+
+      {/* ── ОТДЕЛЬНОЕ ПОЛНОЭКРАННОЕ ОКНО: СПИДОМЕТР И ПОЕЗДКА (ВЕЛОКОМПЬЮТЕР) ── */}
+      {isCockpitOpen && (
+        <div className="cockpit-overlay">
+          {/* Карта под спидометром во весь экран */}
+          <div className="cockpit-map-wrap">
+            <MapContainer
+              center={currentLocation || (routeCoordinates.length > 0 ? routeCoordinates[0] : BISHKEK)}
+              zoom={16}
+              scrollWheelZoom={true}
+              zoomControl={false}
+              className="cockpit-leaflet"
+            >
+              <TileLayer
+                attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+              />
+              <MapCenter position={currentLocation} />
+
+              {/* Сеть официальных велодорожек Бишкека (зелёные) */}
+              {BIKE_LANES.map(lane => (
+                <Polyline
+                  key={`cockpit-lane-${lane.id}`}
+                  positions={lane.coordinates}
+                  pathOptions={{
+                    color: '#10b981',
+                    weight: 6,
+                    opacity: 0.85
+                  }}
+                />
+              ))}
+
+              {/* Маршрут (если проложен) */}
+              {routeCoordinates.length > 1 && (
+                <>
+                  <Polyline
+                    positions={routeCoordinates}
+                    pathOptions={{
+                      color: '#0f172a',
+                      weight: 10,
+                      opacity: 0.35,
+                      lineCap: 'round',
+                      lineJoin: 'round'
+                    }}
+                  />
+                  {routeElevation && routeElevation.coloredSegments && routeElevation.coloredSegments.length > 0 ? (
+                    routeElevation.coloredSegments.map((seg, sIdx) => (
+                      <Polyline
+                        key={`cockpit-seg-${sIdx}`}
+                        positions={seg.coords}
+                        pathOptions={{
+                          color: seg.color,
+                          weight: 6,
+                          opacity: 0.98,
+                          lineCap: 'round',
+                          lineJoin: 'round'
+                        }}
+                      />
+                    ))
+                  ) : (
+                    <Polyline
+                      positions={routeCoordinates}
+                      pathOptions={{
+                        color: '#4f46e5',
+                        weight: 6,
+                        opacity: 0.98,
+                        lineCap: 'round',
+                        lineJoin: 'round'
+                      }}
+                    />
+                  )}
+                  {startPoint && (
+                    <Marker position={startPoint} icon={startIcon}>
+                      <Popup>Точка А — старт</Popup>
+                    </Marker>
+                  )}
+                  {midPoint && (
+                    <Marker position={midPoint} icon={midIcon}>
+                      <Popup>Точка Б</Popup>
+                    </Marker>
+                  )}
+                  {finishPoint && (
+                    <Marker position={finishPoint} icon={midPoint ? finishIconC : finishIconB}>
+                      <Popup>Точка В — финиш</Popup>
+                    </Marker>
+                  )}
+                  <MapRouteFit coordinates={routeCoordinates} />
+                </>
+              )}
+
+              {/* Текущее местоположение велосипедиста */}
+              {currentLocation && (
+                <Marker position={currentLocation} icon={myLocationIcon}>
+                  <Popup>
+                    <strong>Вы здесь</strong><br />
+                    Текущая скорость: {speed} км/ч
+                  </Popup>
+                </Marker>
+              )}
+            </MapContainer>
+          </div>
+
+          {/* Плавающий спидометр и приборная панель сверху */}
+          <div className="cockpit-hud-topbar">
+            <button
+              type="button"
+              className="cockpit-exit-btn"
+              onClick={() => setIsCockpitOpen(false)}
+              title="Закрыть окно спидометра"
+            >
+              <X size={20} />
+            </button>
+
+            {/* Главный блок спидометра */}
+            <div className="cockpit-speedo-card">
+              <div className="cockpit-speed-val-wrap">
+                <span className="cockpit-speed-number">{speed}</span>
+                <span className="cockpit-speed-unit">км/ч</span>
+              </div>
+
+              <div className="cockpit-divider-v" />
+
+              <div className="cockpit-meta-grid">
+                <div className="cockpit-meta-item">
+                  <span className="meta-item-label">ВРЕМЯ</span>
+                  <span className="meta-item-val">{formatRideTime(rideSeconds)}</span>
+                </div>
+                <div className="cockpit-meta-item">
+                  <span className="meta-item-label">ДИСТАНЦИЯ</span>
+                  <span className="meta-item-val">
+                    {rideDistanceKm > 0 ? `${rideDistanceKm.toFixed(2)} км` : routeDistance > 0 ? `${routeDistance} км` : '0.0 км'}
+                  </span>
+                </div>
+                <div className="cockpit-meta-item">
+                  <span className="meta-item-label">МАКС. СКОРОСТЬ</span>
+                  <span className="meta-item-val text-amber">{maxSpeed} км/ч</span>
+                </div>
+                {routeElevation && routeElevation.ascent > 0 && (
+                  <div className="cockpit-meta-item">
+                    <span className="meta-item-label">ПОДЪЁМ</span>
+                    <span className="meta-item-val text-emerald">+{routeElevation.ascent} м</span>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Кнопка Старт / Стоп поездки */}
+            <div className="cockpit-ride-toggle">
+              {!tracking ? (
+                <button
+                  type="button"
+                  className="cockpit-btn-start"
+                  onClick={startTracking}
+                  title="Запустить поездку и замер скорости"
+                >
+                  <Play size={18} />
+                  <span>СТАРТ</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="cockpit-btn-stop"
+                  onClick={stopTracking}
+                  title="Остановить поездку"
+                >
+                  <Square size={18} />
+                  <span>СТОП</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* НА КАРТЕ СЛЕВА — МЕТКИ О ПОВОРОТАХ */}
+          <div className="cockpit-left-turns-panel">
+            {routeSteps && routeSteps.length > 1 ? (
+              <>
+                {/* Главный ближайший поворот */}
+                <div className="cockpit-next-turn-box">
+                  <div className="turn-arrow-circle">
+                    {renderStepIcon(routeSteps[1], 28)}
+                  </div>
+                  <div className="turn-text-info">
+                    <div className="turn-distance-badge">
+                      через {routeSteps[0].distance >= 1000 ? (routeSteps[0].distance / 1000).toFixed(1) + ' км' : Math.round(routeSteps[0].distance) + ' м'}
+                    </div>
+                    <div className="turn-street-title">
+                      {formatStepInstruction(routeSteps[1])}
+                    </div>
+                    {isBikeLaneStreet(routeSteps[1]?.name) && (
+                      <div className="turn-bikelane-pill">
+                        <Bike size={12} /> Велодорожка
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Список следующих поворотов */}
+                {routeSteps.length > 2 && (
+                  <div className="cockpit-upcoming-turns-box">
+                    <div className="upcoming-header-label">СЛЕДУЮЩИЕ ПОВОРОТЫ:</div>
+                    {routeSteps.slice(2, 5).map((step, uIdx) => (
+                      <div key={`u-step-${uIdx}`} className="upcoming-turn-row">
+                        <div className="upcoming-turn-icon">
+                          {renderStepIcon(step, 16)}
+                        </div>
+                        <div className="upcoming-turn-details">
+                          <span className="upcoming-turn-instruction">{formatStepInstruction(step)}</span>
+                          <span className="upcoming-turn-dist">
+                            {step.distance >= 1000 ? `${(step.distance / 1000).toFixed(1)} км` : `${Math.round(step.distance)} м`}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </>
+            ) : (
+              <div className="cockpit-free-ride-box">
+                <div className="free-ride-title">
+                  <Bike size={18} color="#10b981" />
+                  <span>Свободное катание</span>
+                </div>
+                <p>
+                  {tracking
+                    ? 'GPS-спидометр активен. Выберите маршрут на карте или просто катайтесь!'
+                    : 'Нажмите зелёную кнопку СТАРТ сверху для замера скорости и времени.'}
+                </p>
+                <button
+                  type="button"
+                  className="grey-button"
+                  style={{ margin: '8px 0 0 0', padding: '6px 12px', fontSize: '11px', width: '100%', justifyContent: 'center' }}
+                  onClick={() => {
+                    setIsCockpitOpen(false)
+                    setActiveTab('Карта')
+                  }}
+                >
+                  <Route size={13} /> Построить маршрут
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
