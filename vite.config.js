@@ -114,6 +114,94 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_deleted_routes_user ON deleted_routes(user_id);
 `)
 
+// Колонки постоянной статистики пользователя для синхронизации между устройствами
+try {
+  db.exec('ALTER TABLE users ADD COLUMN total_distance REAL DEFAULT 0;')
+} catch (e) {}
+try {
+  db.exec('ALTER TABLE users ADD COLUMN total_rides INTEGER DEFAULT 0;')
+} catch (e) {}
+try {
+  db.exec('ALTER TABLE users ADD COLUMN total_minutes INTEGER DEFAULT 0;')
+} catch (e) {}
+try {
+  db.exec('ALTER TABLE users ADD COLUMN max_speed REAL DEFAULT 0;')
+} catch (e) {}
+
+// Инициализация базовой статистики пользователей из существующих маршрутов
+try {
+  const allUsers = db.prepare('SELECT id FROM users').all()
+  for (const u of allUsers) {
+    const s = db.prepare(`
+      SELECT 
+        COUNT(*) as cnt,
+        COALESCE(SUM(distance), 0) as dist,
+        COALESCE(SUM(time), 0) as mins,
+        COALESCE(MAX(max_speed), 0) as spd
+      FROM routes 
+      WHERE user_id = ? 
+        AND id NOT IN (SELECT id FROM deleted_routes WHERE user_id = ? OR user_id = 'all')
+    `).get(u.id, u.id)
+
+    db.prepare(`
+      UPDATE users 
+      SET total_distance = MAX(COALESCE(total_distance, 0), ?),
+          total_rides = MAX(COALESCE(total_rides, 0), ?),
+          total_minutes = MAX(COALESCE(total_minutes, 0), ?),
+          max_speed = MAX(COALESCE(max_speed, 0), ?)
+      WHERE id = ?
+    `).run(s.dist || 0, s.cnt || 0, s.mins || 0, s.spd || 0, u.id)
+  }
+} catch (e) {}
+
+// Функция получения точной статистики пользователя (синхронизируется между всеми устройствами)
+function getUserStats(userId) {
+  if (!userId) return { totalKm: 0, ridesCount: 0, totalMinutes: 0, maxSpeed: 0, hoursDisplay: '0 ч' }
+
+  let u = null
+  try {
+    u = db.prepare('SELECT total_distance, total_rides, total_minutes, max_speed FROM users WHERE id = ?').get(userId)
+  } catch (e) {}
+
+  let rStats = null
+  try {
+    rStats = db.prepare(`
+      SELECT 
+        COUNT(*) as cnt,
+        COALESCE(SUM(distance), 0) as dist,
+        COALESCE(SUM(time), 0) as mins,
+        COALESCE(MAX(max_speed), 0) as spd
+      FROM routes 
+      WHERE user_id = ? 
+        AND id NOT IN (SELECT id FROM deleted_routes WHERE user_id = ? OR user_id = 'all')
+    `).get(userId, userId)
+  } catch (e) {}
+
+  const totalKm = Math.round(Math.max(u?.total_distance || 0, rStats?.dist || 0) * 100) / 100
+  const ridesCount = Math.max(u?.total_rides || 0, rStats?.cnt || 0)
+  const totalMinutes = Math.round(Math.max(u?.total_minutes || 0, rStats?.mins || 0))
+  const maxSpeed = Math.round(Math.max(u?.max_speed || 0, rStats?.spd || 0))
+
+  let hoursDisplay = '0 ч'
+  if (totalMinutes > 0) {
+    if (totalMinutes < 60) {
+      hoursDisplay = `${(totalMinutes / 60).toFixed(1)} ч`
+    } else {
+      const h = Math.floor(totalMinutes / 60)
+      const m = totalMinutes % 60
+      hoursDisplay = m > 0 ? `${h} ч ${m} м` : `${h} ч`
+    }
+  }
+
+  return {
+    totalKm,
+    ridesCount,
+    totalMinutes,
+    maxSpeed,
+    hoursDisplay
+  }
+}
+
 function validatePassword(password) {
   if (!password || typeof password !== 'string') return false
   if (password.length > 128) return false
@@ -509,7 +597,8 @@ function veloquestDatabasePlugin() {
               email: user.email,
               phone: user.phone,
               bikeModel: user.bike_model,
-              registeredAt: user.registered_at
+              registeredAt: user.registered_at,
+              stats: getUserStats(user.id)
             }
 
             return sendJson(res, 200, { ok: true, user: safeUser })
@@ -552,9 +641,20 @@ function veloquestDatabasePlugin() {
                 email: updated.email,
                 phone: updated.phone,
                 bikeModel: updated.bike_model,
-                registeredAt: updated.registered_at
+                registeredAt: updated.registered_at,
+                stats: getUserStats(updated.id)
               }
             })
+          }
+
+          // 5.1. Получение точной статистики пользователя (для синхронизации между устройствами)
+          if (pathname.startsWith('/api/user/stats') && req.method === 'GET') {
+            const userId = url.searchParams.get('userId')
+            if (!userId) {
+              return sendJson(res, 400, { error: 'userId обязателен' })
+            }
+            const stats = getUserStats(userId)
+            return sendJson(res, 200, { ok: true, stats })
           }
 
           // 6. Получение маршрутов (исключая удалённые)
@@ -593,7 +693,7 @@ function veloquestDatabasePlugin() {
               createdAt: r.created_at
             }))
 
-            return sendJson(res, 200, { ok: true, routes, deletedRouteIds })
+            return sendJson(res, 200, { ok: true, routes, deletedRouteIds, stats: getUserStats(userId) })
           }
 
           // 7. Сохранение маршрута (с поддержкой max_speed)
@@ -657,7 +757,20 @@ function veloquestDatabasePlugin() {
               createdAt
             }
 
-            return sendJson(res, 201, { ok: true, route: saved })
+            // Обновляем статистику пользователя в БД
+            try {
+              db.prepare(`
+                UPDATE users 
+                SET total_distance = ROUND(COALESCE(total_distance, 0) + ?, 2),
+                    total_rides = COALESCE(total_rides, 0) + 1,
+                    total_minutes = COALESCE(total_minutes, 0) + ?,
+                    max_speed = MAX(COALESCE(max_speed, 0), ?)
+                WHERE id = ?
+              `).run(Number(distance) || 0, Number(time) || 0, maxSpeedNum, userId)
+            } catch (e) { }
+
+            const stats = getUserStats(userId)
+            return sendJson(res, 201, { ok: true, route: saved, stats })
           }
 
           // 8. Удаление маршрута (с фиксацией в deleted_routes, чтобы он не вернулся)

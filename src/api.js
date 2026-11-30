@@ -96,10 +96,22 @@ export async function apiGetRoutes(userId) {
   if (!res.ok) {
     throw new Error(data.error || 'Ошибка получения маршрутов')
   }
-  if (Array.isArray(data)) return { routes: data, deletedRouteIds: [] }
+  if (Array.isArray(data)) return { routes: data, deletedRouteIds: [], stats: null }
   return {
     routes: data.routes || [],
-    deletedRouteIds: data.deletedRouteIds || []
+    deletedRouteIds: data.deletedRouteIds || [],
+    stats: data.stats || null
+  }
+}
+
+export async function apiGetUserStats(userId) {
+  try {
+    const res = await fetch(`${API_BASE}/user/stats?userId=${encodeURIComponent(userId)}`)
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || 'Ошибка получения статистики')
+    return data.stats || null
+  } catch (e) {
+    return null
   }
 }
 

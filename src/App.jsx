@@ -116,6 +116,7 @@ import {
   apiResetPassword,
   apiUpdateProfile,
   apiGetRoutes,
+  apiGetUserStats,
   apiSaveRoute,
   apiDeleteRoute,
   checkDbStatus
@@ -1525,32 +1526,6 @@ function App() {
   const [savedRoutes, setSavedRoutes] = useState([])
   const [isRouteSaved, setIsRouteSaved] = useState(false)
 
-  // Статистика зарегистрированного пользователя из базы данных SQLite
-  // В официальную статистику засчитываются только поездки от 2.0 км (защита от накрутки)
-  const userStats = useMemo(() => {
-    const validRides = (savedRoutes || []).filter(r => (Number(r.distance) || 0) >= 2.0)
-    const totalKm = validRides.reduce((sum, r) => sum + (Number(r.distance) || 0), 0)
-    const ridesCount = validRides.length
-    const totalMinutes = validRides.reduce((sum, r) => sum + (Number(r.time) || 0), 0)
-
-    let hoursDisplay = '0'
-    if (totalMinutes > 0) {
-      if (totalMinutes < 60) {
-        hoursDisplay = `${(totalMinutes / 60).toFixed(1)} ч`
-      } else {
-        const h = Math.floor(totalMinutes / 60)
-        const m = totalMinutes % 60
-        hoursDisplay = m > 0 ? `${h} ч ${m} м` : `${h} ч`
-      }
-    }
-
-    return {
-      totalKm,
-      ridesCount,
-      totalMinutes,
-      hoursDisplay
-    }
-  }, [savedRoutes])
   const [filters, setFilters] = useState({
     park: true,
     place: true,
@@ -1569,6 +1544,59 @@ function App() {
       return null
     }
   })
+
+  // Синхронизированная статистика аккаунта из SQLite базы данных
+  const [serverStats, setServerStats] = useState(() => {
+    try {
+      const saved = localStorage.getItem('veloquest_user')
+      if (saved) {
+        const u = JSON.parse(saved)
+        if (u?.stats) return u.stats
+        if (u?.id) {
+          const s = localStorage.getItem('veloquest_stats_' + u.id)
+          if (s) return JSON.parse(s)
+        }
+      }
+    } catch { }
+    return null
+  })
+
+  // Статистика пользователя — одинаковая и синхронизированная на всех устройствах
+  const userStats = useMemo(() => {
+    // 1. Приоритет: данные из SQLite базы данных аккаунта
+    if (serverStats && currentUser?.id) {
+      return {
+        totalKm: Number(serverStats.totalKm) || 0,
+        ridesCount: Number(serverStats.ridesCount) || 0,
+        totalMinutes: Number(serverStats.totalMinutes) || 0,
+        hoursDisplay: serverStats.hoursDisplay || '0 ч'
+      }
+    }
+
+    // 2. Fallback: расчет по локальным поездкам
+    const validRides = (savedRoutes || []).filter(r => (Number(r.distance) || 0) >= 0.1)
+    const totalKm = validRides.reduce((sum, r) => sum + (Number(r.distance) || 0), 0)
+    const ridesCount = validRides.length
+    const totalMinutes = validRides.reduce((sum, r) => sum + (Number(r.time) || 0), 0)
+
+    let hoursDisplay = '0 ч'
+    if (totalMinutes > 0) {
+      if (totalMinutes < 60) {
+        hoursDisplay = `${(totalMinutes / 60).toFixed(1)} ч`
+      } else {
+        const h = Math.floor(totalMinutes / 60)
+        const m = totalMinutes % 60
+        hoursDisplay = m > 0 ? `${h} ч ${m} м` : `${h} ч`
+      }
+    }
+
+    return {
+      totalKm,
+      ridesCount,
+      totalMinutes,
+      hoursDisplay
+    }
+  }, [serverStats, currentUser, savedRoutes])
 
   // Вкладка авторизации в профиле: 'login' (вход) | 'register' (регистрация) | 'forgot' (восстановление пароля)
   const [authMode, setAuthMode] = useState('register')
@@ -1708,6 +1736,13 @@ function App() {
           localStorage.setItem('veloquest_deleted_routes', JSON.stringify(Array.from(combinedDeletedSet)))
         } catch { }
 
+        if (resData?.stats) {
+          setServerStats(resData.stats)
+          try {
+            localStorage.setItem('veloquest_stats_' + activeUser.id, JSON.stringify(resData.stats))
+          } catch { }
+        }
+
         // Исключаем удалённые маршруты
         const validDbRoutes = allDbRoutes.filter(r => !combinedDeletedSet.has(String(r.id)))
 
@@ -1743,27 +1778,46 @@ function App() {
     } catch { }
   }, [currentUser])
 
-  // 1. Загрузка маршрутов при смене пользователя
+  // Синхронизация точной статистики аккаунта из базы данных SQLite
+  const loadUserStats = useCallback(async (userOverride = null) => {
+    const activeUser = userOverride || currentUser
+    if (!activeUser || !activeUser.id) return
+    try {
+      const stats = await apiGetUserStats(activeUser.id)
+      if (stats) {
+        setServerStats(stats)
+        try {
+          localStorage.setItem('veloquest_stats_' + activeUser.id, JSON.stringify(stats))
+        } catch { }
+      }
+    } catch (e) { }
+  }, [currentUser])
+
+  // 1. Загрузка маршрутов и статистики при смене пользователя
   useEffect(() => {
     loadUserRoutes()
-  }, [loadUserRoutes])
+    loadUserStats()
+  }, [loadUserRoutes, loadUserStats])
 
   // 2. Автоматическая синхронизация при открытии вкладки "Маршруты"
   useEffect(() => {
     if (activeTab === 'Маршруты') {
       loadUserRoutes()
+      loadUserStats()
     }
-  }, [activeTab, loadUserRoutes])
+  }, [activeTab, loadUserRoutes, loadUserStats])
 
   // 3. Автоматическая синхронизация при возврате на страницу (разблокировка телефона, возврат во вкладку)
   useEffect(() => {
     const handleVisibility = () => {
       if (document.visibilityState === 'visible') {
         loadUserRoutes()
+        loadUserStats()
       }
     }
     const handleOnline = () => {
       loadUserRoutes()
+      loadUserStats()
     }
     document.addEventListener('visibilitychange', handleVisibility)
     window.addEventListener('online', handleOnline)
@@ -1771,7 +1825,7 @@ function App() {
       document.removeEventListener('visibilitychange', handleVisibility)
       window.removeEventListener('online', handleOnline)
     }
-  }, [loadUserRoutes])
+  }, [loadUserRoutes, loadUserStats])
 
   // Состояние доступности локальной базы данных
   const [dbInfo, setDbInfo] = useState({ ok: true, usersCount: 0, routesCount: 0 })
@@ -2276,6 +2330,7 @@ function App() {
     if (currentUser && currentUser.id) {
       try {
         await apiDeleteRoute(routeId, currentUser.id)
+        loadUserStats(currentUser)
       } catch (e) {
         console.warn('Ошибка удаления из SQLite:', e.message)
       }
@@ -2569,11 +2624,18 @@ function App() {
 
       if (loggedUser) {
         setCurrentUser(loggedUser)
+        if (loggedUser.stats) {
+          setServerStats(loggedUser.stats)
+          try {
+            localStorage.setItem('veloquest_stats_' + loggedUser.id, JSON.stringify(loggedUser.stats))
+          } catch { }
+        }
         setUsername(loggedUser.name)
         setEditName(loggedUser.name)
         setEditBikeModel(loggedUser.bikeModel || '')
         localStorage.setItem('veloquest_user', JSON.stringify(loggedUser))
         loadUserRoutes(loggedUser)
+        loadUserStats(loggedUser)
         setAuthSuccess(`С возвращением, ${loggedUser.name}! Все маршруты загружены из базы данных. 👋`)
         setRegPassword('')
 
@@ -2587,6 +2649,7 @@ function App() {
             }
             localStorage.removeItem('veloquest_saved_routes_guest')
             loadUserRoutes(loggedUser)
+            loadUserStats(loggedUser)
           }
         } catch { }
         return
@@ -2604,6 +2667,7 @@ function App() {
   // Выход из профиля
   function handleLogout() {
     setCurrentUser(null)
+    setServerStats(null)
     setUsername('Велосипедист')
     setEditName('Велосипедист')
     setEditBikeModel('Горный MTB')
@@ -2967,6 +3031,7 @@ function App() {
             const currentLocal = JSON.parse(localStorage.getItem(localKey) || '[]')
             localStorage.setItem(localKey, JSON.stringify([actualRide, ...currentLocal.filter(r => r.id !== actualRide.id)]))
           } catch { }
+          loadUserStats(currentUser)
         } catch (err) {
           console.warn('Ошибка сохранения заезда в SQLite:', err.message)
           setSavedRoutes(prev => [savedRide, ...prev.filter(r => r.id !== savedRide.id)])
@@ -4207,16 +4272,16 @@ function App() {
                     {/* Статистика велосипедиста */}
                     <div className="profile-stats-grid">
                       <div className="profile-stat-box">
-                        <span className="profile-stat-num">{savedRoutes.length}</span>
-                        <span className="profile-stat-label">Маршрутов</span>
+                        <span className="profile-stat-num">{userStats.ridesCount}</span>
+                        <span className="profile-stat-label">Поездок</span>
                       </div>
                       <div className="profile-stat-box">
                         <span className="profile-stat-num">{userStats.totalKm.toFixed(1)} км</span>
                         <span className="profile-stat-label">Дистанция</span>
                       </div>
                       <div className="profile-stat-box">
-                        <span className="profile-stat-num">{userStats.ridesCount}</span>
-                        <span className="profile-stat-label">Поездок</span>
+                        <span className="profile-stat-num">{userStats.hoursDisplay}</span>
+                        <span className="profile-stat-label">Время в пути</span>
                       </div>
                     </div>
                   </div>

@@ -3618,6 +3618,7 @@ button {
     flex-direction: column;
     gap: 8px;
   }
+
   .saved-route-card-actions .green-button,
   .cockpit-launch-route-btn {
     width: 100%;
@@ -6580,6 +6581,7 @@ button {
   from {
     transform: rotate(0deg);
   }
+
   to {
     transform: rotate(360deg);
   }
