@@ -3313,7 +3313,7 @@ function App() {
                             onClick={() => handleSelectPopularRoute(route.coords, route.title)}
                           >
                             <Navigation size={15} />
-                            <span>Поехать от меня</span>
+                            <span>Поехать</span>
                           </button>
                         </div>
                       </div>
@@ -3329,21 +3329,6 @@ function App() {
                     <span className="home-section-emoji">🚴</span>
                     <h2>Твоя статистика</h2>
                   </div>
-                  {currentUser ? (
-                    <div className="stats-user-badge" title="Данные синхронизированы с SQLite базой">
-                      <Database size={13} color="#00e676" />
-                      <span>{currentUser.name} (SQLite база)</span>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      className="stats-auth-prompt-btn"
-                      onClick={() => setActiveTab('Профиль')}
-                    >
-                      <LogIn size={13} />
-                      <span>Войти для сохранения</span>
-                    </button>
-                  )}
                 </div>
 
                 <div className="user-stats-cards-grid">
@@ -3381,13 +3366,6 @@ function App() {
                     <span className="stat-card-label">Часов в пути</span>
                     <small className="stat-card-sub">время катания</small>
                   </div>
-                </div>
-
-                <div className="stats-anti-cheat-banner">
-                  <ShieldCheck size={16} color="#00e676" />
-                  <p>
-                    <strong>Честный учёт:</strong> в официальную статистику засчитываются только заезды <strong>от 2.0 км</strong> (защита от накрутки). Все поездки сохраняются в базе данных SQLite на вашем аккаунте.
-                  </p>
                 </div>
               </section>
 
