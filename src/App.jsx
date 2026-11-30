@@ -75,8 +75,7 @@ import {
   Search,
   AtSign,
   SunMedium,
-  RotateCcw,
-  RefreshCw
+  RotateCcw
 } from 'lucide-react'
 
 // Популярные типы и модели велосипедов для выбора
@@ -1683,11 +1682,9 @@ function App() {
     }
   }, [currentUser])
 
-  const [isSyncingRoutes, setIsSyncingRoutes] = useState(false)
-
-  // Загрузка и синхронизация маршрутов текущего аккаунта из базы данных SQLite
-  const loadUserRoutes = useCallback(async (isManual = false) => {
-    if (isManual) setIsSyncingRoutes(true)
+  // Автоматическая загрузка и синхронизация маршрутов текущего аккаунта из базы данных SQLite
+  const loadUserRoutes = useCallback(async (userOverride = null) => {
+    const activeUser = userOverride || currentUser
 
     // Читаем локальный чёрный список удалённых маршрутов
     let localDeleted = []
@@ -1697,9 +1694,9 @@ function App() {
 
     const combinedDeletedSet = new Set(localDeleted)
 
-    if (currentUser && currentUser.id) {
+    if (activeUser && activeUser.id) {
       try {
-        const resData = await apiGetRoutes(currentUser.id)
+        const resData = await apiGetRoutes(activeUser.id)
         const allDbRoutes = Array.isArray(resData) ? resData : (resData?.routes || [])
         const serverDeletedIds = Array.isArray(resData?.deletedRouteIds) ? resData.deletedRouteIds.map(String) : []
 
@@ -1716,7 +1713,7 @@ function App() {
 
         setSavedRoutes(validDbRoutes)
         try {
-          localStorage.setItem('veloquest_saved_routes_' + currentUser.id, JSON.stringify(validDbRoutes))
+          localStorage.setItem('veloquest_saved_routes_' + activeUser.id, JSON.stringify(validDbRoutes))
         } catch { }
 
         // Подчищаем гостевой кэш, если там были удалённые id
@@ -1727,10 +1724,6 @@ function App() {
             localStorage.setItem('veloquest_saved_routes_guest', JSON.stringify(cleanGuest))
           }
         } catch { }
-
-        if (isManual) {
-          setTimeout(() => setIsSyncingRoutes(false), 500)
-        }
         return
       } catch (e) {
         console.warn('Не удалось загрузить маршруты из SQLite, используем локальные:', e.message)
@@ -1739,7 +1732,7 @@ function App() {
 
     // Fallback на localStorage если аккаунт гостевой или оффлайн
     try {
-      const local = localStorage.getItem('veloquest_saved_routes_' + (currentUser?.id || 'guest'))
+      const local = localStorage.getItem('veloquest_saved_routes_' + (activeUser?.id || 'guest'))
       if (local) {
         const parsed = JSON.parse(local)
         if (Array.isArray(parsed)) {
@@ -1748,10 +1741,6 @@ function App() {
         }
       }
     } catch { }
-
-    if (isManual) {
-      setTimeout(() => setIsSyncingRoutes(false), 500)
-    }
   }, [currentUser])
 
   // 1. Загрузка маршрутов при смене пользователя
@@ -2466,6 +2455,7 @@ function App() {
         setEditName(userFromDb.name)
         setEditBikeModel(userFromDb.bikeModel || '')
         localStorage.setItem('veloquest_user', JSON.stringify(userFromDb))
+        loadUserRoutes(userFromDb)
         setAuthSuccess('Регистрация успешно завершена! Добро пожаловать в VeloQuest. 🚲')
         setVerifyModalOpen(false)
         setRegPassword('')
@@ -2583,6 +2573,7 @@ function App() {
         setEditName(loggedUser.name)
         setEditBikeModel(loggedUser.bikeModel || '')
         localStorage.setItem('veloquest_user', JSON.stringify(loggedUser))
+        loadUserRoutes(loggedUser)
         setAuthSuccess(`С возвращением, ${loggedUser.name}! Все маршруты загружены из базы данных. 👋`)
         setRegPassword('')
 
@@ -2595,6 +2586,7 @@ function App() {
               apiSaveRoute(toSave).catch(() => { })
             }
             localStorage.removeItem('veloquest_saved_routes_guest')
+            loadUserRoutes(loggedUser)
           }
         } catch { }
         return
@@ -4065,23 +4057,11 @@ function App() {
                       : 'Сохраняй маршруты и открывай их снова.'}
                   </p>
                 </div>
-                <div className="routes-tab-header-actions">
-                  {currentUser && (
-                    <div className="db-badge-pill" title="Хранилище данных синхронизировано">
-                      <Database size={13} /> Хранилище активно
-                    </div>
-                  )}
-                  <button
-                    type="button"
-                    className="sync-routes-pill-btn"
-                    onClick={() => loadUserRoutes(true)}
-                    disabled={isSyncingRoutes}
-                    title="Синхронизировать маршруты с базой данных"
-                  >
-                    <RefreshCw size={13} className={isSyncingRoutes ? 'spin-icon' : ''} />
-                    <span>{isSyncingRoutes ? 'Синхронизация…' : 'Синхронизировать'}</span>
-                  </button>
-                </div>
+                {currentUser && (
+                  <div className="db-badge-pill" title="Хранилище данных синхронизировано">
+                    <Database size={13} /> Хранилище активно
+                  </div>
+                )}
               </div>
 
               {savedRoutes.length === 0 && (
