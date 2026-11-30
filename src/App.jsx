@@ -1503,7 +1503,6 @@ function App() {
   // Двухэтапная регистрация (2-Step Verification через код Email)
   const [verifyModalOpen, setVerifyModalOpen] = useState(false)
   const [verifyCode, setVerifyCode] = useState('')
-  const [verifyDemoCode, setVerifyDemoCode] = useState('')
   const [verifyLoading, setVerifyLoading] = useState(false)
 
   // Восстановление пароля через Gmail-код
@@ -1512,7 +1511,6 @@ function App() {
   const [resetCode, setResetCode] = useState('')
   const [resetNewPassword, setResetNewPassword] = useState('')
   const [resetRepeatPassword, setResetRepeatPassword] = useState('')
-  const [resetDemoCode, setResetDemoCode] = useState('')
   const [resetLoading, setResetLoading] = useState(false)
   const [showResetPassword, setShowResetPassword] = useState(false)
 
@@ -2144,10 +2142,9 @@ function App() {
     setVerifyLoading(true)
     try {
       const res = await apiSendCode({ email: regEmail.trim(), type: 'register', name: regName.trim() })
-      setVerifyDemoCode(res.demoCode || '')
       setVerifyCode('')
       setVerifyModalOpen(true)
-      setAuthSuccess(`Код подтверждения отправлен на ${regEmail.trim()}`)
+      setAuthSuccess(res.message || `Письмо с проверочным кодом отправлено на ${regEmail.trim()}`)
     } catch (apiErr) {
       setAuthError(apiErr.message || 'Ошибка отправки проверочного кода')
     } finally {
@@ -2209,10 +2206,9 @@ function App() {
     setResetLoading(true)
     try {
       const res = await apiSendCode({ email: resetEmail.trim(), type: 'reset' })
-      setResetDemoCode(res.demoCode || '')
       setResetCode('')
       setResetStep(2)
-      setAuthSuccess(`Код подтверждения отправлен на ${resetEmail.trim()}!`)
+      setAuthSuccess(res.message || `Код подтверждения отправлен на ${resetEmail.trim()}!`)
     } catch (err) {
       setAuthError(err.message || 'Пользователь с таким email не найден')
     } finally {
@@ -3934,18 +3930,15 @@ function App() {
                           </form>
                         ) : (
                           <form className="auth-form" onSubmit={handleConfirmPasswordReset}>
-                            {resetDemoCode && (
-                              <div className="gmail-demo-banner">
-                                <div className="gmail-demo-header">
-                                  <Mail size={14} />
-                                  <span>Служба безопасности VeloQuest (Gmail)</span>
-                                </div>
-                                <div className="gmail-demo-code-row">
-                                  <span className="gmail-code-label">Код сброса пароля:</span>
-                                  <span className="gmail-code-val">{resetDemoCode}</span>
-                                </div>
+                            <div className="email-sent-badge">
+                              <Mail size={16} color="#0284c7" />
+                              <div style={{ textAlign: 'left' }}>
+                                <strong>Код отправлен на почту {resetEmail}</strong>
+                                <small style={{ display: 'block', color: '#64748b', marginTop: '2px' }}>
+                                  Откройте Gmail, найдите письмо от VeloQuest и введите 6-значный код ниже.
+                                </small>
                               </div>
-                            )}
+                            </div>
 
                             <div className="form-group">
                               <label className="form-label">
@@ -4351,18 +4344,15 @@ function App() {
               <strong>{regEmail}</strong>
             </p>
 
-            {verifyDemoCode && (
-              <div className="gmail-demo-banner">
-                <div className="gmail-demo-header">
-                  <Mail size={13} />
-                  <span>Служба безопасности VeloQuest (Gmail)</span>
-                </div>
-                <div className="gmail-demo-code-row">
-                  <span className="gmail-code-label">Код подтверждения:</span>
-                  <span className="gmail-code-val">{verifyDemoCode}</span>
-                </div>
+            <div className="email-sent-badge">
+              <Mail size={16} color="#0284c7" />
+              <div style={{ textAlign: 'left' }}>
+                <strong>Письмо отправлено на Gmail</strong>
+                <small style={{ display: 'block', color: '#64748b', marginTop: '2px' }}>
+                  Откройте почту <strong>{regEmail}</strong> (проверьте также папку «Спам»), скопируйте 6-значный код и введите его ниже.
+                </small>
               </div>
-            )}
+            </div>
 
             {authError && (
               <div className="auth-alert error">

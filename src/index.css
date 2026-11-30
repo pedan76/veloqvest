@@ -4652,6 +4652,31 @@ button {
   color: #cbd5e1;
 }
 
+/* Информационный бейдж об отправке на почту */
+.email-sent-badge {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  border-radius: 14px;
+  padding: 12px 16px;
+  margin-bottom: 16px;
+  text-align: left;
+}
+
+.email-sent-badge strong {
+  font-size: 13px;
+  font-weight: 800;
+  color: #0369a1;
+}
+
+.email-sent-badge small {
+  font-size: 11.5px;
+  color: #475569;
+  line-height: 1.45;
+}
+
 /* Баннер подтверждения Gmail */
 .gmail-demo-banner {
   background: #f0f9ff;

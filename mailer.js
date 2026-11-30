@@ -1,26 +1,52 @@
 import nodemailer from 'nodemailer'
+import fs from 'node:fs'
+import path from 'node:path'
 
-const SMTP_HOST = process.env.SMTP_HOST || 'smtp.gmail.com'
-const SMTP_PORT = parseInt(process.env.SMTP_PORT || '465', 10)
-const SMTP_SECURE = process.env.SMTP_SECURE !== 'false' && (SMTP_PORT === 465 || SMTP_PORT === 587)
-const SMTP_USER = process.env.SMTP_USER || process.env.GMAIL_USER || ''
-const SMTP_PASS = process.env.SMTP_PASS || process.env.GMAIL_PASS || process.env.GMAIL_APP_PASSWORD || ''
+// Автоматически читаем файл .env, если он существует в корне проекта
+function loadEnv() {
+  try {
+    const envFile = path.resolve(process.cwd(), '.env')
+    if (fs.existsSync(envFile)) {
+      const content = fs.readFileSync(envFile, 'utf8')
+      for (const rawLine of content.split('\n')) {
+        const line = rawLine.trim()
+        if (!line || line.startsWith('#')) continue
+        const eqIdx = line.indexOf('=')
+        if (eqIdx !== -1) {
+          const key = line.slice(0, eqIdx).trim()
+          let val = line.slice(eqIdx + 1).trim()
+          if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+            val = val.slice(1, -1)
+          }
+          if (!process.env[key]) {
+            process.env[key] = val
+          }
+        }
+      }
+    }
+  } catch (e) {
+    // ignore
+  }
+}
 
-let transporter = null
+loadEnv()
 
 function getTransporter() {
-  const user = process.env.SMTP_USER || process.env.GMAIL_USER || SMTP_USER
-  const pass = process.env.SMTP_PASS || process.env.GMAIL_PASS || process.env.GMAIL_APP_PASSWORD || SMTP_PASS
+  loadEnv() // перепроверяем при каждом запросе на случай изменения .env
+  const user = process.env.SMTP_USER || process.env.GMAIL_USER || ''
+  const pass = process.env.SMTP_PASS || process.env.GMAIL_PASS || process.env.GMAIL_APP_PASSWORD || ''
+  const host = process.env.SMTP_HOST || 'smtp.gmail.com'
+  const port = parseInt(process.env.SMTP_PORT || '465', 10)
 
-  if (user && pass) {
+  if (user && pass && user !== 'ваша_почта@gmail.com') {
     return nodemailer.createTransport({
-      service: 'gmail',
-      host: SMTP_HOST,
-      port: SMTP_PORT,
-      secure: SMTP_PORT === 465,
+      service: host.includes('gmail') ? 'gmail' : undefined,
+      host,
+      port,
+      secure: port === 465,
       auth: {
         user,
-        pass
+        pass: pass.replace(/\s+/g, '') // удаляем пробелы, если скопировано из Google паролей приложений
       }
     })
   }
@@ -94,23 +120,29 @@ export async function sendVerificationEmail({ to, code, type }) {
 
   const activeTransporter = getTransporter()
 
-  if (activeTransporter) {
-    try {
-      const user = process.env.SMTP_USER || process.env.GMAIL_USER || SMTP_USER
-      const info = await activeTransporter.sendMail({
-        from: `"VeloQuest Бишкек" <${user}>`,
-        to,
-        subject,
-        html
-      })
-      console.log(`[VeloQuest Mailer] Письмо успешно отправлено на ${to} (Message ID: ${info.messageId})`)
-      return { ok: true, sent: true, messageId: info.messageId }
-    } catch (err) {
-      console.error(`[VeloQuest Mailer] Ошибка отправки на ${to}:`, err.message)
-      return { ok: true, sent: false, error: err.message }
+  if (!activeTransporter) {
+    const errorMsg = 'Почтовый сервер ещё не настроен: укажите SMTP_USER и SMTP_PASS в файле .env (или в панели Render)'
+    console.warn(`[VeloQuest Mailer] ${errorMsg}. Код для ${to}: ${code}`)
+    return {
+      ok: false,
+      sent: false,
+      error: errorMsg,
+      code // сохраняем внутри для логов сервера
     }
-  } else {
-    console.warn(`[VeloQuest Mailer] SMTP не настроен в .env (SMTP_USER / SMTP_PASS). Код для ${to}: ${code}`)
-    return { ok: true, sent: false, note: 'SMTP_NOT_CONFIGURED' }
+  }
+
+  try {
+    const user = process.env.SMTP_USER || process.env.GMAIL_USER
+    const info = await activeTransporter.sendMail({
+      from: `"VeloQuest Бишкек" <${user}>`,
+      to,
+      subject,
+      html
+    })
+    console.log(`[VeloQuest Mailer] Письмо успешно отправлено на ${to} (Message ID: ${info.messageId})`)
+    return { ok: true, sent: true, messageId: info.messageId }
+  } catch (err) {
+    console.error(`[VeloQuest Mailer] Ошибка отправки на ${to}:`, err.message)
+    return { ok: false, sent: false, error: `Ошибка отправки письма: ${err.message}`, code }
   }
 }

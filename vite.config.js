@@ -147,13 +147,15 @@ function veloquestDatabasePlugin() {
             // Реальная отправка письма на почту через nodemailer
             const mailResult = await sendVerificationEmail({ to: cleanEmail, code, type })
 
+            if (!mailResult.sent) {
+              return sendJson(res, 500, {
+                error: mailResult.error || 'Не удалось отправить письмо на почту. Проверьте настройки SMTP в файле .env'
+              })
+            }
+
             return sendJson(res, 200, {
               ok: true,
-              message: mailResult.sent
-                ? `Письмо с кодом отправлено на ${cleanEmail}. Проверьте папку «Входящие» или «Спам».`
-                : `Код подтверждения подготовлен для ${cleanEmail}`,
-              emailSent: mailResult.sent,
-              demoCode: mailResult.sent ? null : code
+              message: `Письмо с 6-значным кодом отправлено на ${cleanEmail}. Проверьте папку «Входящие» или «Спам».`
             })
           }
 
