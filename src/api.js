@@ -12,11 +12,50 @@ export async function checkDbStatus() {
   }
 }
 
-export async function apiRegister({ name, email, password, phone, bikeModel }) {
+export async function apiSendCode({ email, type }) {
+  const res = await fetch(`${API_BASE}/auth/send-code`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, type })
+  })
+  const data = await res.json()
+  if (!res.ok) {
+    throw new Error(data.error || 'Ошибка отправки кода')
+  }
+  return data
+}
+
+export async function apiVerifyCode({ email, code }) {
+  const res = await fetch(`${API_BASE}/auth/verify-code`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, code })
+  })
+  const data = await res.json()
+  if (!res.ok) {
+    throw new Error(data.error || 'Ошибка проверки кода')
+  }
+  return data
+}
+
+export async function apiResetPassword({ email, code, newPassword }) {
+  const res = await fetch(`${API_BASE}/auth/reset-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, code, newPassword })
+  })
+  const data = await res.json()
+  if (!res.ok) {
+    throw new Error(data.error || 'Ошибка сброса пароля')
+  }
+  return data
+}
+
+export async function apiRegister({ name, email, password, phone, bikeModel, code }) {
   const res = await fetch(`${API_BASE}/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, email, password, phone, bikeModel })
+    body: JSON.stringify({ name, email, password, phone, bikeModel, code })
   })
   const data = await res.json()
   if (!res.ok) {

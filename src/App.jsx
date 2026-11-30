@@ -103,6 +103,9 @@ const BIKE_TYPES = [
 import {
   apiRegister,
   apiLogin,
+  apiSendCode,
+  apiVerifyCode,
+  apiResetPassword,
   apiUpdateProfile,
   apiGetRoutes,
   apiSaveRoute,
@@ -607,6 +610,51 @@ function MapRouteFit({ coordinates }) {
   }, [coordinates, map])
 
   return null
+}
+
+function validatePasswordStandard(password) {
+  if (!password || typeof password !== 'string') return false
+  const hasMinLength = password.length >= 8
+  const hasNumber = /\d/.test(password)
+  const hasUppercase = /[A-ZА-ЯЁ]/.test(password)
+  return hasMinLength && hasNumber && hasUppercase
+}
+
+function PasswordChecklist({ password }) {
+  const pass = password || ''
+  const hasMinLength = pass.length >= 8
+  const hasUppercase = /[A-ZА-ЯЁ]/.test(pass)
+  const hasNumber = /\d/.test(pass)
+
+  const score = [hasMinLength, hasUppercase, hasNumber].filter(Boolean).length
+
+  return (
+    <div className="password-checklist-box">
+      <div className="password-strength-bar-wrap">
+        <div className={`password-strength-bar level-${score}`} />
+        <span className="password-strength-label">
+          {score === 0 && 'Слишком простой'}
+          {score === 1 && 'Слабый пароль'}
+          {score === 2 && 'Хороший пароль'}
+          {score === 3 && 'Надёжный пароль 👍'}
+        </span>
+      </div>
+      <div className="password-rules-list">
+        <div className={`password-rule-item ${hasMinLength ? 'met' : ''}`}>
+          {hasMinLength ? <Check size={12} strokeWidth={3} className="rule-icon check" /> : <span className="rule-dot" />}
+          <span>Минимум 8 символов</span>
+        </div>
+        <div className={`password-rule-item ${hasUppercase ? 'met' : ''}`}>
+          {hasUppercase ? <Check size={12} strokeWidth={3} className="rule-icon check" /> : <span className="rule-dot" />}
+          <span>Заглавная буква (A-Z или А-Я)</span>
+        </div>
+        <div className={`password-rule-item ${hasNumber ? 'met' : ''}`}>
+          {hasNumber ? <Check size={12} strokeWidth={3} className="rule-icon check" /> : <span className="rule-dot" />}
+          <span>Хотя бы одна цифра (0-9)</span>
+        </div>
+      </div>
+    </div>
+  )
 }
 
 const BIKE_LANE_KEYWORDS = [
@@ -1447,10 +1495,26 @@ function App() {
     }
   })
 
-  // Вкладка авторизации в профиле: 'login' (вход) | 'register' (регистрация)
+  // Вкладка авторизации в профиле: 'login' (вход) | 'register' (регистрация) | 'forgot' (восстановление пароля)
   const [authMode, setAuthMode] = useState('register')
   const [authError, setAuthError] = useState('')
   const [authSuccess, setAuthSuccess] = useState('')
+
+  // Двухэтапная регистрация (2-Step Verification через код Email)
+  const [verifyModalOpen, setVerifyModalOpen] = useState(false)
+  const [verifyCode, setVerifyCode] = useState('')
+  const [verifyDemoCode, setVerifyDemoCode] = useState('')
+  const [verifyLoading, setVerifyLoading] = useState(false)
+
+  // Восстановление пароля через Gmail-код
+  const [resetStep, setResetStep] = useState(1) // 1: ввод email, 2: ввод кода и нового пароля
+  const [resetEmail, setResetEmail] = useState('')
+  const [resetCode, setResetCode] = useState('')
+  const [resetNewPassword, setResetNewPassword] = useState('')
+  const [resetRepeatPassword, setResetRepeatPassword] = useState('')
+  const [resetDemoCode, setResetDemoCode] = useState('')
+  const [resetLoading, setResetLoading] = useState(false)
+  const [showResetPassword, setShowResetPassword] = useState(false)
 
   // Поля формы регистрации / входа
   const [regName, setRegName] = useState('')
@@ -2054,7 +2118,7 @@ function App() {
     setTimeout(() => setProfileSavedMsg(''), 3000)
   }
 
-  // Обработка регистрации нового велосипедиста в базе данных SQLite
+  // Обработка регистрации нового велосипедиста (Шаг 1: валидация пароля и отправка кода на Gmail)
   async function handleRegister(e) {
     if (e && e.preventDefault) e.preventDefault()
     setAuthError('')
@@ -2068,19 +2132,45 @@ function App() {
       setAuthError('Пожалуйста, введи корректный email адрес.')
       return
     }
-    if (regPassword.length < 4) {
-      setAuthError('Пароль должен содержать минимум 4 символа.')
+    if (!validatePasswordStandard(regPassword)) {
+      setAuthError('Пароль не соответствует стандартам безопасности: минимум 8 символов, заглавная буква и цифра.')
       return
     }
 
-    // Сохранение в базу данных SQLite на компьютере через API
+    setVerifyLoading(true)
+    try {
+      const res = await apiSendCode({ email: regEmail.trim(), type: 'register' })
+      setVerifyDemoCode(res.demoCode || '')
+      setVerifyCode('')
+      setVerifyModalOpen(true)
+      setAuthSuccess(`Код подтверждения отправлен на ${regEmail.trim()}`)
+    } catch (apiErr) {
+      setAuthError(apiErr.message || 'Ошибка отправки проверочного кода')
+    } finally {
+      setVerifyLoading(false)
+    }
+  }
+
+  // Завершение двухэтапной регистрации после ввода кода (Шаг 2)
+  async function handleConfirmRegistration(e) {
+    if (e && e.preventDefault) e.preventDefault()
+    setAuthError('')
+    setVerifyLoading(true)
+
+    if (!verifyCode.trim() || verifyCode.trim().length < 6) {
+      setAuthError('Введите 6-значный проверочный код.')
+      setVerifyLoading(false)
+      return
+    }
+
     try {
       const userFromDb = await apiRegister({
         name: regName.trim(),
         email: regEmail.trim(),
         password: regPassword,
         phone: '',
-        bikeModel: regBikeModel.trim()
+        bikeModel: regBikeModel.trim(),
+        code: verifyCode.trim()
       })
 
       if (userFromDb) {
@@ -2089,13 +2179,89 @@ function App() {
         setEditName(userFromDb.name)
         setEditBikeModel(userFromDb.bikeModel || '')
         localStorage.setItem('veloquest_user', JSON.stringify(userFromDb))
-        setAuthSuccess('Аккаунт успешно сохранён в базе данных SQLite на компьютере! 💾🚲')
+        setAuthSuccess('Двухэтапная регистрация успешно пройдена! Аккаунт защищён и сохранён в SQLite. 💾🚲')
+        setVerifyModalOpen(false)
         setRegPassword('')
-        return
+        setVerifyCode('')
       }
     } catch (apiErr) {
-      setAuthError(apiErr.message || 'Ошибка регистрации в базе данных')
+      setAuthError(apiErr.message || 'Ошибка подтверждения регистрации')
+    } finally {
+      setVerifyLoading(false)
+    }
+  }
+
+  // Отправка проверочного кода для сброса пароля (Шаг 1 восстановления)
+  async function handleSendResetCode(e) {
+    if (e && e.preventDefault) e.preventDefault()
+    setAuthError('')
+    setAuthSuccess('')
+
+    if (!resetEmail.trim() || !resetEmail.includes('@')) {
+      setAuthError('Введите корректный email адрес.')
       return
+    }
+
+    setResetLoading(true)
+    try {
+      const res = await apiSendCode({ email: resetEmail.trim(), type: 'reset' })
+      setResetDemoCode(res.demoCode || '')
+      setResetCode('')
+      setResetStep(2)
+      setAuthSuccess(`Код подтверждения отправлен на ${resetEmail.trim()}!`)
+    } catch (err) {
+      setAuthError(err.message || 'Пользователь с таким email не найден')
+    } finally {
+      setResetLoading(false)
+    }
+  }
+
+  // Подтверждение смены пароля по коду (Шаг 2 восстановления)
+  async function handleConfirmPasswordReset(e) {
+    if (e && e.preventDefault) e.preventDefault()
+    setAuthError('')
+    setAuthSuccess('')
+
+    if (!resetCode.trim() || resetCode.trim().length < 6) {
+      setAuthError('Введите 6-значный проверочный код.')
+      return
+    }
+
+    if (!validatePasswordStandard(resetNewPassword)) {
+      setAuthError('Новый пароль должен содержать минимум 8 символов, заглавную букву и цифру.')
+      return
+    }
+
+    if (resetNewPassword !== resetRepeatPassword) {
+      setAuthError('Введённые пароли не совпадают.')
+      return
+    }
+
+    setResetLoading(true)
+    try {
+      const res = await apiResetPassword({
+        email: resetEmail.trim(),
+        code: resetCode.trim(),
+        newPassword: resetNewPassword
+      })
+
+      if (res.user) {
+        setCurrentUser(res.user)
+        setUsername(res.user.name)
+        setEditName(res.user.name)
+        setEditBikeModel(res.user.bikeModel || '')
+        localStorage.setItem('veloquest_user', JSON.stringify(res.user))
+        setAuthSuccess('Пароль успешно обновлён! Вы вошли в защищённый аккаунт. 🎉')
+        setAuthMode('login')
+        setResetStep(1)
+        setResetNewPassword('')
+        setResetRepeatPassword('')
+        setResetCode('')
+      }
+    } catch (err) {
+      setAuthError(err.message || 'Ошибка сброса пароля')
+    } finally {
+      setResetLoading(false)
     }
   }
 
@@ -3514,8 +3680,8 @@ function App() {
                       </div>
                     )}
 
-                    {authMode === 'register' ? (
-                      /* Форма регистрации */
+                    {authMode === 'register' && (
+                      /* Форма регистрации с проверкой стандартов пароля */
                       <form className="auth-form" onSubmit={handleRegister}>
                         <div className="form-group">
                           <label className="form-label">
@@ -3533,27 +3699,30 @@ function App() {
 
                         <div className="form-group">
                           <label className="form-label">
-                            <Mail size={13} /> Электронная почта (Email) *
+                            <Mail size={13} /> Электронная почта (Gmail / Email) *
                           </label>
                           <input
                             type="email"
                             className="form-input"
-                            placeholder="bikeman@example.com"
+                            placeholder="bikeman@gmail.com"
                             value={regEmail}
                             onChange={e => setRegEmail(e.target.value)}
                             required
                           />
+                          <small className="form-field-hint">
+                            На эту почту придёт 6-значный код подтверждения
+                          </small>
                         </div>
 
                         <div className="form-group">
                           <label className="form-label">
-                            <Lock size={13} /> Пароль *
+                            <Lock size={13} /> Пароль (стандарт безопасности) *
                           </label>
                           <div className="password-input-wrapper">
                             <input
                               type={showPassword ? 'text' : 'password'}
                               className="form-input password-input"
-                              placeholder="Минимум 4 символа"
+                              placeholder="Минимум 8 символов, заглавная, цифра"
                               value={regPassword}
                               onChange={e => setRegPassword(e.target.value)}
                               required
@@ -3567,6 +3736,8 @@ function App() {
                               {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
                             </button>
                           </div>
+                          {/* Интерактивный чек-лист требований к паролю */}
+                          <PasswordChecklist password={regPassword} />
                         </div>
 
                         <div className="form-group">
@@ -3591,8 +3762,13 @@ function App() {
                           </div>
                         </div>
 
-                        <button type="submit" className="green-button auth-submit-btn">
-                          <UserPlus size={15} /> Зарегистрироваться в VeloQuest
+                        <button
+                          type="submit"
+                          className="green-button auth-submit-btn"
+                          disabled={verifyLoading}
+                        >
+                          {verifyLoading ? <Loader2 size={16} className="spin-icon" /> : <ShieldCheck size={16} />}
+                          <span>Продолжить (отправить код на почту)</span>
                         </button>
 
                         <p className="auth-switch-note">
@@ -3610,7 +3786,9 @@ function App() {
                           </button>
                         </p>
                       </form>
-                    ) : (
+                    )}
+
+                    {authMode === 'login' && (
                       /* Форма входа */
                       <form className="auth-form" onSubmit={handleLogin}>
                         <div className="form-group">
@@ -3628,9 +3806,24 @@ function App() {
                         </div>
 
                         <div className="form-group">
-                          <label className="form-label">
-                            <Lock size={13} /> Пароль
-                          </label>
+                          <div className="label-with-action-row">
+                            <label className="form-label">
+                              <Lock size={13} /> Пароль
+                            </label>
+                            <button
+                              type="button"
+                              className="forgot-password-link"
+                              onClick={() => {
+                                setAuthMode('forgot')
+                                setResetStep(1)
+                                setResetEmail(regEmail)
+                                setAuthError('')
+                                setAuthSuccess('')
+                              }}
+                            >
+                              Забыли пароль?
+                            </button>
+                          </div>
                           <div className="password-input-wrapper">
                             <input
                               type={showPassword ? 'text' : 'password'}
@@ -3670,6 +3863,168 @@ function App() {
                           </button>
                         </p>
                       </form>
+                    )}
+
+                    {authMode === 'forgot' && (
+                      /* Форма восстановления пароля через Gmail-код */
+                      <div className="forgot-password-container">
+                        <div className="forgot-header-badge">
+                          <Mail size={22} color="#06b6d4" />
+                          <div>
+                            <h3 className="forgot-title">Восстановление пароля</h3>
+                            <p className="forgot-subtitle">
+                              {resetStep === 1
+                                ? 'Введите email, чтобы получить 6-значный проверочный код'
+                                : `Код отправлен на ${resetEmail}. Введите его и задайте новый пароль.`}
+                            </p>
+                          </div>
+                        </div>
+
+                        {resetStep === 1 ? (
+                          <form className="auth-form" onSubmit={handleSendResetCode}>
+                            <div className="form-group">
+                              <label className="form-label">
+                                <Mail size={13} /> Email аккаунта
+                              </label>
+                              <input
+                                type="email"
+                                className="form-input"
+                                placeholder="name@gmail.com"
+                                value={resetEmail}
+                                onChange={e => setResetEmail(e.target.value)}
+                                autoFocus
+                                required
+                              />
+                            </div>
+
+                            <button
+                              type="submit"
+                              className="green-button auth-submit-btn"
+                              disabled={resetLoading}
+                            >
+                              {resetLoading ? <Loader2 size={16} className="spin-icon" /> : <Send size={15} />}
+                              <span>Получить проверочный код</span>
+                            </button>
+
+                            <p className="auth-switch-note">
+                              Вспомнили пароль?{' '}
+                              <button
+                                type="button"
+                                className="text-link-btn"
+                                onClick={() => {
+                                  setAuthMode('login')
+                                  setAuthError('')
+                                  setAuthSuccess('')
+                                }}
+                              >
+                                Вернуться ко входу
+                              </button>
+                            </p>
+                          </form>
+                        ) : (
+                          <form className="auth-form" onSubmit={handleConfirmPasswordReset}>
+                            {resetDemoCode && (
+                              <div className="gmail-demo-banner">
+                                <div className="gmail-demo-header">
+                                  <Mail size={14} />
+                                  <span>Письмо Gmail (симуляция входящего)</span>
+                                </div>
+                                <div className="gmail-demo-code-row">
+                                  <span className="gmail-code-label">Код сброса пароля:</span>
+                                  <span className="gmail-code-val">{resetDemoCode}</span>
+                                </div>
+                              </div>
+                            )}
+
+                            <div className="form-group">
+                              <label className="form-label">
+                                🔢 6-значный проверочный код из письма *
+                              </label>
+                              <input
+                                type="text"
+                                maxLength={6}
+                                inputMode="numeric"
+                                className="form-input verify-digits-input"
+                                placeholder="000000"
+                                value={resetCode}
+                                onChange={e => setResetCode(e.target.value.replace(/\D/g, ''))}
+                                autoFocus
+                                required
+                              />
+                            </div>
+
+                            <div className="form-group">
+                              <label className="form-label">
+                                <Lock size={13} /> Новый пароль *
+                              </label>
+                              <div className="password-input-wrapper">
+                                <input
+                                  type={showResetPassword ? 'text' : 'password'}
+                                  className="form-input password-input"
+                                  placeholder="Минимум 8 символов, заглавная, цифра"
+                                  value={resetNewPassword}
+                                  onChange={e => setResetNewPassword(e.target.value)}
+                                  required
+                                />
+                                <button
+                                  type="button"
+                                  className="password-toggle-btn"
+                                  onClick={() => setShowResetPassword(prev => !prev)}
+                                  title={showResetPassword ? 'Скрыть пароль' : 'Показать пароль'}
+                                >
+                                  {showResetPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                                </button>
+                              </div>
+                              <PasswordChecklist password={resetNewPassword} />
+                            </div>
+
+                            <div className="form-group">
+                              <label className="form-label">
+                                <Lock size={13} /> Повторите новый пароль *
+                              </label>
+                              <input
+                                type={showResetPassword ? 'text' : 'password'}
+                                className="form-input"
+                                placeholder="Повторите новый пароль"
+                                value={resetRepeatPassword}
+                                onChange={e => setResetRepeatPassword(e.target.value)}
+                                required
+                              />
+                            </div>
+
+                            <button
+                              type="submit"
+                              className="green-button auth-submit-btn"
+                              disabled={resetLoading}
+                            >
+                              {resetLoading ? <Loader2 size={16} className="spin-icon" /> : <CheckCircle2 size={16} />}
+                              <span>Сменить пароль и войти</span>
+                            </button>
+
+                            <div className="auth-extra-links">
+                              <button
+                                type="button"
+                                className="text-link-btn"
+                                onClick={() => handleSendResetCode()}
+                              >
+                                Отправить код повторно
+                              </button>
+                              <span className="dot-divider">·</span>
+                              <button
+                                type="button"
+                                className="text-link-btn"
+                                onClick={() => {
+                                  setAuthMode('login')
+                                  setResetStep(1)
+                                  setAuthError('')
+                                }}
+                              >
+                                Отмена
+                              </button>
+                            </div>
+                          </form>
+                        )}
+                      </div>
                     )}
                   </div>
                 </div>
@@ -3968,6 +4323,92 @@ function App() {
               </div>
             </div>
           ) : null}
+        </div>
+      )}
+
+      {/* Модальное окно двухэтапной регистрации (подтверждение email) */}
+      {verifyModalOpen && (
+        <div className="verify-modal-backdrop" onClick={() => setVerifyModalOpen(false)}>
+          <div className="verify-modal-card" onClick={e => e.stopPropagation()}>
+            <div className="verify-modal-badge">
+              <Mail size={36} color="#06b6d4" />
+            </div>
+            <h3>Двухэтапная регистрация</h3>
+            <p className="verify-modal-desc">
+              Для защиты вашего профиля и возможности восстановления мы отправили 6-значный проверочный код на почту:
+              <br />
+              <strong>{regEmail}</strong>
+            </p>
+
+            {verifyDemoCode && (
+              <div className="gmail-demo-banner">
+                <div className="gmail-demo-header">
+                  <Mail size={13} />
+                  <span>Входящее Gmail (симуляция)</span>
+                </div>
+                <div className="gmail-demo-code-row">
+                  <span className="gmail-code-label">Код подтверждения:</span>
+                  <span className="gmail-code-val">{verifyDemoCode}</span>
+                </div>
+              </div>
+            )}
+
+            {authError && (
+              <div className="auth-alert error">
+                <AlertTriangle size={15} />
+                <span>{authError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleConfirmRegistration} className="verify-modal-form">
+              <div className="form-group" style={{ marginBottom: '14px' }}>
+                <label className="form-label" style={{ textAlign: 'center', display: 'block' }}>
+                  Введите 6 цифр из письма:
+                </label>
+                <input
+                  type="text"
+                  maxLength={6}
+                  inputMode="numeric"
+                  className="form-input verify-digits-input"
+                  placeholder="______"
+                  value={verifyCode}
+                  onChange={e => setVerifyCode(e.target.value.replace(/\D/g, ''))}
+                  autoFocus
+                  required
+                />
+              </div>
+
+              <div className="verify-modal-actions">
+                <button
+                  type="submit"
+                  className="green-button"
+                  style={{ width: '100%', justifyContent: 'center', padding: '12px', fontSize: '14.5px', fontWeight: 800 }}
+                  disabled={verifyLoading || verifyCode.length < 6}
+                >
+                  {verifyLoading ? <Loader2 size={16} className="spin-icon" /> : <ShieldCheck size={16} />}
+                  <span>Подтвердить и завершить</span>
+                </button>
+
+                <div className="verify-footer-links">
+                  <button
+                    type="button"
+                    className="text-link-btn"
+                    onClick={() => handleRegister()}
+                  >
+                    Отправить код ещё раз
+                  </button>
+                  <span className="dot-divider">·</span>
+                  <button
+                    type="button"
+                    className="text-link-btn text-muted"
+                    onClick={() => setVerifyModalOpen(false)}
+                  >
+                    Отмена
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 

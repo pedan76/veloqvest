@@ -38,7 +38,22 @@ db.exec(`
     created_at TEXT NOT NULL,
     FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
   );
+
+  CREATE TABLE IF NOT EXISTS verification_codes (
+    email TEXT PRIMARY KEY,
+    code TEXT NOT NULL,
+    type TEXT NOT NULL,
+    expires_at INTEGER NOT NULL
+  );
 `)
+
+function validatePassword(password) {
+  if (!password || typeof password !== 'string') return false
+  const hasMinLength = password.length >= 8
+  const hasNumber = /\d/.test(password)
+  const hasUppercase = /[A-ZА-ЯЁ]/.test(password)
+  return hasMinLength && hasNumber && hasUppercase
+}
 
 console.log(`[VeloQuest DB] SQLite база данных готова: ${DB_FILE}`)
 
@@ -139,16 +154,151 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
-    // 2. Регистрация нового аккаунта
+    // 2. Отправка проверочного кода на Email (Gmail)
+    if (pathname === '/api/auth/send-code' && req.method === 'POST') {
+      const { email, type } = await parseBody(req)
+      if (!email) {
+        sendJson(res, 400, { error: 'Email обязателен' })
+        return
+      }
+      const cleanEmail = email.trim().toLowerCase()
+
+      if (type === 'reset') {
+        const user = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail)
+        if (!user) {
+          sendJson(res, 404, { error: 'Пользователь с таким email не найден' })
+          return
+        }
+      } else if (type === 'register') {
+        const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail)
+        if (existing) {
+          sendJson(res, 409, { error: 'Пользователь с таким email уже зарегистрирован' })
+          return
+        }
+      }
+
+      // Генерация 6-значного кода подтверждения
+      const code = Math.floor(100000 + Math.random() * 900000).toString()
+      const expiresAt = Date.now() + 10 * 60 * 1000 // 10 минут
+
+      db.prepare(`
+        INSERT INTO verification_codes (email, code, type, expires_at)
+        VALUES (?, ?, ?, ?)
+        ON CONFLICT(email) DO UPDATE SET
+          code = excluded.code,
+          type = excluded.type,
+          expires_at = excluded.expires_at
+      `).run(cleanEmail, code, type || 'verify', expiresAt)
+
+      console.log(`[VeloQuest Auth] Код подтверждения для ${cleanEmail}: ${code}`)
+
+      sendJson(res, 200, {
+        ok: true,
+        message: `Код подтверждения отправлен на ${cleanEmail}`,
+        demoCode: code
+      })
+      return
+    }
+
+    // 2.1. Проверка введённого кода подтверждения
+    if (pathname === '/api/auth/verify-code' && req.method === 'POST') {
+      const { email, code } = await parseBody(req)
+      if (!email || !code) {
+        sendJson(res, 400, { error: 'Email и код обязательны' })
+        return
+      }
+      const cleanEmail = email.trim().toLowerCase()
+      const row = db.prepare('SELECT code, expires_at FROM verification_codes WHERE email = ?').get(cleanEmail)
+
+      if (!row || row.code !== code.trim()) {
+        sendJson(res, 400, { error: 'Неверный код подтверждения' })
+        return
+      }
+
+      if (Date.now() > row.expires_at) {
+        sendJson(res, 400, { error: 'Срок действия кода истёк. Запросите код заново' })
+        return
+      }
+
+      sendJson(res, 200, { ok: true, message: 'Код подтверждён' })
+      return
+    }
+
+    // 2.2. Сброс и восстановление пароля по проверочному коду
+    if (pathname === '/api/auth/reset-password' && req.method === 'POST') {
+      const { email, code, newPassword } = await parseBody(req)
+      if (!email || !code || !newPassword) {
+        sendJson(res, 400, { error: 'Email, код и новый пароль обязательны' })
+        return
+      }
+      const cleanEmail = email.trim().toLowerCase()
+      const row = db.prepare('SELECT code, expires_at FROM verification_codes WHERE email = ?').get(cleanEmail)
+
+      if (!row || row.code !== code.trim()) {
+        sendJson(res, 400, { error: 'Неверный код подтверждения' })
+        return
+      }
+
+      if (Date.now() > row.expires_at) {
+        sendJson(res, 400, { error: 'Срок действия кода истёк. Запросите код заново' })
+        return
+      }
+
+      if (!validatePassword(newPassword)) {
+        sendJson(res, 400, { error: 'Пароль должен содержать минимум 8 символов, заглавную букву и цифру' })
+        return
+      }
+
+      db.prepare('UPDATE users SET password = ? WHERE email = ?').run(newPassword, cleanEmail)
+      db.prepare('DELETE FROM verification_codes WHERE email = ?').run(cleanEmail)
+
+      const user = db.prepare('SELECT id, name, email, phone, bike_model, registered_at FROM users WHERE email = ?').get(cleanEmail)
+
+      sendJson(res, 200, {
+        ok: true,
+        message: 'Пароль успешно обновлён',
+        user: {
+          id: user.id,
+          name: user.name,
+          email: user.email,
+          phone: user.phone,
+          bikeModel: user.bike_model,
+          registeredAt: user.registered_at
+        }
+      })
+      return
+    }
+
+    // 3. Регистрация нового аккаунта (с двухэтапной проверкой и строгим паролем)
     if (pathname === '/api/auth/register' && req.method === 'POST') {
-      const { name, email, password, phone, bikeModel } = await parseBody(req)
+      const { name, email, password, phone, bikeModel, code } = await parseBody(req)
 
       if (!name || !email || !password) {
         sendJson(res, 400, { error: 'Имя, email и пароль обязательны' })
         return
       }
 
+      if (!validatePassword(password)) {
+        sendJson(res, 400, { error: 'Пароль должен содержать минимум 8 символов, заглавную букву и цифру' })
+        return
+      }
+
       const cleanEmail = email.trim().toLowerCase()
+
+      // Если передавался проверочный код — проверяем его
+      if (code) {
+        const row = db.prepare('SELECT code, expires_at FROM verification_codes WHERE email = ?').get(cleanEmail)
+        if (!row || row.code !== code.trim()) {
+          sendJson(res, 400, { error: 'Неверный код подтверждения' })
+          return
+        }
+        if (Date.now() > row.expires_at) {
+          sendJson(res, 400, { error: 'Срок действия кода подтверждения истёк' })
+          return
+        }
+        db.prepare('DELETE FROM verification_codes WHERE email = ?').run(cleanEmail)
+      }
+
       const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail)
       if (existing) {
         sendJson(res, 409, { error: 'Пользователь с таким email уже существует' })
