@@ -2384,14 +2384,9 @@ function App() {
     setVerifyLoading(true)
     try {
       const res = await apiSendCode({ email: regEmail.trim(), type: 'register', name: cleanNick })
-      if (res.fallbackCode) {
-        setVerifyCode(res.fallbackCode)
-        setAuthSuccess(`Код подтверждения: ${res.fallbackCode}`)
-      } else {
-        setVerifyCode('')
-        setAuthSuccess(res.message || `Письмо с проверочным кодом отправлено на ${regEmail.trim()}`)
-      }
+      setVerifyCode('')
       setVerifyModalOpen(true)
+      setAuthSuccess(res.message || `Письмо с проверочным кодом отправлено на ${regEmail.trim()}`)
     } catch (apiErr) {
       setAuthError(apiErr.message || 'Ошибка отправки проверочного кода')
     } finally {
@@ -2453,14 +2448,9 @@ function App() {
     setResetLoading(true)
     try {
       const res = await apiSendCode({ email: resetEmail.trim(), type: 'reset' })
-      if (res.fallbackCode) {
-        setResetCode(res.fallbackCode)
-        setAuthSuccess(`Код для сброса пароля: ${res.fallbackCode}`)
-      } else {
-        setResetCode('')
-        setAuthSuccess(res.message || `Код подтверждения отправлен на ${resetEmail.trim()}!`)
-      }
+      setResetCode('')
       setResetStep(2)
+      setAuthSuccess(res.message || `Код подтверждения отправлен на ${resetEmail.trim()}!`)
     } catch (err) {
       setAuthError(err.message || 'Пользователь с таким email не найден')
     } finally {
@@ -4975,12 +4965,9 @@ function App() {
             <div className="email-sent-badge">
               <Mail size={16} color="#0284c7" />
               <div style={{ textAlign: 'left' }}>
-                <strong>{verifyCode ? 'Код подтверждения готов' : 'Письмо отправлено на Gmail'}</strong>
+                <strong>Письмо отправлено на Gmail</strong>
                 <small style={{ display: 'block', color: '#64748b', marginTop: '2px' }}>
-                  {verifyCode
-                    ? <>Ваш код: <strong>{verifyCode}</strong> (уже введён в поле ниже, нажмите зелёную кнопку для входа)</>
-                    : <>Откройте почту <strong>{regEmail}</strong> (проверьте также папку «Спам»), скопируйте 6-значный код и введите его ниже.</>
-                  }
+                  Откройте почту <strong>{regEmail}</strong> (проверьте также папку «Спам»), скопируйте 6-значный код и введите его ниже.
                 </small>
               </div>
             </div>

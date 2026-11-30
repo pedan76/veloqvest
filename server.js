@@ -305,11 +305,8 @@ const server = http.createServer(async (req, res) => {
       const mailResult = await sendVerificationEmail({ to: cleanEmail, code, type })
 
       if (!mailResult.sent) {
-        console.warn(`[VeloQuest Mailer Fallback] Сервер почты не ответил: ${mailResult.error}. Код для ${cleanEmail}: ${code}`)
-        sendJson(res, 200, {
-          ok: true,
-          fallbackCode: code,
-          message: `Сервер почты настраивается. Ваш проверочный код: ${code}`
+        sendJson(res, 500, {
+          error: mailResult.error || 'Не удалось отправить письмо с проверочным кодом на указанную почту'
         })
         return
       }
