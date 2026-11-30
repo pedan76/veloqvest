@@ -1,5 +1,5 @@
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import {
   MapContainer,
   TileLayer,
@@ -114,6 +114,30 @@ import {
 } from './api'
 
 const BISHKEK = [42.8746, 74.5698]
+
+// Популярные маршруты для первой страницы
+const POPULAR_ROUTES = [
+  {
+    id: 'flagpole_mountain',
+    title: 'Горный флагшток (Боз-Болток)',
+    badge: 'Горы · Подъём ~400 м',
+    description: 'Культовый горный заезд от вашего местоположения к гигантскому Государственному Флагштоку на горе Боз-Болток (высота 1200 м). Лучшая панорама на весь Бишкек!',
+    coords: [42.7483, 74.5950],
+    diff: 'Сложный',
+    elevationGain: '+410 м',
+    theme: 'mountain'
+  },
+  {
+    id: 'bishkek_arena',
+    title: 'Bishkek Arena (Стадион 55 000 мест)',
+    badge: 'Спорт · 55k зрителей · с. Орок',
+    description: 'Маршрут от вашего местоположения к новому главному стадиону страны через велосипедную инфраструктуру Южной магистрали.',
+    coords: [42.8120, 74.5120],
+    diff: 'Средний',
+    elevationGain: '+85 м',
+    theme: 'stadium'
+  }
+]
 
 const places = [
   // ── ПАРКИ И ЗЕЛЁНЫЕ ЗОНЫ (park) ──────────────────────────
@@ -1476,6 +1500,33 @@ function App() {
 
   const [savedRoutes, setSavedRoutes] = useState([])
   const [isRouteSaved, setIsRouteSaved] = useState(false)
+
+  // Статистика зарегистрированного пользователя из базы данных SQLite
+  // В официальную статистику засчитываются только поездки от 2.0 км (защита от накрутки)
+  const userStats = useMemo(() => {
+    const validRides = (savedRoutes || []).filter(r => (Number(r.distance) || 0) >= 2.0)
+    const totalKm = validRides.reduce((sum, r) => sum + (Number(r.distance) || 0), 0)
+    const ridesCount = validRides.length
+    const totalMinutes = validRides.reduce((sum, r) => sum + (Number(r.time) || 0), 0)
+
+    let hoursDisplay = '0'
+    if (totalMinutes > 0) {
+      if (totalMinutes < 60) {
+        hoursDisplay = `${(totalMinutes / 60).toFixed(1)} ч`
+      } else {
+        const h = Math.floor(totalMinutes / 60)
+        const m = totalMinutes % 60
+        hoursDisplay = m > 0 ? `${h} ч ${m} м` : `${h} ч`
+      }
+    }
+
+    return {
+      totalKm,
+      ridesCount,
+      totalMinutes,
+      hoursDisplay
+    }
+  }, [savedRoutes])
   const [filters, setFilters] = useState({
     park: true,
     place: true,
@@ -1929,6 +1980,42 @@ function App() {
     setIsSelectingThirdPoint(false)
     setRouteCoordinates([])
     setRouteSteps([])
+  }
+
+  // Построение популярного маршрута от местоположения пользователя
+  async function handleSelectPopularRoute(destinationCoords, destinationName) {
+    let start = currentLocation
+
+    if (!start) {
+      if ('geolocation' in navigator) {
+        setLocating(true)
+        try {
+          const pos = await new Promise((resolve, reject) => {
+            navigator.geolocation.getCurrentPosition(resolve, reject, {
+              enableHighAccuracy: true,
+              timeout: 6000
+            })
+          })
+          start = [pos.coords.latitude, pos.coords.longitude]
+          setCurrentLocation(start)
+        } catch {
+          start = BISHKEK
+        } finally {
+          setLocating(false)
+        }
+      } else {
+        start = BISHKEK
+      }
+    }
+
+    setStartPoint(start)
+    setPendingSecondPoint(null)
+    setMidPoint(null)
+    setFinishPoint(destinationCoords)
+    setIsSelectingThirdPoint(false)
+
+    // Плавный скролл к началу карты
+    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   function clearRoute() {
@@ -3190,6 +3277,120 @@ function App() {
                 </div>
               </div>
 
+              {/* ── СЕКЦИЯ: ПОПУЛЯРНЫЕ МАРШРУТЫ ── */}
+              <section className="home-popular-routes-section">
+                <div className="home-section-header">
+                  <div className="home-section-title-wrap">
+                    <span className="home-section-emoji">🔥</span>
+                    <h2>Популярные маршруты</h2>
+                  </div>
+                  <span className="home-section-hint">Маршрут строится прямо от вашего местоположения</span>
+                </div>
+
+                <div className="popular-routes-grid">
+                  {POPULAR_ROUTES.map(route => {
+                    const isMountain = route.theme === 'mountain'
+                    return (
+                      <div key={route.id} className={`popular-route-card ${route.theme}`}>
+                        <div className="popular-card-banner">
+                          <div className="popular-card-icon-bubble">
+                            {isMountain ? <Mountain size={28} /> : <Award size={28} />}
+                          </div>
+                          <div className="popular-card-badges">
+                            <span className="badge-diff">{route.diff}</span>
+                            <span className="badge-elev">{route.elevationGain}</span>
+                          </div>
+                        </div>
+
+                        <div className="popular-card-body">
+                          <h3 className="popular-card-title">{route.title}</h3>
+                          <span className="popular-card-tag">{route.badge}</span>
+                          <p className="popular-card-desc">{route.description}</p>
+
+                          <button
+                            type="button"
+                            className="popular-card-btn"
+                            onClick={() => handleSelectPopularRoute(route.coords, route.title)}
+                          >
+                            <Navigation size={15} />
+                            <span>Поехать от меня</span>
+                          </button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </section>
+
+              {/* ── СЕКЦИЯ: ТВОЯ СТАТИСТИКА ── */}
+              <section className="home-user-stats-section">
+                <div className="home-section-header">
+                  <div className="home-section-title-wrap">
+                    <span className="home-section-emoji">🚴</span>
+                    <h2>Твоя статистика</h2>
+                  </div>
+                  {currentUser ? (
+                    <div className="stats-user-badge" title="Данные синхронизированы с SQLite базой">
+                      <Database size={13} color="#00e676" />
+                      <span>{currentUser.name} (SQLite база)</span>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="stats-auth-prompt-btn"
+                      onClick={() => setActiveTab('Профиль')}
+                    >
+                      <LogIn size={13} />
+                      <span>Войти для сохранения</span>
+                    </button>
+                  )}
+                </div>
+
+                <div className="user-stats-cards-grid">
+                  <div className="user-stat-card">
+                    <div className="stat-card-icon-wrap dist">
+                      <Route size={22} />
+                    </div>
+                    <div className="stat-card-main">
+                      <span className="stat-card-val">{userStats.totalKm.toFixed(1)}</span>
+                      <span className="stat-card-unit">км</span>
+                    </div>
+                    <span className="stat-card-label">Километров</span>
+                    <small className="stat-card-sub">общая дистанция</small>
+                  </div>
+
+                  <div className="user-stat-card">
+                    <div className="stat-card-icon-wrap rides">
+                      <Bike size={22} />
+                    </div>
+                    <div className="stat-card-main">
+                      <span className="stat-card-val">{userStats.ridesCount}</span>
+                      <span className="stat-card-unit">поездок</span>
+                    </div>
+                    <span className="stat-card-label">Поездок</span>
+                    <small className="stat-card-sub">от 2.0 км каждая</small>
+                  </div>
+
+                  <div className="user-stat-card">
+                    <div className="stat-card-icon-wrap time">
+                      <Clock size={22} />
+                    </div>
+                    <div className="stat-card-main">
+                      <span className="stat-card-val">{userStats.hoursDisplay}</span>
+                    </div>
+                    <span className="stat-card-label">Часов в пути</span>
+                    <small className="stat-card-sub">время катания</small>
+                  </div>
+                </div>
+
+                <div className="stats-anti-cheat-banner">
+                  <ShieldCheck size={16} color="#00e676" />
+                  <p>
+                    <strong>Честный учёт:</strong> в официальную статистику засчитываются только заезды <strong>от 2.0 км</strong> (защита от накрутки). Все поездки сохраняются в базе данных SQLite на вашем аккаунте.
+                  </p>
+                </div>
+              </section>
+
               {/* Модальное окно фильтров и слоёв карты */}
               {showFiltersModal && (
                 <div className="filters-modal-overlay" onClick={() => setShowFiltersModal(false)}>
@@ -4422,6 +4623,18 @@ function App() {
             </div>
             <h3>🎉 Поездка завершена и сохранена!</h3>
             <p className="ride-saved-subtitle">Маршрут поездки сохранён в базу данных.</p>
+
+            {rideSavedModal.distance >= 2.0 ? (
+              <div className="ride-qualify-pill success">
+                <ShieldCheck size={16} color="#00e676" />
+                <span>Заезд засчитан в общую статистику (+{rideSavedModal.distance} км)</span>
+              </div>
+            ) : (
+              <div className="ride-qualify-pill warning">
+                <AlertTriangle size={16} color="#f59e0b" />
+                <span>Дистанция {rideSavedModal.distance} км &lt; 2 км: сохранена в историю, но не идёт в официальную статистику (защита от накрутки).</span>
+              </div>
+            )}
 
             <div className="ride-saved-metrics-row">
               <div className="saved-metric-cell">
