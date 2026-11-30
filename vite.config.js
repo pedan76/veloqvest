@@ -22,6 +22,8 @@ db.exec(`
     registered_at TEXT NOT NULL
   );
 
+  CREATE UNIQUE INDEX IF NOT EXISTS idx_users_name_lower ON users(LOWER(name));
+
   CREATE TABLE IF NOT EXISTS routes (
     id TEXT PRIMARY KEY,
     user_id TEXT NOT NULL,
@@ -102,7 +104,7 @@ function veloquestDatabasePlugin() {
 
           // 2. Отправка проверочного кода на Email (Gmail)
           if (pathname === '/api/auth/send-code' && req.method === 'POST') {
-            const { email, type } = await parseJsonBody(req)
+            const { email, type, name } = await parseJsonBody(req)
             if (!email) {
               return sendJson(res, 400, { error: 'Email обязателен' })
             }
@@ -114,6 +116,14 @@ function veloquestDatabasePlugin() {
                 return sendJson(res, 404, { error: 'Пользователь с таким email не найден' })
               }
             } else if (type === 'register') {
+              if (name && name.trim()) {
+                const cleanName = name.trim()
+                const existingName = db.prepare('SELECT id FROM users WHERE LOWER(name) = LOWER(?)').get(cleanName)
+                if (existingName) {
+                  return sendJson(res, 409, { error: `Никнейм «${cleanName}» уже занят. Пожалуйста, выберите другой никнейм.` })
+                }
+              }
+
               const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail)
               if (existing) {
                 return sendJson(res, 409, { error: 'Пользователь с таким email уже зарегистрирован' })
@@ -231,6 +241,12 @@ function veloquestDatabasePlugin() {
               db.prepare('DELETE FROM verification_codes WHERE email = ?').run(cleanEmail)
             }
 
+            const cleanName = name.trim()
+            const existingName = db.prepare('SELECT id FROM users WHERE LOWER(name) = LOWER(?)').get(cleanName)
+            if (existingName) {
+              return sendJson(res, 409, { error: `Никнейм «${cleanName}» уже занят. Пожалуйста, выберите другой никнейм.` })
+            }
+
             const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail)
             if (existing) {
               return sendJson(res, 409, { error: 'Пользователь с таким email уже зарегистрирован' })
@@ -294,13 +310,21 @@ function veloquestDatabasePlugin() {
               return sendJson(res, 400, { error: 'userId обязателен' })
             }
 
+            if (name && name.trim()) {
+              const cleanName = name.trim()
+              const existingName = db.prepare('SELECT id FROM users WHERE LOWER(name) = LOWER(?) AND id != ?').get(cleanName, userId)
+              if (existingName) {
+                return sendJson(res, 409, { error: `Никнейм «${cleanName}» уже занят другим велосипедистом. Пожалуйста, выберите другой.` })
+              }
+            }
+
             db.prepare(`
               UPDATE users
               SET name = COALESCE(?, name),
                   bike_model = COALESCE(?, bike_model),
                   phone = COALESCE(?, phone)
               WHERE id = ?
-            `).run(name || null, bikeModel || null, phone || null, userId)
+            `).run(name ? name.trim() : null, bikeModel ? bikeModel.trim() : null, phone ? phone.trim() : null, userId)
 
             const updated = db.prepare('SELECT id, name, email, phone, bike_model, registered_at FROM users WHERE id = ?').get(userId)
             return sendJson(res, 200, {

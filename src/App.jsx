@@ -1536,6 +1536,7 @@ function App() {
   const [editName, setEditName] = useState('Велосипедист')
   const [editBikeModel, setEditBikeModel] = useState('')
   const [profileSavedMsg, setProfileSavedMsg] = useState('')
+  const [profileError, setProfileError] = useState('')
 
   // Загрузка маршрутов текущего аккаунта из базы данных SQLite
   useEffect(() => {
@@ -2081,6 +2082,8 @@ function App() {
 
   async function saveUsername() {
     if (!editName.trim()) return
+    setProfileError('')
+    setProfileSavedMsg('')
 
     if (currentUser && currentUser.id) {
       try {
@@ -2100,7 +2103,8 @@ function App() {
           return
         }
       } catch (e) {
-        console.warn('Ошибка обновления в SQLite, сохраняем локально:', e.message)
+        setProfileError(e.message || 'Ошибка обновления профиля')
+        return
       }
     }
 
@@ -2139,7 +2143,7 @@ function App() {
 
     setVerifyLoading(true)
     try {
-      const res = await apiSendCode({ email: regEmail.trim(), type: 'register' })
+      const res = await apiSendCode({ email: regEmail.trim(), type: 'register', name: regName.trim() })
       setVerifyDemoCode(res.demoCode || '')
       setVerifyCode('')
       setVerifyModalOpen(true)
@@ -3597,6 +3601,13 @@ function App() {
                       <div className="auth-alert success">
                         <CheckCircle2 size={15} />
                         <span>{profileSavedMsg}</span>
+                      </div>
+                    )}
+
+                    {profileError && (
+                      <div className="auth-alert error">
+                        <AlertTriangle size={15} />
+                        <span>{profileError}</span>
                       </div>
                     )}
 

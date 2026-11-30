@@ -12,11 +12,11 @@ export async function checkDbStatus() {
   }
 }
 
-export async function apiSendCode({ email, type }) {
+export async function apiSendCode({ email, type, name }) {
   const res = await fetch(`${API_BASE}/auth/send-code`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, type })
+    body: JSON.stringify({ email, type, name })
   })
   const data = await res.json()
   if (!res.ok) {
