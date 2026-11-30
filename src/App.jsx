@@ -580,14 +580,14 @@ function MapClick({ onPick }) {
   return null
 }
 
-function MapCenter({ position }) {
+function MapCenter({ position, trigger }) {
   const map = useMap()
 
   useEffect(() => {
     if (position) {
-      map.flyTo(position, 16, { duration: 1.5 })
+      map.flyTo(position, 17, { duration: 1.2 })
     }
-  }, [position, map])
+  }, [position, trigger, map])
 
   return null
 }
@@ -1390,6 +1390,7 @@ function App() {
   const [currentLocation, setCurrentLocation] = useState(null)
   const [locationError, setLocationError] = useState('')
   const [locating, setLocating] = useState(false)
+  const [centerTrigger, setCenterTrigger] = useState(0)
 
   const [startPoint, setStartPoint] = useState(null)
   const [midPoint, setMidPoint] = useState(null)
@@ -1792,6 +1793,7 @@ function App() {
         ]
 
         setCurrentLocation(coords)
+        setCenterTrigger(prev => prev + 1)
         setLocating(false)
       },
       error => {
@@ -1811,6 +1813,11 @@ function App() {
         maximumAge: 0
       }
     )
+  }
+
+  function handleLocateMe() {
+    setCenterTrigger(prev => prev + 1)
+    locateMe()
   }
 
   function choosePoint(coords) {
@@ -2662,7 +2669,7 @@ function App() {
 
                     <MapClick onPick={choosePoint} />
 
-                    <MapCenter position={currentLocation} />
+                    <MapCenter position={currentLocation} trigger={centerTrigger} />
 
                     {places
                       .filter(place => filters[place.type])
@@ -2976,6 +2983,32 @@ function App() {
                           <span className="legend-color-dot flat" /> ➡️ Равнина
                         </span>
                       </div>
+                    </div>
+                  )}
+
+                  {/* Плавающая кнопка геолокации "Найти меня" со стрелкой как в картах */}
+                  <button
+                    type="button"
+                    className={`map-locate-fab ${locating ? 'locating' : ''} ${currentLocation ? 'located' : ''}`}
+                    onClick={handleLocateMe}
+                    title="Найти меня (моё точное местоположение)"
+                    aria-label="Найти моё местоположение"
+                  >
+                    {locating ? (
+                      <Loader2 size={22} className="spin-icon" />
+                    ) : (
+                      <Navigation size={22} className="locate-arrow-icon" />
+                    )}
+                  </button>
+
+                  {/* Ошибка геолокации (если доступ запрещен) */}
+                  {locationError && (
+                    <div className="map-locate-error-banner">
+                      <AlertTriangle size={14} />
+                      <span>{locationError}</span>
+                      <button type="button" onClick={() => setLocationError('')} aria-label="Закрыть">
+                        <X size={13} />
+                      </button>
                     </div>
                   )}
                 </div>
@@ -3653,7 +3686,7 @@ function App() {
                 attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
                 url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
               />
-              <MapCenter position={currentLocation} />
+              <MapCenter position={currentLocation} trigger={centerTrigger} />
 
               {/* Сеть официальных велодорожек Бишкека (зелёные) */}
               {BIKE_LANES.map(lane => (
@@ -3762,6 +3795,21 @@ function App() {
                 </Marker>
               )}
             </MapContainer>
+
+            {/* Плавающая кнопка центрирования на мне в спидометре */}
+            <button
+              type="button"
+              className={`cockpit-locate-fab ${locating ? 'locating' : ''} ${currentLocation ? 'located' : ''}`}
+              onClick={handleLocateMe}
+              title="Найти меня (центрировать карту)"
+              aria-label="Найти моё местоположение"
+            >
+              {locating ? (
+                <Loader2 size={22} className="spin-icon" />
+              ) : (
+                <Navigation size={22} className="locate-arrow-icon" />
+              )}
+            </button>
           </div>
 
           {/* Плавающий спидометр и приборная панель сверху */}

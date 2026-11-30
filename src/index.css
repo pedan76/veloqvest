@@ -2776,7 +2776,7 @@ button { cursor: pointer; }
 .route-elev-legend {
   position: absolute;
   bottom: 24px;
-  right: 14px;
+  left: 14px;
   z-index: 500;
   background: rgba(255, 255, 255, 0.95);
   backdrop-filter: blur(8px);
@@ -4181,6 +4181,161 @@ button { cursor: pointer; }
   }
   .speedo-fullscreen-primary-btn {
     padding: 14px 16px;
+  }
+}
+
+/* ── ПЛАВАЮЩАЯ КНОПКА ГЕОЛОКАЦИИ «НАЙТИ МЕНЯ» НА КАРТЕ ── */
+
+.map-locate-fab {
+  position: absolute;
+  bottom: 24px;
+  right: 18px;
+  z-index: 999;
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 1.5px solid rgba(226, 232, 240, 0.95);
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(0, 0, 0, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #1e293b;
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+  outline: none;
+}
+
+.map-locate-fab:hover {
+  transform: translateY(-2px) scale(1.05);
+  box-shadow: 0 8px 24px rgba(2, 132, 199, 0.3);
+  border-color: #38bdf8;
+  color: #0284c7;
+}
+
+.map-locate-fab:active {
+  transform: scale(0.93);
+}
+
+.map-locate-fab.located {
+  color: #0284c7;
+  border-color: #7dd3fc;
+}
+
+.map-locate-fab.located .locate-arrow-icon {
+  fill: #0284c7;
+}
+
+.map-locate-fab.locating {
+  color: #0ea5e9;
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 4px rgba(14, 165, 233, 0.2);
+}
+
+.locate-arrow-icon {
+  transform: rotate(45deg); /* Классическая стрелка компаса/навигации Google/Яндекс Карт */
+  transition: transform 0.2s ease, fill 0.2s ease;
+}
+
+.map-locate-fab:hover .locate-arrow-icon {
+  transform: rotate(45deg) scale(1.1);
+}
+
+.spin-icon {
+  animation: spinLocate 1s linear infinite;
+  color: #0ea5e9;
+}
+
+@keyframes spinLocate {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.map-locate-error-banner {
+  position: absolute;
+  bottom: 82px;
+  right: 18px;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+  padding: 8px 12px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 700;
+  box-shadow: 0 4px 16px rgba(185, 28, 28, 0.18);
+  animation: fadeIn 0.2s ease;
+  max-width: 280px;
+}
+
+.map-locate-error-banner button {
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  color: #991b1b;
+  display: flex;
+  align-items: center;
+  padding: 2px;
+  margin-left: auto;
+  border-radius: 4px;
+}
+
+.map-locate-error-banner button:hover {
+  background: rgba(185, 28, 28, 0.1);
+}
+
+/* Кнопка на карте спидометра (Cockpit) */
+.cockpit-locate-fab {
+  position: absolute;
+  bottom: 110px;
+  right: 20px;
+  z-index: 1000;
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.88);
+  backdrop-filter: blur(8px);
+  border: 1.5px solid rgba(56, 189, 248, 0.45);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #38bdf8;
+  cursor: pointer;
+  transition: all 0.2s ease;
+  outline: none;
+}
+
+.cockpit-locate-fab:hover {
+  transform: translateY(-2px) scale(1.06);
+  border-color: #38bdf8;
+  background: rgba(15, 23, 42, 0.98);
+  box-shadow: 0 8px 26px rgba(56, 189, 248, 0.4);
+}
+
+.cockpit-locate-fab:active {
+  transform: scale(0.93);
+}
+
+.cockpit-locate-fab.located .locate-arrow-icon {
+  fill: #38bdf8;
+}
+
+@media (max-width: 600px) {
+  .map-locate-fab {
+    bottom: 20px;
+    right: 14px;
+    width: 44px;
+    height: 44px;
+  }
+  .cockpit-locate-fab {
+    bottom: 120px;
+    right: 16px;
+    width: 46px;
+    height: 46px;
   }
 }
 
