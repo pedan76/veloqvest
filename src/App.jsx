@@ -4160,8 +4160,8 @@ function App() {
                         <span className="profile-stat-label">Макс. скорость</span>
                       </div>
                       <div className="profile-stat-box">
-                        <span className="profile-stat-num">{posts.filter(p => p.author === currentUser.name).length}</span>
-                        <span className="profile-stat-label">Постов</span>
+                        <span className="profile-stat-num">{friends.length}</span>
+                        <span className="profile-stat-label">Друзей</span>
                       </div>
                     </div>
                   </div>
