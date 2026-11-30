@@ -122,3 +122,63 @@ export async function apiDeleteRoute(routeId) {
   }
   return data
 }
+
+// ── ВЕЛО-МЕССЕНДЖЕР И ДРУЗЬЯ ──
+
+export async function apiGetFriends(userId) {
+  const res = await fetch(`${API_BASE}/friends?userId=${encodeURIComponent(userId)}`)
+  const data = await res.json()
+  if (!res.ok) {
+    throw new Error(data.error || 'Ошибка загрузки друзей')
+  }
+  return data
+}
+
+export async function apiAddFriend(userId, nickname) {
+  const res = await fetch(`${API_BASE}/friends/add`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId, nickname })
+  })
+  const data = await res.json()
+  if (!res.ok) {
+    throw new Error(data.error || 'Ошибка добавления друга')
+  }
+  return data.friend
+}
+
+export async function apiRemoveFriend(userId, friendId) {
+  const res = await fetch(`${API_BASE}/friends/remove`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ userId, friendId })
+  })
+  const data = await res.json()
+  if (!res.ok) {
+    throw new Error(data.error || 'Ошибка удаления друга')
+  }
+  return data
+}
+
+export async function apiGetMessages(userId, friendId) {
+  const res = await fetch(`${API_BASE}/messages?userId=${encodeURIComponent(userId)}&friendId=${encodeURIComponent(friendId)}`)
+  const data = await res.json()
+  if (!res.ok) {
+    throw new Error(data.error || 'Ошибка загрузки сообщений')
+  }
+  return data
+}
+
+export async function apiSendMessage({ senderId, receiverId, text, type = 'text', payload = null }) {
+  const res = await fetch(`${API_BASE}/messages/send`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ senderId, receiverId, text, type, payload })
+  })
+  const data = await res.json()
+  if (!res.ok) {
+    throw new Error(data.error || 'Ошибка отправки сообщения')
+  }
+  return data.message
+}
+

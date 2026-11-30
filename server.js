@@ -59,6 +59,31 @@ db.exec(`
     attempts INTEGER NOT NULL DEFAULT 0,
     last_sent_at INTEGER NOT NULL DEFAULT 0
   );
+
+  CREATE TABLE IF NOT EXISTS friends (
+    id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL,
+    friend_id TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(user_id, friend_id),
+    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY(friend_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+
+  CREATE TABLE IF NOT EXISTS messages (
+    id TEXT PRIMARY KEY,
+    sender_id TEXT NOT NULL,
+    receiver_id TEXT NOT NULL,
+    text TEXT,
+    type TEXT NOT NULL DEFAULT 'text',
+    payload TEXT,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY(sender_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY(receiver_id) REFERENCES users(id) ON DELETE CASCADE
+  );
+
+  CREATE INDEX IF NOT EXISTS idx_friends_user ON friends(user_id);
+  CREATE INDEX IF NOT EXISTS idx_messages_pair ON messages(sender_id, receiver_id);
 `)
 
 // Безопасное добавление колонок attempts и last_sent_at, если таблица существовала ранее
@@ -669,6 +694,169 @@ const server = http.createServer(async (req, res) => {
       const routeId = sanitizeInput(pathname.replace('/api/routes/', ''), 50)
       db.prepare('DELETE FROM routes WHERE id = ?').run(routeId)
       sendJson(res, 200, { ok: true, deletedId: routeId })
+      return
+    }
+
+    // 9. Получение списка друзей пользователя
+    if (pathname.startsWith('/api/friends') && req.method === 'GET') {
+      const userId = url.searchParams.get('userId')
+      if (!userId) {
+        sendJson(res, 400, { error: 'userId обязателен' })
+        return
+      }
+
+      const rows = db.prepare(`
+        SELECT u.id, u.name, u.bike_model as bikeModel, f.created_at as friendSince
+        FROM friends f
+        JOIN users u ON u.id = f.friend_id
+        WHERE f.user_id = ?
+        ORDER BY f.created_at DESC
+      `).all(userId)
+
+      const friendsWithLastMsg = rows.map(friend => {
+        const lastMsg = db.prepare(`
+          SELECT text, type, created_at, sender_id
+          FROM messages
+          WHERE (sender_id = ? AND receiver_id = ?)
+             OR (sender_id = ? AND receiver_id = ?)
+          ORDER BY created_at DESC
+          LIMIT 1
+        `).get(userId, friend.id, friend.id, userId)
+
+        return {
+          ...friend,
+          lastMessage: lastMsg || null
+        }
+      })
+
+      sendJson(res, 200, friendsWithLastMsg)
+      return
+    }
+
+    // 10. Добавление друга по никнейму
+    if (pathname === '/api/friends/add' && req.method === 'POST') {
+      const { userId, nickname } = await parseBody(req)
+      if (!userId || !nickname || !nickname.trim()) {
+        sendJson(res, 400, { error: 'Укажите никнейм друга' })
+        return
+      }
+
+      const cleanName = sanitizeInput(nickname, 50).trim()
+      const targetUser = db.prepare('SELECT id, name, bike_model as bikeModel FROM users WHERE LOWER(name) = LOWER(?)').get(cleanName)
+
+      if (!targetUser) {
+        sendJson(res, 404, { error: `Велосипедист с никнеймом «${cleanName}» не найден` })
+        return
+      }
+
+      if (targetUser.id === userId) {
+        sendJson(res, 400, { error: 'Нельзя добавить самого себя в друзья' })
+        return
+      }
+
+      const alreadyFriends = db.prepare('SELECT id FROM friends WHERE user_id = ? AND friend_id = ?').get(userId, targetUser.id)
+      if (alreadyFriends) {
+        sendJson(res, 409, { error: `Пользователь «${targetUser.name}» уже у вас в друзьях` })
+        return
+      }
+
+      const now = new Date().toISOString()
+      const id1 = 'fr_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6)
+      const id2 = 'fr_' + (Date.now() + 1) + '_' + Math.random().toString(36).substring(2, 6)
+
+      // Взаимное добавление (двусторонняя связь)
+      db.prepare('INSERT OR IGNORE INTO friends (id, user_id, friend_id, created_at) VALUES (?, ?, ?, ?)').run(id1, userId, targetUser.id, now)
+      db.prepare('INSERT OR IGNORE INTO friends (id, user_id, friend_id, created_at) VALUES (?, ?, ?, ?)').run(id2, targetUser.id, userId, now)
+
+      sendJson(res, 201, {
+        ok: true,
+        friend: {
+          id: targetUser.id,
+          name: targetUser.name,
+          bikeModel: targetUser.bikeModel,
+          friendSince: now,
+          lastMessage: null
+        }
+      })
+      return
+    }
+
+    // 11. Удаление друга
+    if (pathname === '/api/friends/remove' && req.method === 'POST') {
+      const { userId, friendId } = await parseBody(req)
+      if (!userId || !friendId) {
+        sendJson(res, 400, { error: 'userId и friendId обязательны' })
+        return
+      }
+
+      db.prepare('DELETE FROM friends WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)').run(userId, friendId, friendId, userId)
+      sendJson(res, 200, { ok: true, removedId: friendId })
+      return
+    }
+
+    // 12. История сообщений между двумя пользователями
+    if (pathname.startsWith('/api/messages') && req.method === 'GET') {
+      const userId = url.searchParams.get('userId')
+      const friendId = url.searchParams.get('friendId')
+
+      if (!userId || !friendId) {
+        sendJson(res, 400, { error: 'userId и friendId обязательны' })
+        return
+      }
+
+      const rows = db.prepare(`
+        SELECT id, sender_id as senderId, receiver_id as receiverId, text, type, payload, created_at as createdAt
+        FROM messages
+        WHERE (sender_id = ? AND receiver_id = ?)
+           OR (sender_id = ? AND receiver_id = ?)
+        ORDER BY created_at ASC
+        LIMIT 250
+      `).all(userId, friendId, friendId, userId)
+
+      const parsedMessages = rows.map(m => ({
+        ...m,
+        payload: m.payload ? JSON.parse(m.payload) : null
+      }))
+
+      sendJson(res, 200, parsedMessages)
+      return
+    }
+
+    // 13. Отправка сообщения (текст, маршрут или статистика)
+    if (pathname === '/api/messages/send' && req.method === 'POST') {
+      const { senderId, receiverId, text, type, payload } = await parseBody(req)
+      if (!senderId || !receiverId) {
+        sendJson(res, 400, { error: 'senderId и receiverId обязательны' })
+        return
+      }
+
+      const msgType = type || 'text'
+      if (msgType === 'text' && (!text || !text.trim())) {
+        sendJson(res, 400, { error: 'Текст сообщения не может быть пустым' })
+        return
+      }
+
+      const msgId = 'msg_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6)
+      const now = new Date().toISOString()
+      const cleanText = text ? sanitizeInput(text, 2000) : ''
+      const payloadStr = payload ? JSON.stringify(payload) : null
+
+      db.prepare(`
+        INSERT INTO messages (id, sender_id, receiver_id, text, type, payload, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+      `).run(msgId, senderId, receiverId, cleanText, msgType, payloadStr, now)
+
+      const savedMessage = {
+        id: msgId,
+        senderId,
+        receiverId,
+        text: cleanText,
+        type: msgType,
+        payload,
+        createdAt: now
+      }
+
+      sendJson(res, 201, { ok: true, message: savedMessage })
       return
     }
 

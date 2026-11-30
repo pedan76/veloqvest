@@ -5545,3 +5545,723 @@ button {
   }
 }
 
+
+
+/* ── ВЕЛО-МЕССЕНДЖЕР И СООБЩЕСТВО (MESSENGER & COMMUNITY) ── */
+
+.messenger-page-container {
+  max-width: 1040px;
+  margin: 0 auto;
+}
+
+.messenger-guest-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  padding: 48px 24px;
+  text-align: center;
+  box-shadow: var(--shadow-sm);
+  max-width: 540px;
+  margin: 40px auto;
+}
+
+.messenger-guest-icon {
+  width: 72px;
+  height: 72px;
+  border-radius: 20px;
+  background: #f0fdfa;
+  border: 1.5px solid #a5f3fc;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 18px;
+}
+
+.messenger-guest-card h2 {
+  font-size: 22px;
+  font-weight: 900;
+  color: var(--text-main);
+  margin: 0 0 10px 0;
+}
+
+.messenger-guest-card p {
+  color: #64748b;
+  font-size: 14px;
+  line-height: 1.6;
+  margin: 0 0 20px 0;
+}
+
+/* Лейаут мессенджера (Список друзей слева + Чат справа) */
+.messenger-layout {
+  display: grid;
+  grid-template-columns: 310px 1fr;
+  gap: 18px;
+  height: 680px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+  overflow: hidden;
+  box-shadow: var(--shadow-md);
+}
+
+/* Левая панель: Друзья и поиск */
+.messenger-sidebar {
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  background: #f8fafc;
+  height: 100%;
+  overflow: hidden;
+}
+
+.messenger-sidebar-header {
+  padding: 16px 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--border);
+  background: #ffffff;
+}
+
+.messenger-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.messenger-title-wrap h2 {
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--text-main);
+  margin: 0;
+}
+
+.friends-count-badge {
+  background: #0f172a;
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 12px;
+}
+
+/* Форма добавления друга */
+.add-friend-form {
+  padding: 12px 14px;
+  background: #ffffff;
+  border-bottom: 1px solid var(--border);
+}
+
+.add-friend-input-wrap {
+  display: flex;
+  align-items: center;
+  background: #f1f5f9;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 4px 6px 4px 10px;
+  transition: all 0.2s ease;
+}
+
+.add-friend-input-wrap:focus-within {
+  background: #ffffff;
+  border-color: #06b6d4;
+  box-shadow: 0 0 0 3px rgba(6, 182, 212, 0.15);
+}
+
+.input-search-icon {
+  color: #94a3b8;
+  margin-right: 6px;
+  flex-shrink: 0;
+}
+
+.add-friend-input-wrap input {
+  border: none;
+  background: transparent;
+  width: 100%;
+  outline: none;
+  font-size: 13px;
+  color: #0f172a;
+  font-weight: 600;
+}
+
+.add-friend-btn {
+  background: #06b6d4;
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s;
+}
+
+.add-friend-btn:hover:not(:disabled) {
+  background: #0891b2;
+}
+
+.add-friend-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.friend-notice {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 14px;
+  font-size: 11.5px;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.friend-notice.error {
+  background: #fef2f2;
+  color: #b91c1c;
+  border-bottom: 1px solid #fecaca;
+}
+
+.friend-notice.success {
+  background: #ecfdf5;
+  color: #047857;
+  border-bottom: 1px solid #a7f3d0;
+}
+
+/* Список друзей */
+.friends-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.friends-empty-state {
+  padding: 36px 16px;
+  text-align: center;
+  color: #64748b;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.friends-empty-state p {
+  font-size: 13px;
+  font-weight: 700;
+  margin: 4px 0 0 0;
+  color: #334155;
+}
+
+.friends-empty-state small {
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.friend-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  margin-bottom: 3px;
+}
+
+.friend-item:hover {
+  background: #f1f5f9;
+}
+
+.friend-item.active {
+  background: #ffffff;
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
+  border: 1px solid #cbd5e1;
+}
+
+.friend-avatar {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #0f172a 0%, #334155 100%);
+  color: #38bdf8;
+  font-size: 16px;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.friend-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.friend-name-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 2px;
+}
+
+.friend-name {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.friend-msg-time {
+  font-size: 10px;
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.friend-bike-model {
+  display: block;
+  font-size: 11px;
+  color: #0891b2;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.friend-last-msg {
+  font-size: 11.5px;
+  color: #64748b;
+  margin: 3px 0 0 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Правая панель: Окно активного чата */
+.messenger-chat-area {
+  display: flex;
+  flex-direction: column;
+  background: #ffffff;
+  height: 100%;
+  overflow: hidden;
+}
+
+.chat-header {
+  padding: 12px 18px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1px solid var(--border);
+  background: #ffffff;
+}
+
+.chat-back-mobile-btn {
+  display: none;
+  background: transparent;
+  border: none;
+  color: #334155;
+  cursor: pointer;
+  padding: 4px;
+}
+
+.chat-header-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 12px;
+  background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%);
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 900;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.chat-header-info {
+  flex: 1;
+}
+
+.chat-header-info h3 {
+  font-size: 15px;
+  font-weight: 800;
+  color: #0f172a;
+  margin: 0;
+}
+
+.chat-header-sub {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: #059669;
+  font-weight: 700;
+}
+
+.chat-remove-friend-btn {
+  background: transparent;
+  border: none;
+  color: #94a3b8;
+  cursor: pointer;
+  padding: 6px;
+  border-radius: 8px;
+  transition: all 0.15s;
+}
+
+.chat-remove-friend-btn:hover {
+  background: #fef2f2;
+  color: #ef4444;
+}
+
+/* Лента сообщений */
+.chat-messages-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: #f8fafc;
+}
+
+.chat-empty-hint {
+  margin: auto;
+  text-align: center;
+  max-width: 340px;
+  color: #64748b;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.chat-empty-hint p {
+  font-size: 14px;
+  font-weight: 700;
+  color: #1e293b;
+  margin: 0;
+}
+
+.chat-empty-hint small {
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.chat-bubble-row {
+  display: flex;
+  width: 100%;
+}
+
+.chat-bubble-row.mine {
+  justify-content: flex-end;
+}
+
+.chat-bubble-row.theirs {
+  justify-content: flex-start;
+}
+
+.chat-bubble {
+  max-width: 78%;
+  padding: 10px 14px;
+  border-radius: 16px;
+  position: relative;
+  word-break: break-word;
+}
+
+.chat-bubble.mine {
+  background: #2563eb;
+  color: #ffffff;
+  border-bottom-right-radius: 4px;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.18);
+}
+
+.chat-bubble.theirs {
+  background: #ffffff;
+  color: #0f172a;
+  border-bottom-left-radius: 4px;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
+}
+
+.chat-bubble-text {
+  font-size: 13.5px;
+  line-height: 1.45;
+  margin: 0 0 4px 0;
+}
+
+.chat-bubble-time {
+  font-size: 9.5px;
+  display: block;
+  text-align: right;
+  opacity: 0.75;
+  margin-top: 2px;
+}
+
+/* Карточка маршрута внутри пузыря чата */
+.chat-route-card {
+  background: #ffffff;
+  color: #0f172a;
+  border: 1.5px solid #06b6d4;
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 4px;
+}
+
+.chat-route-card-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13.5px;
+  margin-bottom: 8px;
+}
+
+.chat-route-card-metrics {
+  display: flex;
+  gap: 12px;
+  font-size: 12px;
+  color: #475569;
+  font-weight: 700;
+  margin-bottom: 10px;
+}
+
+.chat-route-open-btn {
+  background: #0f172a;
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  padding: 7px 12px;
+  font-size: 11.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  transition: background 0.15s;
+  width: 100%;
+  justify-content: center;
+}
+
+.chat-route-open-btn:hover {
+  background: #1e293b;
+}
+
+/* Карточка статистики внутри чата */
+.chat-stats-card {
+  background: #ffffff;
+  color: #0f172a;
+  border: 1.5px solid #f59e0b;
+  border-radius: 12px;
+  padding: 12px 14px;
+  margin-bottom: 4px;
+}
+
+.chat-stats-card-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: #b45309;
+  margin-bottom: 10px;
+}
+
+.chat-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  text-align: center;
+  margin-bottom: 8px;
+}
+
+.chat-stat-cell {
+  background: #fefce8;
+  border: 1px solid #fef08a;
+  border-radius: 8px;
+  padding: 6px 4px;
+}
+
+.chat-stat-val {
+  display: block;
+  font-size: 14px;
+  font-weight: 900;
+  color: #0f172a;
+}
+
+.chat-stat-lbl {
+  font-size: 9.5px;
+  color: #713f12;
+  font-weight: 700;
+}
+
+.chat-stats-bike {
+  font-size: 11px;
+  color: #64748b;
+  font-weight: 600;
+  display: block;
+  text-align: center;
+}
+
+/* Панель ввода сообщения и быстрого шаринга */
+.chat-input-bar {
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  background: #ffffff;
+}
+
+.chat-quick-share-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.chat-share-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #334155;
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.chat-share-action-btn:hover {
+  background: #e2e8f0;
+  border-color: #cbd5e1;
+}
+
+.chat-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.chat-form input {
+  flex: 1;
+  background: #f1f5f9;
+  border: 1.5px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 13.5px;
+  color: #0f172a;
+  outline: none;
+  font-weight: 600;
+  transition: all 0.2s ease;
+}
+
+.chat-form input:focus {
+  background: #ffffff;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+}
+
+.chat-send-btn {
+  background: #2563eb;
+  color: #ffffff;
+  border: none;
+  border-radius: 12px;
+  width: 42px;
+  height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s;
+}
+
+.chat-send-btn:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+
+.chat-send-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.chat-unselected-state {
+  margin: auto;
+  text-align: center;
+  max-width: 360px;
+  padding: 30px 20px;
+  color: #64748b;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+}
+
+.chat-unselected-state h3 {
+  font-size: 17px;
+  font-weight: 800;
+  color: #0f172a;
+  margin: 0;
+}
+
+.chat-unselected-state p {
+  font-size: 13px;
+  line-height: 1.5;
+  margin: 0;
+}
+
+/* Элементы модального окна шаринга маршрутов */
+.share-route-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  margin-bottom: 8px;
+}
+
+.share-route-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.share-route-info strong {
+  font-size: 13.5px;
+  color: #0f172a;
+}
+
+.share-route-info span {
+  font-size: 11.5px;
+  color: #64748b;
+  font-weight: 600;
+}
+
+/* Мобильная адаптивность для мессенджера */
+@media (max-width: 768px) {
+  .messenger-layout {
+    grid-template-columns: 1fr;
+    height: calc(100vh - 170px);
+    min-height: 520px;
+    border-radius: 16px;
+  }
+
+  .messenger-sidebar.hide-on-mobile {
+    display: none !important;
+  }
+
+  .messenger-chat-area.hide-on-mobile {
+    display: none !important;
+  }
+
+  .chat-back-mobile-btn {
+    display: flex !important;
+  }
+
+  .chat-bubble {
+    max-width: 86%;
+  }
+}
