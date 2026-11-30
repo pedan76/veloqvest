@@ -2077,6 +2077,8 @@ function App() {
   const stopTimeoutRef = useRef(null)
   const prevTimeRef = useRef(null)
   const prevPosRef = useRef(null)
+  const watchIdRef = useRef(null)
+  const restoredSessionRef = useRef(false)
 
   // Таймер времени текущей поездки
   useEffect(() => {
@@ -2701,8 +2703,12 @@ function App() {
       prevTimeRef.current = Date.now()
     }
 
-    if (watchId !== null) {
-      navigator.geolocation.clearWatch(watchId)
+    // Если уже был активный watchPosition — аккуратно останавливаем его перед новым запуском
+    if (watchIdRef.current !== null) {
+      try {
+        navigator.geolocation.clearWatch(watchIdRef.current)
+      } catch { }
+      watchIdRef.current = null
     }
 
     // 1. При холодном старте сразу определяем текущее местоположение
@@ -2720,68 +2726,76 @@ function App() {
         err => {
           console.warn('Ошибка начальной геолокации при старте:', err)
         },
-        { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 2000 }
       )
     }
 
     // 2. Непрерывное отслеживание движения и отрисовка маршрута в реальном времени
-    const id = navigator.geolocation.watchPosition(
-      pos => {
-        const coords = [pos.coords.latitude, pos.coords.longitude]
-        const now = Date.now()
-        setCurrentLocation(coords)
+    try {
+      const id = navigator.geolocation.watchPosition(
+        pos => {
+          const coords = [pos.coords.latitude, pos.coords.longitude]
+          const now = Date.now()
+          setCurrentLocation(coords)
 
-        // Добавляем точку в маршрут движения (если сместились больше чем на 3 метра)
-        setRecordedTrack(track => {
-          if (track.length === 0) return [coords]
-          const last = track[track.length - 1]
-          const d = calculateDistance(last, coords)
-          if (d >= 0.003) {
-            return [...track, coords]
-          }
-          return track
-        })
+          // Добавляем точку в маршрут движения (если сместились больше чем на 3 метра)
+          setRecordedTrack(track => {
+            if (track.length === 0) return [coords]
+            const last = track[track.length - 1]
+            const d = calculateDistance(last, coords)
+            if (d >= 0.003) {
+              return [...track, coords]
+            }
+            return track
+          })
 
-        if (pos.coords.speed !== null && pos.coords.speed !== undefined && pos.coords.speed >= 0) {
-          const kmh = Math.round(pos.coords.speed * 3.6)
-          setSpeed(kmh)
-          setMaxSpeed(prev => Math.max(prev, kmh))
-        }
-
-        const lastPos = prevPosRef.current
-        const lastTime = prevTimeRef.current
-
-        if (lastPos && lastTime) {
-          const dist = calculateDistance(lastPos, coords)
-          if (dist > 0.003) {
-            setRideDistanceKm(d => d + dist)
-          }
-          if (pos.coords.speed === null || pos.coords.speed === undefined) {
-            const dt = (now - lastTime) / 3600000
-            const kmh = dt > 0 ? Math.round(dist / dt) : 0
+          if (pos.coords.speed !== null && pos.coords.speed !== undefined && pos.coords.speed >= 0) {
+            const kmh = Math.round(pos.coords.speed * 3.6)
             setSpeed(kmh)
-            setMaxSpeed(m => Math.max(m, kmh))
+            setMaxSpeed(prev => Math.max(prev, kmh))
           }
-        }
-        prevPosRef.current = coords
-        prevTimeRef.current = now
-        setPrevPos(coords)
-        setPrevTime(now)
-      },
-      err => {
-        console.warn('Ошибка watchPosition:', err)
-      },
-      { enableHighAccuracy: true, maximumAge: 0 }
-    )
-    setWatchId(id)
-  }, [watchId])
+
+          const lastPos = prevPosRef.current
+          const lastTime = prevTimeRef.current
+
+          if (lastPos && lastTime) {
+            const dist = calculateDistance(lastPos, coords)
+            if (dist > 0.003) {
+              setRideDistanceKm(d => d + dist)
+            }
+            if (pos.coords.speed === null || pos.coords.speed === undefined) {
+              const dt = (now - lastTime) / 3600000
+              const kmh = dt > 0 ? Math.round(dist / dt) : 0
+              setSpeed(kmh)
+              setMaxSpeed(m => Math.max(m, kmh))
+            }
+          }
+          prevPosRef.current = coords
+          prevTimeRef.current = now
+          setPrevPos(coords)
+          setPrevTime(now)
+        },
+        err => {
+          console.warn('Ошибка watchPosition:', err)
+        },
+        { enableHighAccuracy: true, timeout: 15000, maximumAge: 1500 }
+      )
+      watchIdRef.current = id
+      setWatchId(id)
+    } catch (e) {
+      console.warn('Ошибка запуска watchPosition:', e)
+    }
+  }, [])
 
   // Сброс и отмена активной поездки
   const cancelActiveRide = useCallback(() => {
-    if (watchId !== null) {
-      navigator.geolocation.clearWatch(watchId)
-      setWatchId(null)
+    if (watchIdRef.current !== null) {
+      try {
+        navigator.geolocation.clearWatch(watchIdRef.current)
+      } catch { }
+      watchIdRef.current = null
     }
+    setWatchId(null)
     setTracking(false)
     setSpeed(0)
     setMaxSpeed(0)
@@ -2797,10 +2811,25 @@ function App() {
     try {
       localStorage.removeItem('veloquest_active_ride')
     } catch { }
-  }, [watchId])
+  }, [])
 
-  // Восстановление активной поездки при перезагрузке страницы
+  // Очистка геолокации при размонтировании компонента
   useEffect(() => {
+    return () => {
+      if (watchIdRef.current !== null) {
+        try {
+          navigator.geolocation.clearWatch(watchIdRef.current)
+        } catch { }
+        watchIdRef.current = null
+      }
+    }
+  }, [])
+
+  // Восстановление активной поездки при перезагрузке страницы (строго 1 раз при старте)
+  useEffect(() => {
+    if (restoredSessionRef.current) return
+    restoredSessionRef.current = true
+
     try {
       const savedRideStr = localStorage.getItem('veloquest_active_ride')
       if (savedRideStr) {
@@ -2978,7 +3007,17 @@ function App() {
 
   // Завершение и автоматическое сохранение пройденного маршрута в базу данных
   async function finishAndSaveRide() {
-    if (watchId !== null) navigator.geolocation.clearWatch(watchId)
+    if (watchIdRef.current !== null) {
+      try {
+        navigator.geolocation.clearWatch(watchIdRef.current)
+      } catch { }
+      watchIdRef.current = null
+    }
+    if (watchId !== null) {
+      try {
+        navigator.geolocation.clearWatch(watchId)
+      } catch { }
+    }
     setWatchId(null)
     setTracking(false)
     setSpeed(0)
