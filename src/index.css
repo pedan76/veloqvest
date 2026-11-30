@@ -4117,8 +4117,8 @@ button {
   margin: 0;
 }
 
-/* Адаптивность для смартфонов (≤ 600px) */
-@media (max-width: 600px) {
+/* Адаптивность для смартфонов в портретном режиме (≤ 600px) */
+@media (max-width: 600px) and (orientation: portrait) {
   .cockpit-hud-topbar {
     top: 8px;
     left: 8px;
@@ -4176,6 +4176,173 @@ button {
 
   .turn-street-title {
     font-size: 13px;
+  }
+}
+
+/* ── ГОРИЗОНТАЛЬНЫЙ РЕЖИМ (ТЕЛЕФОН НА РУЛЕ ВЕЛОСИПЕДА / LANDSCAPE HUD) ── */
+@media (orientation: landscape) and (max-height: 550px), (max-height: 500px) {
+  /* Скрываем нижнюю панель навигации, чтобы не перекрывать карту */
+  .bottom-nav {
+    display: none !important;
+  }
+
+  /* Скрываем баннеры восстановления в горизонтальном режиме, чтобы не закрывать обзор */
+  .restored-ride-banner {
+    display: none !important;
+  }
+
+  /* Верхний контейнер контролов спидометра */
+  .cockpit-hud-topbar {
+    top: 6px;
+    left: 8px;
+    right: 8px;
+    gap: 8px;
+    align-items: flex-start;
+    flex-wrap: nowrap;
+    pointer-events: none;
+  }
+
+  /* Левые кнопки: Крестик и режим экрана */
+  .cockpit-topbar-left-actions {
+    gap: 6px;
+  }
+
+  .cockpit-exit-btn {
+    width: 36px;
+    height: 36px;
+  }
+
+  .cockpit-wake-btn {
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 50%;
+  }
+
+  .cockpit-wake-text {
+    display: none !important;
+  }
+
+  /* Спидометр: компактная плавающая плашка по центру/справа ТОЛЬКО С ЦИФРОЙ И КМ/Ч */
+  .cockpit-speedo-card {
+    order: unset;
+    flex: 0 0 auto;
+    margin: 0 auto;
+    padding: 3px 14px;
+    border-radius: 9999px;
+    background: rgba(15, 23, 42, 0.9);
+    border: 1px solid rgba(255, 255, 255, 0.2);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5);
+    gap: 0;
+  }
+
+  .cockpit-speed-val-wrap {
+    gap: 4px;
+  }
+
+  .cockpit-speed-number {
+    font-size: 36px;
+    letter-spacing: -1px;
+    line-height: 1;
+  }
+
+  .cockpit-speed-unit {
+    font-size: 11px;
+    font-weight: 800;
+  }
+
+  /* ПРЯЧЕМ ВСЮ ВТОРИЧНУЮ ИНФОРМАЦИЮ — ТОЛЬКО КАРТА, СПИДОМЕТР И ПОВОРОТЫ! */
+  .cockpit-divider-v {
+    display: none !important;
+  }
+
+  .cockpit-meta-grid {
+    display: none !important;
+  }
+
+  /* Кнопки Старт / Стоп */
+  .cockpit-ride-toggle {
+    flex-shrink: 0;
+  }
+
+  .cockpit-btn-start,
+  .cockpit-btn-stop {
+    padding: 8px 14px;
+    font-size: 12px;
+    height: 36px;
+    border-radius: 9999px;
+  }
+
+  .cockpit-btn-reset {
+    padding: 8px 12px;
+    font-size: 12px;
+    height: 36px;
+    border-radius: 9999px;
+  }
+
+  /* Подсказка следующего поворота слева */
+  .cockpit-left-turns-panel {
+    top: 48px;
+    left: 8px;
+    width: 260px;
+    max-width: 42vw;
+    gap: 0;
+  }
+
+  .cockpit-next-turn-box {
+    padding: 6px 10px;
+    border-radius: 12px;
+    gap: 10px;
+    background: rgba(15, 23, 42, 0.92);
+    border-width: 1.5px;
+  }
+
+  .turn-arrow-circle {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+  }
+
+  .turn-arrow-circle svg {
+    width: 22px;
+    height: 22px;
+  }
+
+  .turn-distance-badge {
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 4px;
+  }
+
+  .turn-street-title {
+    font-size: 12px;
+    line-height: 1.2;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .turn-bikelane-pill {
+    font-size: 9.5px;
+  }
+
+  /* ПРЯЧЕМ СПИСОК СЛЕДУЮЩИХ ПОВОРОТОВ В ГОРИЗОНТАЛЬНОМ РЕЖИМЕ — ТОЛЬКО КАРТА И ТЕКУЩИЙ ПОВОРОТ */
+  .cockpit-upcoming-turns-box {
+    display: none !important;
+  }
+
+  /* Карточка свободного катания тоже скрыта */
+  .cockpit-free-ride-box {
+    display: none !important;
+  }
+
+  /* Кнопка «Найти меня» */
+  .cockpit-locate-fab {
+    bottom: 10px;
+    right: 10px;
+    width: 38px;
+    height: 38px;
   }
 }
 

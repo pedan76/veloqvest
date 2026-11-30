@@ -3799,7 +3799,6 @@ function App() {
                     <span className="home-section-emoji">🔥</span>
                     <h2>Популярные маршруты</h2>
                   </div>
-                  <span className="home-section-hint">Маршрут строится прямо от вашего местоположения</span>
                 </div>
 
                 <div className="popular-routes-grid">
@@ -3868,7 +3867,7 @@ function App() {
                       <span className="stat-card-unit">поездок</span>
                     </div>
                     <span className="stat-card-label">Поездок</span>
-                    <small className="stat-card-sub">от 2.0 км каждая</small>
+                    <small className="stat-card-sub">всего заездов</small>
                   </div>
 
                   <div className="user-stat-card">
@@ -3991,7 +3990,7 @@ function App() {
                         style={{ width: '100%', margin: 0, justifyContent: 'center', padding: '12px', fontSize: '14px', fontWeight: 700 }}
                         onClick={() => setShowFiltersModal(false)}
                       >
-                        Применить ({Object.values(filters).filter(Boolean).length} выбрано)
+                        Применить
                       </button>
                     </div>
                   </div>
@@ -4079,7 +4078,7 @@ function App() {
                         setIsCockpitOpen(true)
                       }}
                     >
-                      <Play size={18} /> Старт поездки и спидометра
+                      <Play size={18} /> Старт поездки
                     </button>
                   ) : (
                     <button
@@ -4089,11 +4088,11 @@ function App() {
                     >
                       {stopConfirming ? (
                         <>
-                          <AlertTriangle size={18} /> ЕЩЁ РАЗ ДЛЯ СТОП (2/2)
+                          <AlertTriangle size={18} /> Подтвердите стоп
                         </>
                       ) : (
                         <>
-                          <Square size={18} /> ОСТАНОВИТЬ И СОХРАНИТЬ
+                          <Square size={18} /> Завершить поездку
                         </>
                       )}
                     </button>
@@ -4104,7 +4103,7 @@ function App() {
                     className="speedo-tab-map-btn"
                     onClick={() => setActiveTab('Карта')}
                   >
-                    <Map size={16} /> На карту Бишкека
+                    <Map size={16} /> Карта
                   </button>
                 </div>
               </div>
@@ -5089,7 +5088,7 @@ function App() {
               {/* Список следующих поворотов */}
               {routeSteps.length > 2 && (
                 <div className="cockpit-upcoming-turns-box">
-                  <div className="upcoming-header-label">СЛЕДУЮЩИЕ ПОВОРОТЫ:</div>
+                  <div className="upcoming-header-label">Далее:</div>
                   {routeSteps.slice(2, 5).map((step, uIdx) => (
                     <div key={`u-step-${uIdx}`} className="upcoming-turn-row">
                       <div className="upcoming-turn-icon">
@@ -5105,29 +5104,6 @@ function App() {
                   ))}
                 </div>
               )}
-            </div>
-          ) : !tracking ? (
-            <div className="cockpit-left-turns-panel">
-              <div className="cockpit-free-ride-box">
-                <div className="free-ride-title">
-                  <Bike size={18} color="#10b981" />
-                  <span>Свободное катание</span>
-                </div>
-                <p>
-                  Нажмите зелёную кнопку СТАРТ сверху для замера скорости и времени.
-                </p>
-                <button
-                  type="button"
-                  className="grey-button"
-                  style={{ margin: '8px 0 0 0', padding: '6px 12px', fontSize: '11px', width: '100%', justifyContent: 'center' }}
-                  onClick={() => {
-                    setIsCockpitOpen(false)
-                    setActiveTab('Карта')
-                  }}
-                >
-                  <Route size={13} /> Построить маршрут
-                </button>
-              </div>
             </div>
           ) : null}
         </div>
