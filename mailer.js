@@ -31,6 +31,55 @@ function loadEnv() {
 
 loadEnv()
 
+// Отправка через Resend HTTP API (порт 443 — никогда не блокируется на Render)
+async function sendViaResend(apiKey, { to, subject, html }) {
+  const fromEmail = process.env.RESEND_FROM || 'VeloQuest <onboarding@resend.dev>'
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      'Authorization': `Bearer ${apiKey.trim()}`,
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify({
+      from: fromEmail,
+      to: [to],
+      subject,
+      html
+    })
+  })
+
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new Error(data.message || `Resend HTTP ${response.status}`)
+  }
+  return { id: data.id }
+}
+
+// Отправка через Brevo HTTP API (порт 443 — никогда не блокируется на Render)
+async function sendViaBrevo(apiKey, { to, subject, html }) {
+  const senderEmail = process.env.BREVO_FROM || process.env.SMTP_USER || 'nazarpedan70@gmail.com'
+  const response = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      'accept': 'application/json',
+      'api-key': apiKey.trim(),
+      'content-type': 'application/json'
+    },
+    body: JSON.stringify({
+      sender: { name: 'VeloQuest Бишкек', email: senderEmail },
+      to: [{ email: to }],
+      subject,
+      htmlContent: html
+    })
+  })
+
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new Error(data.message || `Brevo HTTP ${response.status}`)
+  }
+  return { id: data.messageId }
+}
+
 function getTransporter() {
   loadEnv() // перепроверяем при каждом запросе на случай изменения .env
   const user = process.env.SMTP_USER || process.env.GMAIL_USER || ''
@@ -54,6 +103,8 @@ function getTransporter() {
 }
 
 export async function sendVerificationEmail({ to, code, type }) {
+  loadEnv()
+
   const isReset = type === 'reset'
   const subject = isReset
     ? `VeloQuest — Код для восстановления пароля: ${code}`
@@ -118,16 +169,43 @@ export async function sendVerificationEmail({ to, code, type }) {
     </html>
   `
 
+  // 1. Приоритет: Resend HTTP API (порт 443 — работает на Render Free без блокировок)
+  const resendKey = process.env.RESEND_API_KEY
+  if (resendKey) {
+    try {
+      const res = await sendViaResend(resendKey, { to, subject, html })
+      console.log(`[VeloQuest Mailer] Письмо отправлено через Resend API на ${to} (ID: ${res.id})`)
+      return { ok: true, sent: true, messageId: res.id }
+    } catch (err) {
+      console.error(`[VeloQuest Mailer] Ошибка Resend API для ${to}:`, err.message)
+      return { ok: false, sent: false, error: `Ошибка отправки письма через Resend: ${err.message}`, code }
+    }
+  }
+
+  // 2. Приоритет: Brevo HTTP API (порт 443 — работает на Render Free без блокировок)
+  const brevoKey = process.env.BREVO_API_KEY
+  if (brevoKey) {
+    try {
+      const res = await sendViaBrevo(brevoKey, { to, subject, html })
+      console.log(`[VeloQuest Mailer] Письмо отправлено через Brevo API на ${to} (ID: ${res.id})`)
+      return { ok: true, sent: true, messageId: res.id }
+    } catch (err) {
+      console.error(`[VeloQuest Mailer] Ошибка Brevo API для ${to}:`, err.message)
+      return { ok: false, sent: false, error: `Ошибка отправки письма через Brevo: ${err.message}`, code }
+    }
+  }
+
+  // 3. Fallback: SMTP (Gmail nodemailer — работает локально)
   const activeTransporter = getTransporter()
 
   if (!activeTransporter) {
-    const errorMsg = 'Почтовый сервер ещё не настроен: укажите SMTP_USER и SMTP_PASS в файле .env (или в панели Render)'
+    const errorMsg = 'Почтовый сервер ещё не настроен: укажите RESEND_API_KEY или SMTP_USER и SMTP_PASS в файле .env (или в панели Render)'
     console.warn(`[VeloQuest Mailer] ${errorMsg}. Код для ${to}: ${code}`)
     return {
       ok: false,
       sent: false,
       error: errorMsg,
-      code // сохраняем внутри для логов сервера
+      code
     }
   }
 
