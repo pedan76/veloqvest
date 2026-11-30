@@ -72,7 +72,8 @@ import {
   Share2,
   ExternalLink,
   ArrowLeft,
-  Search
+  Search,
+  AtSign
 } from 'lucide-react'
 
 // Популярные типы и модели велосипедов для выбора
@@ -648,29 +649,31 @@ function MapRouteFit({ coordinates }) {
 
 function validatePasswordStandard(password) {
   if (!password || typeof password !== 'string') return false
+  if (/[а-яёА-ЯЁ]/.test(password)) return false // русские буквы запрещены
   const hasMinLength = password.length >= 8
   const hasNumber = /\d/.test(password)
-  const hasUppercase = /[A-ZА-ЯЁ]/.test(password)
+  const hasUppercase = /[A-Z]/.test(password)
   return hasMinLength && hasNumber && hasUppercase
 }
 
 function PasswordChecklist({ password }) {
   const pass = password || ''
   const hasMinLength = pass.length >= 8
-  const hasUppercase = /[A-ZА-ЯЁ]/.test(pass)
+  const hasUppercase = /[A-Z]/.test(pass)
   const hasNumber = /\d/.test(pass)
+  const hasNoCyrillic = !/[а-яёА-ЯЁ]/.test(pass)
 
-  const score = [hasMinLength, hasUppercase, hasNumber].filter(Boolean).length
+  const score = [hasMinLength, hasUppercase, hasNumber, hasNoCyrillic && pass.length > 0].filter(Boolean).length
 
   return (
     <div className="password-checklist-box">
       <div className="password-strength-bar-wrap">
-        <div className={`password-strength-bar level-${score}`} />
+        <div className={`password-strength-bar level-${Math.min(3, Math.floor((score / 4) * 3))}`} />
         <span className="password-strength-label">
-          {score === 0 && 'Слишком простой'}
-          {score === 1 && 'Слабый пароль'}
-          {score === 2 && 'Хороший пароль'}
-          {score === 3 && 'Надёжный пароль 👍'}
+          {score <= 1 && 'Слишком простой'}
+          {score === 2 && 'Слабый пароль'}
+          {score === 3 && 'Хороший пароль'}
+          {score === 4 && 'Надёжный пароль 👍'}
         </span>
       </div>
       <div className="password-rules-list">
@@ -680,13 +683,28 @@ function PasswordChecklist({ password }) {
         </div>
         <div className={`password-rule-item ${hasUppercase ? 'met' : ''}`}>
           {hasUppercase ? <Check size={12} strokeWidth={3} className="rule-icon check" /> : <span className="rule-dot" />}
-          <span>Заглавная буква (A-Z или А-Я)</span>
+          <span>Заглавная английская буква (A-Z)</span>
         </div>
         <div className={`password-rule-item ${hasNumber ? 'met' : ''}`}>
           {hasNumber ? <Check size={12} strokeWidth={3} className="rule-icon check" /> : <span className="rule-dot" />}
           <span>Хотя бы одна цифра (0-9)</span>
         </div>
+        <div className={`password-rule-item ${hasNoCyrillic && pass.length > 0 ? 'met' : (pass && !hasNoCyrillic ? 'error' : '')}`}>
+          {hasNoCyrillic && pass.length > 0 ? (
+            <Check size={12} strokeWidth={3} className="rule-icon check" />
+          ) : pass && !hasNoCyrillic ? (
+            <X size={12} strokeWidth={3} className="rule-icon error" color="#ef4444" />
+          ) : (
+            <span className="rule-dot" />
+          )}
+          <span>Без русских букв (только латиница)</span>
+        </div>
       </div>
+      {pass && !hasNoCyrillic && (
+        <div className="password-cyrillic-warning">
+          ⚠️ В пароле обнаружены русские буквы! Переключите раскладку на английский язык.
+        </div>
+      )}
     </div>
   )
 }
@@ -1590,6 +1608,7 @@ function App() {
   const messagesEndRef = useRef(null)
 
   // Поля формы регистрации / входа
+  const [regUsername, setRegUsername] = useState('')
   const [regName, setRegName] = useState('')
   const [regEmail, setRegEmail] = useState('')
   const [regPassword, setRegPassword] = useState('')
@@ -2195,12 +2214,8 @@ function App() {
 
   async function handleAddFriend(e) {
     if (e) e.preventDefault()
-    const targetNick = searchNickname.trim()
+    const targetNick = searchNickname.trim().replace(/^@/, '')
     if (!targetNick || !currentUser?.id) return
-    if (!/^[a-zA-Z0-9]{3,30}$/.test(targetNick)) {
-      setAddFriendError('Никнейм должен состоять только из английских букв и цифр (a-z, 0-9)')
-      return
-    }
     setAddFriendLoading(true)
     setAddFriendError('')
     setAddFriendSuccess('')
@@ -2208,7 +2223,7 @@ function App() {
       const newFriend = await apiAddFriend(currentUser.id, targetNick)
       setFriends(prev => [newFriend, ...prev.filter(f => f.id !== newFriend.id)])
       setActiveFriend(newFriend)
-      setAddFriendSuccess(`«${newFriend.name}» добавлен в друзья!`)
+      setAddFriendSuccess(`«${newFriend.name}» (@${newFriend.username || targetNick}) добавлен в друзья!`)
       setSearchNickname('')
       setTimeout(() => setAddFriendSuccess(''), 4000)
     } catch (err) {
@@ -2311,14 +2326,12 @@ function App() {
 
   async function saveUsername() {
     const cleanNick = editName.trim()
-    if (!cleanNick) return
-    setProfileError('')
-    setProfileSavedMsg('')
-
-    if (!/^[a-zA-Z0-9]{3,30}$/.test(cleanNick)) {
-      setProfileError('Никнейм может содержать только английские буквы и цифры (от 3 до 30 символов, без пробелов).')
+    if (!cleanNick || cleanNick.length < 2) {
+      setProfileError('Имя должно содержать минимум 2 символа.')
       return
     }
+    setProfileError('')
+    setProfileSavedMsg('')
 
     if (currentUser && currentUser.id) {
       try {
@@ -2333,7 +2346,7 @@ function App() {
           try {
             localStorage.setItem('veloquest_user', JSON.stringify(updatedUser))
           } catch { }
-          setProfileSavedMsg('Данные аккаунта обновлены в базе SQLite на компьютере! 💾')
+          setProfileSavedMsg('Имя и данные профиля успешно обновлены! 💾')
           setTimeout(() => setProfileSavedMsg(''), 3000)
           return
         }
@@ -2363,27 +2376,45 @@ function App() {
     setAuthError('')
     setAuthSuccess('')
 
-    const cleanNick = regName.trim()
-    if (!cleanNick) {
-      setAuthError('Пожалуйста, укажи свой никнейм.')
+    const cleanUser = regUsername.trim().toLowerCase()
+    if (!cleanUser) {
+      setAuthError('Укажите уникальный Username (логин для друзей).')
       return
     }
-    if (!/^[a-zA-Z0-9]{3,30}$/.test(cleanNick)) {
-      setAuthError('Никнейм может содержать только английские буквы и цифры (a-z, A-Z, 0-9) без пробелов и спецсимволов, от 3 до 30 символов.')
+    if (!/^[a-zA-Z0-9]{3,25}$/.test(cleanUser)) {
+      setAuthError('Username может содержать только английские буквы и цифры (a-z, 0-9) от 3 до 25 символов без пробелов.')
       return
     }
+
+    const cleanDisplay = regName.trim()
+    if (!cleanDisplay || cleanDisplay.length < 2) {
+      setAuthError('Пожалуйста, укажите отображаемое имя (никнейм) от 2 символов.')
+      return
+    }
+
     if (!regEmail.trim() || !regEmail.includes('@')) {
-      setAuthError('Пожалуйста, введи корректный email адрес.')
+      setAuthError('Пожалуйста, введите корректный email адрес.')
       return
     }
+
+    if (/[а-яёА-ЯЁ]/.test(regPassword)) {
+      setAuthError('Пароль не должен содержать русские буквы. Переключите раскладку на английский язык.')
+      return
+    }
+
     if (!validatePasswordStandard(regPassword)) {
-      setAuthError('Пароль не соответствует стандартам безопасности: минимум 8 символов, заглавная буква и цифра.')
+      setAuthError('Пароль должен содержать минимум 8 символов, заглавную английскую букву (A-Z) и цифру.')
       return
     }
 
     setVerifyLoading(true)
     try {
-      const res = await apiSendCode({ email: regEmail.trim(), type: 'register', name: cleanNick })
+      const res = await apiSendCode({
+        email: regEmail.trim(),
+        type: 'register',
+        name: cleanDisplay,
+        username: cleanUser
+      })
       setVerifyCode('')
       setVerifyModalOpen(true)
       setAuthSuccess(res.message || `Письмо с проверочным кодом отправлено на ${regEmail.trim()}`)
@@ -2409,6 +2440,7 @@ function App() {
     try {
       const userFromDb = await apiRegister({
         name: regName.trim(),
+        username: regUsername.trim().toLowerCase(),
         email: regEmail.trim(),
         password: regPassword,
         phone: '',
@@ -2469,8 +2501,13 @@ function App() {
       return
     }
 
+    if (/[а-яёА-ЯЁ]/.test(resetNewPassword)) {
+      setAuthError('Пароль не должен содержать русские буквы. Переключите раскладку на английский язык.')
+      return
+    }
+
     if (!validatePasswordStandard(resetNewPassword)) {
-      setAuthError('Новый пароль должен содержать минимум 8 символов, заглавную букву и цифру.')
+      setAuthError('Новый пароль должен содержать минимум 8 символов, заглавную английскую букву (A-Z) и цифру.')
       return
     }
 
@@ -3874,10 +3911,10 @@ function App() {
                         <Search size={15} className="input-search-icon" />
                         <input
                           type="text"
-                          placeholder="Английский никнейм (например, Nazar)..."
+                          placeholder="Введите @username друга (например: nazar)..."
                           value={searchNickname}
                           onChange={e => {
-                            const filtered = e.target.value.replace(/[^a-zA-Z0-9]/g, '')
+                            const filtered = e.target.value.replace(/[^a-zA-Z0-9@_]/g, '')
                             setSearchNickname(filtered)
                           }}
                           maxLength={30}
@@ -3935,6 +3972,9 @@ function App() {
                               <div className="friend-info">
                                 <div className="friend-name-row">
                                   <span className="friend-name">{friend.name}</span>
+                                  {friend.username && (
+                                    <span className="friend-username-badge">@{friend.username}</span>
+                                  )}
                                   {friend.lastMessage && (
                                     <span className="friend-msg-time">
                                       {new Date(friend.lastMessage.created_at).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}
@@ -3974,7 +4014,12 @@ function App() {
                             {activeFriend.name.charAt(0).toUpperCase()}
                           </div>
                           <div className="chat-header-info">
-                            <h3>{activeFriend.name}</h3>
+                            <h3>
+                              {activeFriend.name}
+                              {activeFriend.username && (
+                                <small className="chat-header-username">@{activeFriend.username}</small>
+                              )}
+                            </h3>
                             <span className="chat-header-sub">
                               <Bike size={12} /> {activeFriend.bikeModel || 'Велосипедист'}
                             </span>
@@ -4160,6 +4205,9 @@ function App() {
 
                     <div className="profile-user-info">
                       <h2>{currentUser.name}</h2>
+                      <span className="profile-username-tag">
+                        @{currentUser.username || (currentUser.name ? currentUser.name.toLowerCase().replace(/[^a-zA-Z0-9]/g, '') : '')}
+                      </span>
                       <p className="profile-email-text">
                         <Mail size={13} /> {currentUser.email || 'Велосипедист VeloQuest'}
                       </p>
@@ -4208,20 +4256,36 @@ function App() {
                       </div>
                     )}
 
+                    {/* Неизменяемый Username для поиска друзей */}
                     <div className="form-group">
-                      <label className="form-label">Никнейм (только английские буквы и цифры)</label>
+                      <label className="form-label">
+                        <AtSign size={13} /> Username (логин для друзей)
+                      </label>
+                      <div className="readonly-username-wrap">
+                        <span className="readonly-username-text">
+                          @{currentUser?.username || (currentUser?.name ? currentUser.name.toLowerCase().replace(/[^a-zA-Z0-9]/g, '') : 'rider')}
+                        </span>
+                        <span className="readonly-username-badge">Нельзя изменить</span>
+                      </div>
+                      <small className="form-field-hint">
+                        Уникальный неизменяемый логин, по которому друзья находят вас в поиске
+                      </small>
+                    </div>
+
+                    {/* Отображаемое имя (никнейм) — можно менять на любое в любое время */}
+                    <div className="form-group">
+                      <label className="form-label">
+                        <User size={13} /> Отображаемое имя (никнейм)
+                      </label>
                       <input
                         className="form-input"
                         value={editName}
-                        onChange={event => {
-                          const filtered = event.target.value.replace(/[^a-zA-Z0-9]/g, '')
-                          setEditName(filtered)
-                        }}
-                        placeholder="Например: Rider77, Nazar"
-                        maxLength={30}
+                        onChange={event => setEditName(event.target.value)}
+                        placeholder="Ваше имя (русское или английское)"
+                        maxLength={50}
                       />
                       <small className="form-field-hint">
-                        Только английские буквы и цифры (a-z, A-Z, 0-9) без пробелов
+                        Вы можете в любой момент изменить отображаемое имя (русскими или английскими буквами)
                       </small>
                     </div>
 
@@ -4298,27 +4362,47 @@ function App() {
                     {authMode === 'register' && (
                       /* Форма регистрации с проверкой стандартов пароля */
                       <form className="auth-form" onSubmit={handleRegister}>
+                        {/* Поле 1: Неизменяемый уникальный Username */}
                         <div className="form-group">
                           <label className="form-label">
-                            <User size={13} /> Твой никнейм (только английские буквы и цифры) *
+                            <AtSign size={13} /> Уникальный Username (логин для друзей) *
+                          </label>
+                          <div className="username-prefix-input-wrap">
+                            <span className="username-prefix-at">@</span>
+                            <input
+                              type="text"
+                              className="form-input username-field"
+                              placeholder="macomen, rider77, alex"
+                              value={regUsername}
+                              onChange={e => {
+                                const filtered = e.target.value.replace(/[^a-zA-Z0-9]/g, '').toLowerCase()
+                                setRegUsername(filtered)
+                              }}
+                              maxLength={25}
+                              required
+                            />
+                          </div>
+                          <small className="form-field-hint">
+                            Только английские буквы и цифры (a-z, 0-9). <strong>Нельзя изменить после регистрации!</strong> По нему друзья будут находить вас.
+                          </small>
+                        </div>
+
+                        {/* Поле 2: Отображаемое имя (никнейм) — можно менять в любое время */}
+                        <div className="form-group">
+                          <label className="form-label">
+                            <User size={13} /> Отображаемое имя (никнейм) *
                           </label>
                           <input
                             type="text"
                             className="form-input"
-                            placeholder="Например: Rider77, Alex, BikeKG"
+                            placeholder="Например: Маконя, Alex, Азамат"
                             value={regName}
-                            onChange={e => {
-                              // Разрешены строго только английские буквы и цифры: никаких русских букв, пробелов и спецсимволов
-                              const filtered = e.target.value.replace(/[^a-zA-Z0-9]/g, '')
-                              setRegName(filtered)
-                            }}
-                            pattern="[a-zA-Z0-9]{3,30}"
-                            title="Только английские буквы и цифры (a-z, A-Z, 0-9), от 3 до 30 символов"
-                            maxLength={30}
+                            onChange={e => setRegName(e.target.value)}
+                            maxLength={50}
                             required
                           />
                           <small className="form-field-hint">
-                            Только английские буквы и цифры (a-z, 0-9) без пробелов и знаков
+                            Любое имя (русское или английское). Его можно менять в профиле в любой момент.
                           </small>
                         </div>
 
@@ -4341,13 +4425,13 @@ function App() {
 
                         <div className="form-group">
                           <label className="form-label">
-                            <Lock size={13} /> Пароль (стандарт безопасности) *
+                            <Lock size={13} /> Пароль (без русских букв) *
                           </label>
                           <div className="password-input-wrapper">
                             <input
                               type={showPassword ? 'text' : 'password'}
                               className="form-input password-input"
-                              placeholder="Минимум 8 символов, заглавная, цифра"
+                              placeholder="Минимум 8 символов, заглавная, цифра (латиница)"
                               value={regPassword}
                               onChange={e => setRegPassword(e.target.value)}
                               required

@@ -12,11 +12,11 @@ export async function checkDbStatus() {
   }
 }
 
-export async function apiSendCode({ email, type, name }) {
+export async function apiSendCode({ email, type, name, username }) {
   const res = await fetch(`${API_BASE}/auth/send-code`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, type, name })
+    body: JSON.stringify({ email, type, name, username })
   })
   const data = await res.json()
   if (!res.ok) {
@@ -51,11 +51,11 @@ export async function apiResetPassword({ email, code, newPassword }) {
   return data
 }
 
-export async function apiRegister({ name, email, password, phone, bikeModel, code }) {
+export async function apiRegister({ name, username, email, password, phone, bikeModel, code }) {
   const res = await fetch(`${API_BASE}/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, email, password, phone, bikeModel, code })
+    body: JSON.stringify({ name, username, email, password, phone, bikeModel, code })
   })
   const data = await res.json()
   if (!res.ok) {

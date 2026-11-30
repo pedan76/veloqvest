@@ -3160,6 +3160,99 @@ button {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
 }
 
+/* Username поля и неизменяемые бейджи */
+.username-prefix-input-wrap {
+  display: flex;
+  align-items: center;
+  position: relative;
+  background: #ffffff;
+  border-radius: 8px;
+}
+
+.username-prefix-at {
+  position: absolute;
+  left: 12px;
+  font-size: 15px;
+  font-weight: 800;
+  color: #06b6d4;
+  pointer-events: none;
+  user-select: none;
+}
+
+.form-input.username-field {
+  padding-left: 28px !important;
+  font-weight: 600;
+  color: #0f172a;
+}
+
+.readonly-username-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+}
+
+.readonly-username-text {
+  font-family: monospace;
+  font-size: 14.5px;
+  font-weight: 800;
+  color: #0284c7;
+  letter-spacing: 0.3px;
+}
+
+.readonly-username-badge {
+  font-size: 11px;
+  font-weight: 700;
+  background: #e2e8f0;
+  color: #475569;
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+.profile-username-tag {
+  display: inline-block;
+  font-size: 13px;
+  font-weight: 700;
+  color: #06b6d4;
+  background: rgba(6, 182, 212, 0.1);
+  padding: 2px 8px;
+  border-radius: 6px;
+  margin-top: 3px;
+  margin-bottom: 6px;
+}
+
+.friend-username-badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: #0284c7;
+  background: #f0fdfa;
+  border: 1px solid #ccfbf1;
+  padding: 1px 6px;
+  border-radius: 4px;
+  margin-left: 6px;
+}
+
+.chat-header-username {
+  font-size: 13px;
+  font-weight: 600;
+  color: #06b6d4;
+  margin-left: 6px;
+}
+
+.password-cyrillic-warning {
+  margin-top: 8px;
+  padding: 7px 10px;
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #dc2626;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
 .auth-form {
   display: flex;
   flex-direction: column;

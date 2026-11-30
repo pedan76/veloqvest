@@ -94,20 +94,51 @@ try {
   // колонка уже есть
 }
 
+// Добавляем неизменяемый уникальный username для пользователей
+try {
+  db.exec('ALTER TABLE users ADD COLUMN username TEXT;')
+} catch (e) {
+  // колонка уже есть
+}
+try {
+  db.prepare("UPDATE users SET username = LOWER(name) WHERE username IS NULL OR username = ''").run()
+} catch (e) {}
+try {
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(LOWER(username));')
+} catch (e) {}
+
+// Проверка пароля: минимум 8 символов, заглавная английская буква, цифра. РУССКИЕ БУКВЫ ЗАПРЕЩЕНЫ.
 function validatePassword(password) {
   if (!password || typeof password !== 'string') return false
   if (password.length > 128) return false // защита от DoS длинными строками
+  if (/[а-яёА-ЯЁ]/.test(password)) return false // русские буквы категорически запрещены
   const hasMinLength = password.length >= 8
   const hasNumber = /\d/.test(password)
-  const hasUppercase = /[A-ZА-ЯЁ]/.test(password)
+  const hasUppercase = /[A-Z]/.test(password)
   return hasMinLength && hasNumber && hasUppercase
 }
 
-// Строгая проверка никнейма: только английские буквы и цифры (a-z, A-Z, 0-9), от 3 до 30 символов
-function validateNickname(nickname) {
-  if (!nickname || typeof nickname !== 'string') return false
-  const clean = nickname.trim()
-  return /^[a-zA-Z0-9]{3,30}$/.test(clean)
+function getPasswordErrorMessage(password) {
+  if (!password || typeof password !== 'string' || password.length < 8) {
+    return 'Пароль должен содержать минимум 8 символов'
+  }
+  if (/[а-яёА-ЯЁ]/.test(password)) {
+    return 'Пароль не должен содержать русские буквы. Используйте только английские буквы, цифры и спецсимволы.'
+  }
+  if (!/[A-Z]/.test(password)) {
+    return 'Пароль должен содержать хотя бы одну заглавную английскую букву (A-Z)'
+  }
+  if (!/\d/.test(password)) {
+    return 'Пароль должен содержать хотя бы одну цифру (0-9)'
+  }
+  return null
+}
+
+// Строгая проверка username: только английские буквы и цифры (a-z, 0-9), от 3 до 25 символов (нельзя менять)
+function validateUsername(username) {
+  if (!username || typeof username !== 'string') return false
+  const clean = username.trim().toLowerCase()
+  return /^[a-zA-Z0-9]{3,25}$/.test(clean)
 }
 
 function getClientIp(req) {
@@ -231,13 +262,14 @@ const server = http.createServer(async (req, res) => {
     // 2. Отправка проверочного кода на Email (с защитой от спама и rate limiting)
     if (pathname === '/api/auth/send-code' && req.method === 'POST') {
       const ip = getClientIp(req)
-      const { email, type, name } = await parseBody(req)
+      const { email, type, name, username } = await parseBody(req)
       if (!email) {
         sendJson(res, 400, { error: 'Email обязателен' })
         return
       }
       const cleanEmail = sanitizeInput(email, 100).toLowerCase()
       const cleanName = sanitizeInput(name, 50)
+      const cleanUsername = username ? sanitizeInput(username, 30).trim().toLowerCase() : ''
 
       // Защита от спама кодами по IP (макс 5 за 10 минут)
       const ipLimit = checkRateLimit(`send_code_ip:${ip}`, { maxRequests: 5, windowMs: 10 * 60 * 1000 })
@@ -264,14 +296,14 @@ const server = http.createServer(async (req, res) => {
           return
         }
       } else if (type === 'register') {
-        if (cleanName) {
-          if (!validateNickname(cleanName)) {
-            sendJson(res, 400, { error: 'Никнейм может содержать только английские буквы и цифры (a-z, A-Z, 0-9) без пробелов и спецсимволов (от 3 до 30 символов)' })
+        if (cleanUsername) {
+          if (!validateUsername(cleanUsername)) {
+            sendJson(res, 400, { error: 'Username может содержать только английские буквы и цифры (a-z, 0-9) от 3 до 25 символов' })
             return
           }
-          const existingName = db.prepare('SELECT id FROM users WHERE LOWER(name) = LOWER(?)').get(cleanName)
-          if (existingName) {
-            sendJson(res, 409, { error: `Никнейм «${cleanName}» уже занят. Пожалуйста, выберите другой никнейм.` })
+          const existingUser = db.prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?)').get(cleanUsername)
+          if (existingUser) {
+            sendJson(res, 409, { error: `Username «@${cleanUsername}» уже занят. Пожалуйста, выберите другой.` })
             return
           }
         }
@@ -402,8 +434,9 @@ const server = http.createServer(async (req, res) => {
         return
       }
 
-      if (!validatePassword(newPassword)) {
-        sendJson(res, 400, { error: 'Пароль должен содержать минимум 8 символов, заглавную букву и цифру' })
+      const pwdErr = getPasswordErrorMessage(newPassword)
+      if (pwdErr) {
+        sendJson(res, 400, { error: pwdErr })
         return
       }
 
@@ -412,7 +445,7 @@ const server = http.createServer(async (req, res) => {
       db.prepare('UPDATE users SET password = ? WHERE email = ?').run(hashedPassword, cleanEmail)
       db.prepare('DELETE FROM verification_codes WHERE email = ?').run(cleanEmail)
 
-      const user = db.prepare('SELECT id, name, email, phone, bike_model, registered_at FROM users WHERE email = ?').get(cleanEmail)
+      const user = db.prepare('SELECT id, name, username, email, phone, bike_model, registered_at FROM users WHERE email = ?').get(cleanEmail)
 
       sendJson(res, 200, {
         ok: true,
@@ -420,6 +453,7 @@ const server = http.createServer(async (req, res) => {
         user: {
           id: user.id,
           name: user.name,
+          username: user.username || user.name.toLowerCase().replace(/[^a-zA-Z0-9]/g, ''),
           email: user.email,
           phone: user.phone,
           bikeModel: user.bike_model,
@@ -438,27 +472,34 @@ const server = http.createServer(async (req, res) => {
         return
       }
 
-      const { name, email, password, phone, bikeModel, code } = await parseBody(req)
+      const { name, username, email, password, phone, bikeModel, code } = await parseBody(req)
 
-      if (!name || !email || !password) {
-        sendJson(res, 400, { error: 'Имя, email и пароль обязательны' })
+      if (!email || !password) {
+        sendJson(res, 400, { error: 'Email и пароль обязательны' })
         return
       }
 
-      if (!validatePassword(password)) {
-        sendJson(res, 400, { error: 'Пароль должен содержать минимум 8 символов, заглавную букву и цифру' })
+      const pwdErr = getPasswordErrorMessage(password)
+      if (pwdErr) {
+        sendJson(res, 400, { error: pwdErr })
         return
       }
 
-      const cleanName = sanitizeInput(name, 50)
+      const cleanUsername = sanitizeInput(username || name, 30).trim().toLowerCase()
+      if (!validateUsername(cleanUsername)) {
+        sendJson(res, 400, { error: 'Username может содержать только английские буквы и цифры (a-z, 0-9) от 3 до 25 символов' })
+        return
+      }
+
+      const cleanName = sanitizeInput(name || cleanUsername, 50).trim()
+      if (!cleanName || cleanName.length < 2) {
+        sendJson(res, 400, { error: 'Укажите ваше имя или никнейм (от 2 символов)' })
+        return
+      }
+
       const cleanEmail = sanitizeInput(email, 100).toLowerCase()
       const cleanPhone = sanitizeInput(phone, 30)
       const cleanBikeModel = sanitizeInput(bikeModel, 50) || 'Велосипед'
-
-      if (!validateNickname(cleanName)) {
-        sendJson(res, 400, { error: 'Никнейм может содержать только английские буквы и цифры (a-z, A-Z, 0-9) без пробелов и спецсимволов (от 3 до 30 символов)' })
-        return
-      }
 
       // Если передавался проверочный код — проверяем его
       if (code) {
@@ -478,9 +519,10 @@ const server = http.createServer(async (req, res) => {
         db.prepare('DELETE FROM verification_codes WHERE email = ?').run(cleanEmail)
       }
 
-      const existingName = db.prepare('SELECT id FROM users WHERE LOWER(name) = LOWER(?)').get(cleanName)
-      if (existingName) {
-        sendJson(res, 409, { error: `Никнейм «${cleanName}» уже занят. Пожалуйста, выберите другой никнейм.` })
+      // Проверка уникальности username (неизменяемый логин)
+      const existingUser = db.prepare('SELECT id FROM users WHERE LOWER(username) = LOWER(?)').get(cleanUsername)
+      if (existingUser) {
+        sendJson(res, 409, { error: `Username «@${cleanUsername}» уже занят. Пожалуйста, выберите другой username.` })
         return
       }
 
@@ -497,13 +539,14 @@ const server = http.createServer(async (req, res) => {
       const hashedPassword = hashPassword(password)
 
       db.prepare(`
-        INSERT INTO users (id, name, email, password, phone, bike_model, registered_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(userId, cleanName, cleanEmail, hashedPassword, cleanPhone, cleanBikeModel, registeredAt)
+        INSERT INTO users (id, name, username, email, password, phone, bike_model, registered_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(userId, cleanName, cleanUsername, cleanEmail, hashedPassword, cleanPhone, cleanBikeModel, registeredAt)
 
       const user = {
         id: userId,
         name: cleanName,
+        username: cleanUsername,
         email: cleanEmail,
         phone: cleanPhone,
         bikeModel: cleanBikeModel,
@@ -535,7 +578,7 @@ const server = http.createServer(async (req, res) => {
         return
       }
 
-      const user = db.prepare('SELECT id, name, email, password, phone, bike_model, registered_at FROM users WHERE email = ?').get(cleanEmail)
+      const user = db.prepare('SELECT id, name, username, email, password, phone, bike_model, registered_at FROM users WHERE email = ?').get(cleanEmail)
 
       if (!user) {
         sendJson(res, 404, { error: 'Пользователь с таким email не найден' })
@@ -560,6 +603,7 @@ const server = http.createServer(async (req, res) => {
       const safeUser = {
         id: user.id,
         name: user.name,
+        username: user.username || user.name.toLowerCase().replace(/[^a-zA-Z0-9]/g, ''),
         email: user.email,
         phone: user.phone,
         bikeModel: user.bike_model,
@@ -578,20 +622,13 @@ const server = http.createServer(async (req, res) => {
         return
       }
 
-      const cleanName = name ? sanitizeInput(name, 50) : null
+      const cleanName = name ? sanitizeInput(name, 50).trim() : null
       const cleanBikeModel = bikeModel ? sanitizeInput(bikeModel, 50) : null
       const cleanPhone = phone ? sanitizeInput(phone, 30) : null
 
-      if (cleanName) {
-        if (!validateNickname(cleanName)) {
-          sendJson(res, 400, { error: 'Никнейм может содержать только английские буквы и цифры (a-z, A-Z, 0-9) без пробелов и спецсимволов (от 3 до 30 символов)' })
-          return
-        }
-        const existingName = db.prepare('SELECT id FROM users WHERE LOWER(name) = LOWER(?) AND id != ?').get(cleanName, userId)
-        if (existingName) {
-          sendJson(res, 409, { error: `Никнейм «${cleanName}» уже занят другим велосипедистом. Пожалуйста, выберите другой.` })
-          return
-        }
+      if (cleanName && cleanName.length < 2) {
+        sendJson(res, 400, { error: 'Имя профиля должно содержать минимум 2 символа' })
+        return
       }
 
       db.prepare(`
@@ -602,7 +639,7 @@ const server = http.createServer(async (req, res) => {
         WHERE id = ?
       `).run(cleanName, cleanBikeModel, cleanPhone, userId)
 
-      const updated = db.prepare('SELECT id, name, email, phone, bike_model, registered_at FROM users WHERE id = ?').get(userId)
+      const updated = db.prepare('SELECT id, name, username, email, phone, bike_model, registered_at FROM users WHERE id = ?').get(userId)
       if (!updated) {
         sendJson(res, 404, { error: 'Пользователь не найден' })
         return
@@ -613,6 +650,7 @@ const server = http.createServer(async (req, res) => {
         user: {
           id: updated.id,
           name: updated.name,
+          username: updated.username || updated.name.toLowerCase().replace(/[^a-zA-Z0-9]/g, ''),
           email: updated.email,
           phone: updated.phone,
           bikeModel: updated.bike_model,
@@ -722,7 +760,7 @@ const server = http.createServer(async (req, res) => {
       }
 
       const rows = db.prepare(`
-        SELECT u.id, u.name, u.bike_model as bikeModel, f.created_at as friendSince
+        SELECT u.id, u.name, u.username, u.bike_model as bikeModel, f.created_at as friendSince
         FROM friends f
         JOIN users u ON u.id = f.friend_id
         WHERE f.user_id = ?
@@ -741,6 +779,7 @@ const server = http.createServer(async (req, res) => {
 
         return {
           ...friend,
+          username: friend.username || (friend.name ? friend.name.toLowerCase().replace(/[^a-zA-Z0-9]/g, '') : ''),
           lastMessage: lastMsg || null
         }
       })
@@ -749,11 +788,11 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
-    // 10. Добавление друга по никнейму (с поддержкой русского/английского ввода)
+    // 10. Добавление друга по username (или имени)
     if (pathname === '/api/friends/add' && req.method === 'POST') {
       const { userId, nickname } = await parseBody(req)
       if (!userId || !nickname || !nickname.trim()) {
-        sendJson(res, 400, { error: 'Укажите никнейм друга' })
+        sendJson(res, 400, { error: 'Укажите username друга' })
         return
       }
 
@@ -763,7 +802,8 @@ const server = http.createServer(async (req, res) => {
         return
       }
 
-      const cleanName = sanitizeInput(nickname, 50).trim()
+      const rawInput = sanitizeInput(nickname, 50).trim()
+      const cleanUsernameQuery = rawInput.replace(/^@/, '').toLowerCase()
 
       const RU_TO_EN = {
         'а':'a', 'б':'b', 'в':'v', 'г':'g', 'д':'d', 'е':'e', 'ё':'e', 'ж':'zh',
@@ -773,24 +813,30 @@ const server = http.createServer(async (req, res) => {
       }
       const normalizeNick = str => String(str || '').toLowerCase().split('').map(c => RU_TO_EN[c] || c).join('')
 
-      // 1) Прямой поиск в базе
-      let targetUser = db.prepare('SELECT id, name, bike_model as bikeModel FROM users WHERE LOWER(name) = LOWER(?)').get(cleanName)
+      // 1) Поиск по неизменяемому username (например @macomen или macomen)
+      let targetUser = db.prepare('SELECT id, name, username, bike_model as bikeModel FROM users WHERE LOWER(username) = LOWER(?)').get(cleanUsernameQuery)
 
-      // 2) Если не найдено напрямую — ищем с транслитерацией (русский/английский)
+      // 2) Если по username не найдено — поиск по имени (name)
       if (!targetUser) {
-        const allUsers = db.prepare('SELECT id, name, bike_model as bikeModel FROM users').all()
-        const searchNorm = normalizeNick(cleanName)
-        const searchLower = cleanName.toLowerCase()
+        targetUser = db.prepare('SELECT id, name, username, bike_model as bikeModel FROM users WHERE LOWER(name) = LOWER(?)').get(rawInput)
+      }
+
+      // 3) Если не найдено напрямую — ищем с транслитерацией (русский/английский)
+      if (!targetUser) {
+        const allUsers = db.prepare('SELECT id, name, username, bike_model as bikeModel FROM users').all()
+        const searchNorm = normalizeNick(cleanUsernameQuery)
+        const searchLower = cleanUsernameQuery
 
         targetUser = allUsers.find(u => {
-          const uNorm = normalizeNick(u.name)
-          const uLower = (u.name || '').trim().toLowerCase()
-          return uLower === searchLower || uNorm === searchNorm || uNorm === searchLower || uLower === searchNorm
+          const uNick = normalizeNick(u.username || '')
+          const uName = normalizeNick(u.name || '')
+          const uRawLower = (u.username || u.name || '').trim().toLowerCase()
+          return uRawLower === searchLower || uNick === searchNorm || uName === searchNorm
         })
       }
 
       if (!targetUser) {
-        sendJson(res, 404, { error: `Велосипедист с никнеймом «${cleanName}» не найден` })
+        sendJson(res, 404, { error: `Велосипедист с username «@${cleanUsernameQuery}» не найден` })
         return
       }
 
@@ -801,7 +847,7 @@ const server = http.createServer(async (req, res) => {
 
       const alreadyFriends = db.prepare('SELECT id FROM friends WHERE user_id = ? AND friend_id = ?').get(userId, targetUser.id)
       if (alreadyFriends) {
-        sendJson(res, 409, { error: `Пользователь «${targetUser.name}» уже у вас в друзьях` })
+        sendJson(res, 409, { error: `Пользователь «${targetUser.name}» (@${targetUser.username || cleanUsernameQuery}) уже у вас в друзьях` })
         return
       }
 
@@ -823,6 +869,7 @@ const server = http.createServer(async (req, res) => {
         friend: {
           id: targetUser.id,
           name: targetUser.name,
+          username: targetUser.username || cleanUsernameQuery,
           bikeModel: targetUser.bikeModel,
           friendSince: now,
           lastMessage: null
