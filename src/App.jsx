@@ -3904,59 +3904,57 @@ function App() {
           </div>
 
           {/* НА КАРТЕ СЛЕВА — МЕТКИ О ПОВОРОТАХ */}
-          <div className="cockpit-left-turns-panel">
-            {routeSteps && routeSteps.length > 1 ? (
-              <>
-                {/* Главный ближайший поворот */}
-                <div className="cockpit-next-turn-box">
-                  <div className="turn-arrow-circle">
-                    {renderStepIcon(routeSteps[1], 28)}
-                  </div>
-                  <div className="turn-text-info">
-                    <div className="turn-distance-badge">
-                      через {routeSteps[0].distance >= 1000 ? (routeSteps[0].distance / 1000).toFixed(1) + ' км' : Math.round(routeSteps[0].distance) + ' м'}
-                    </div>
-                    <div className="turn-street-title">
-                      {formatStepInstruction(routeSteps[1])}
-                    </div>
-                    {isBikeLaneStreet(routeSteps[1]?.name) && (
-                      <div className="turn-bikelane-pill">
-                        <Bike size={12} /> Велодорожка
-                      </div>
-                    )}
-                  </div>
+          {routeSteps && routeSteps.length > 1 ? (
+            <div className="cockpit-left-turns-panel">
+              {/* Главный ближайший поворот */}
+              <div className="cockpit-next-turn-box">
+                <div className="turn-arrow-circle">
+                  {renderStepIcon(routeSteps[1], 28)}
                 </div>
-
-                {/* Список следующих поворотов */}
-                {routeSteps.length > 2 && (
-                  <div className="cockpit-upcoming-turns-box">
-                    <div className="upcoming-header-label">СЛЕДУЮЩИЕ ПОВОРОТЫ:</div>
-                    {routeSteps.slice(2, 5).map((step, uIdx) => (
-                      <div key={`u-step-${uIdx}`} className="upcoming-turn-row">
-                        <div className="upcoming-turn-icon">
-                          {renderStepIcon(step, 16)}
-                        </div>
-                        <div className="upcoming-turn-details">
-                          <span className="upcoming-turn-instruction">{formatStepInstruction(step)}</span>
-                          <span className="upcoming-turn-dist">
-                            {step.distance >= 1000 ? `${(step.distance / 1000).toFixed(1)} км` : `${Math.round(step.distance)} м`}
-                          </span>
-                        </div>
-                      </div>
-                    ))}
+                <div className="turn-text-info">
+                  <div className="turn-distance-badge">
+                    через {routeSteps[0].distance >= 1000 ? (routeSteps[0].distance / 1000).toFixed(1) + ' км' : Math.round(routeSteps[0].distance) + ' м'}
                   </div>
-                )}
-              </>
-            ) : (
+                  <div className="turn-street-title">
+                    {formatStepInstruction(routeSteps[1])}
+                  </div>
+                  {isBikeLaneStreet(routeSteps[1]?.name) && (
+                    <div className="turn-bikelane-pill">
+                      <Bike size={12} /> Велодорожка
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Список следующих поворотов */}
+              {routeSteps.length > 2 && (
+                <div className="cockpit-upcoming-turns-box">
+                  <div className="upcoming-header-label">СЛЕДУЮЩИЕ ПОВОРОТЫ:</div>
+                  {routeSteps.slice(2, 5).map((step, uIdx) => (
+                    <div key={`u-step-${uIdx}`} className="upcoming-turn-row">
+                      <div className="upcoming-turn-icon">
+                        {renderStepIcon(step, 16)}
+                      </div>
+                      <div className="upcoming-turn-details">
+                        <span className="upcoming-turn-instruction">{formatStepInstruction(step)}</span>
+                        <span className="upcoming-turn-dist">
+                          {step.distance >= 1000 ? `${(step.distance / 1000).toFixed(1)} км` : `${Math.round(step.distance)} м`}
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : !tracking ? (
+            <div className="cockpit-left-turns-panel">
               <div className="cockpit-free-ride-box">
                 <div className="free-ride-title">
                   <Bike size={18} color="#10b981" />
                   <span>Свободное катание</span>
                 </div>
                 <p>
-                  {tracking
-                    ? 'GPS-спидометр активен. Выберите маршрут на карте или просто катайтесь!'
-                    : 'Нажмите зелёную кнопку СТАРТ сверху для замера скорости и времени.'}
+                  Нажмите зелёную кнопку СТАРТ сверху для замера скорости и времени.
                 </p>
                 <button
                   type="button"
@@ -3970,8 +3968,8 @@ function App() {
                   <Route size={13} /> Построить маршрут
                 </button>
               </div>
-            )}
-          </div>
+            </div>
+          ) : null}
         </div>
       )}
     </div>
