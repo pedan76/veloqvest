@@ -96,6 +96,7 @@ export async function apiGetRoutes(userId) {
   if (!res.ok) {
     throw new Error(data.error || 'Ошибка получения маршрутов')
   }
+  if (Array.isArray(data)) return data
   return data.routes || []
 }
 

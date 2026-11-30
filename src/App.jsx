@@ -1629,6 +1629,7 @@ function App() {
   const [editBikeModel, setEditBikeModel] = useState('')
   const [profileSavedMsg, setProfileSavedMsg] = useState('')
   const [profileError, setProfileError] = useState('')
+  const [routeSavedToast, setRouteSavedToast] = useState(false)
 
   // Загрузка маршрутов текущего аккаунта из базы данных SQLite
   useEffect(() => {
@@ -1636,8 +1637,12 @@ function App() {
       if (currentUser && currentUser.id) {
         try {
           const dbRoutes = await apiGetRoutes(currentUser.id)
-          if (Array.isArray(dbRoutes)) {
-            setSavedRoutes(dbRoutes)
+          const validDbRoutes = Array.isArray(dbRoutes) ? dbRoutes : (dbRoutes?.routes || [])
+          if (validDbRoutes.length > 0) {
+            setSavedRoutes(validDbRoutes)
+            try {
+              localStorage.setItem('veloquest_saved_routes_' + currentUser.id, JSON.stringify(validDbRoutes))
+            } catch { }
             return
           }
         } catch (e) {
@@ -1645,10 +1650,15 @@ function App() {
         }
       }
 
-      // Fallback на localStorage если аккаунт гостевой
+      // Fallback на localStorage если аккаунт гостевой или оффлайн
       try {
         const local = localStorage.getItem('veloquest_saved_routes_' + (currentUser?.id || 'guest'))
-        if (local) setSavedRoutes(JSON.parse(local))
+        if (local) {
+          const parsed = JSON.parse(local)
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setSavedRoutes(parsed)
+          }
+        }
       } catch { }
     }
 
@@ -2104,7 +2114,7 @@ function App() {
     setIsRouteSaved(true)
 
     const route = {
-      id: Date.now(),
+      id: 'rt_' + Date.now(),
       userId: currentUser?.id || 'guest',
       start: [...startPoint],
       mid: midPoint ? [...midPoint] : null,
@@ -2113,18 +2123,25 @@ function App() {
       time: routeDuration,
       coordinates: routeCoordinates,
       steps: routeSteps,
-      summary: routeSummary,
+      summary: routeSummary || 'Веломаршрут по Бишкеку',
       usedBikeLanes,
       bikeLaneDistance,
       elevation: routeElevation
     }
 
-    // Сохраняем в базу данных SQLite на компьютере (если пользователь авторизован)
+    // Сохраняем в базу данных SQLite (если пользователь авторизован)
     if (currentUser && currentUser.id) {
       try {
         const savedDbRoute = await apiSaveRoute(route)
         if (savedDbRoute) {
-          setSavedRoutes(previous => [savedDbRoute, ...previous])
+          setSavedRoutes(previous => [savedDbRoute, ...previous.filter(r => r.id !== savedDbRoute.id)])
+          try {
+            const localKey = 'veloquest_saved_routes_' + currentUser.id
+            const cur = JSON.parse(localStorage.getItem(localKey) || '[]')
+            localStorage.setItem(localKey, JSON.stringify([savedDbRoute, ...cur.filter(r => r.id !== savedDbRoute.id)]))
+          } catch { }
+          setRouteSavedToast(true)
+          setTimeout(() => setRouteSavedToast(false), 3500)
           return
         }
       } catch (err) {
@@ -2132,14 +2149,16 @@ function App() {
       }
     }
 
-    // Резервное сохранение
+    // Резервное сохранение в localStorage
     setSavedRoutes(previous => {
-      const next = [route, ...previous]
+      const next = [route, ...previous.filter(r => r.id !== route.id)]
       try {
         localStorage.setItem('veloquest_saved_routes_' + (currentUser?.id || 'guest'), JSON.stringify(next))
       } catch { }
       return next
     })
+    setRouteSavedToast(true)
+    setTimeout(() => setRouteSavedToast(false), 3500)
   }
 
   async function deleteSavedRoute(routeId) {
@@ -2573,6 +2592,18 @@ function App() {
         localStorage.setItem('veloquest_user', JSON.stringify(loggedUser))
         setAuthSuccess(`С возвращением, ${loggedUser.name}! Все маршруты загружены из базы данных. 👋`)
         setRegPassword('')
+
+        // Автомиграция маршрутов, сохранённых в гостевом режиме
+        try {
+          const guestRoutes = JSON.parse(localStorage.getItem('veloquest_saved_routes_guest') || '[]')
+          if (Array.isArray(guestRoutes) && guestRoutes.length > 0) {
+            for (const r of guestRoutes) {
+              const toSave = { ...r, userId: loggedUser.id }
+              apiSaveRoute(toSave).catch(() => {})
+            }
+            localStorage.removeItem('veloquest_saved_routes_guest')
+          }
+        } catch { }
         return
       }
     } catch (loginErr) {
@@ -2731,24 +2762,30 @@ function App() {
       if (currentUser && currentUser.id) {
         try {
           const dbSaved = await apiSaveRoute(savedRide)
-          if (dbSaved) {
-            setSavedRoutes(prev => [dbSaved, ...prev])
-          } else {
-            setSavedRoutes(prev => [savedRide, ...prev])
-          }
+          const actualRide = dbSaved || savedRide
+          setSavedRoutes(prev => [actualRide, ...prev.filter(r => r.id !== actualRide.id)])
+          try {
+            const localKey = 'veloquest_saved_routes_' + currentUser.id
+            const currentLocal = JSON.parse(localStorage.getItem(localKey) || '[]')
+            localStorage.setItem(localKey, JSON.stringify([actualRide, ...currentLocal.filter(r => r.id !== actualRide.id)]))
+          } catch { }
         } catch (err) {
           console.warn('Ошибка сохранения заезда в SQLite:', err.message)
-          setSavedRoutes(prev => [savedRide, ...prev])
+          setSavedRoutes(prev => [savedRide, ...prev.filter(r => r.id !== savedRide.id)])
+          try {
+            const localKey = 'veloquest_saved_routes_' + currentUser.id
+            const currentLocal = JSON.parse(localStorage.getItem(localKey) || '[]')
+            localStorage.setItem(localKey, JSON.stringify([savedRide, ...currentLocal.filter(r => r.id !== savedRide.id)]))
+          } catch { }
         }
       } else {
-        setSavedRoutes(prev => [savedRide, ...prev])
+        setSavedRoutes(prev => [savedRide, ...prev.filter(r => r.id !== savedRide.id)])
+        try {
+          const localKey = 'veloquest_saved_routes_guest'
+          const currentLocal = JSON.parse(localStorage.getItem(localKey) || '[]')
+          localStorage.setItem(localKey, JSON.stringify([savedRide, ...currentLocal.filter(r => r.id !== savedRide.id)]))
+        } catch { }
       }
-
-      try {
-        const localKey = 'veloquest_saved_routes_' + (currentUser?.id || 'guest')
-        const currentLocal = JSON.parse(localStorage.getItem(localKey) || '[]')
-        localStorage.setItem(localKey, JSON.stringify([savedRide, ...currentLocal]))
-      } catch { }
 
       setRideSavedModal({
         distance: totalDist,
@@ -3006,6 +3043,9 @@ function App() {
                         className="green-button cockpit-launch-btn"
                         style={{ background: 'linear-gradient(135deg, #06b6d4 0%, #0284c7 100%)', color: '#ffffff', fontWeight: 800, padding: '12px 16px', fontSize: '14.5px' }}
                         onClick={() => {
+                          if (!isRouteSaved && startPoint && finishPoint) {
+                            saveRoute()
+                          }
                           setIsCockpitOpen(true)
                           if (!tracking) startTracking()
                         }}
@@ -5224,6 +5264,14 @@ function App() {
               )}
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Всплывающее уведомление о сохранении маршрута */}
+      {routeSavedToast && (
+        <div className="route-saved-toast">
+          <CheckCircle2 size={18} color="#10b981" />
+          <span>Маршрут сохранён в ваших маршрутах!</span>
         </div>
       )}
     </div>
