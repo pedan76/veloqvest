@@ -1,5 +1,5 @@
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import {
   MapContainer,
   TileLayer,
@@ -1757,6 +1757,10 @@ function App() {
   const [rideSeconds, setRideSeconds] = useState(0)
   const [rideDistanceKm, setRideDistanceKm] = useState(0)
   const [isCockpitOpen, setIsCockpitOpen] = useState(false)
+  const [recordedTrack, setRecordedTrack] = useState([])
+  const [stopConfirming, setStopConfirming] = useState(false)
+  const [rideSavedModal, setRideSavedModal] = useState(null)
+  const stopTimeoutRef = useRef(null)
 
   // Таймер времени текущей поездки
   useEffect(() => {
@@ -2146,12 +2150,40 @@ function App() {
     setRideDistanceKm(0)
     setPrevPos(null)
     setPrevTime(null)
+    setStopConfirming(false)
 
+    // 1. Сразу определяем текущее местоположение при старте
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        const startCoords = [pos.coords.latitude, pos.coords.longitude]
+        setCurrentLocation(startCoords)
+        setRecordedTrack([startCoords])
+        setPrevPos(startCoords)
+        setPrevTime(Date.now())
+      },
+      err => {
+        console.warn('Ошибка начальной геолокации при старте:', err)
+      },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 0 }
+    )
+
+    // 2. Непрерывное отслеживание движения и отрисовка маршрута в реальном времени
     const id = navigator.geolocation.watchPosition(
       pos => {
         const coords = [pos.coords.latitude, pos.coords.longitude]
         const now = Date.now()
         setCurrentLocation(coords)
+
+        // Добавляем точку в маршрут движения (если сместились больше чем на 3 метра)
+        setRecordedTrack(track => {
+          if (track.length === 0) return [coords]
+          const last = track[track.length - 1]
+          const d = calculateDistance(last, coords)
+          if (d >= 0.003) {
+            return [...track, coords]
+          }
+          return track
+        })
 
         if (pos.coords.speed !== null && pos.coords.speed !== undefined && pos.coords.speed >= 0) {
           const kmh = Math.round(pos.coords.speed * 3.6)
@@ -2176,17 +2208,102 @@ function App() {
           return coords
         })
       },
-      () => { },
+      err => {
+        console.warn('Ошибка watchPosition:', err)
+      },
       { enableHighAccuracy: true, maximumAge: 0 }
     )
     setWatchId(id)
   }
 
-  function stopTracking() {
+  // Защита от случайного нажатия: СТОП требует 2 нажатий
+  function handleStopClick() {
+    if (!stopConfirming) {
+      setStopConfirming(true)
+      if (stopTimeoutRef.current) clearTimeout(stopTimeoutRef.current)
+      stopTimeoutRef.current = setTimeout(() => {
+        setStopConfirming(false)
+      }, 3500)
+      return
+    }
+
+    if (stopTimeoutRef.current) clearTimeout(stopTimeoutRef.current)
+    setStopConfirming(false)
+    finishAndSaveRide()
+  }
+
+  // Завершение и автоматическое сохранение пройденного маршрута в базу данных
+  async function finishAndSaveRide() {
     if (watchId !== null) navigator.geolocation.clearWatch(watchId)
     setWatchId(null)
     setTracking(false)
     setSpeed(0)
+
+    const trackPoints = recordedTrack
+    const totalDist = rideDistanceKm > 0
+      ? parseFloat(rideDistanceKm.toFixed(2))
+      : trackPoints.length > 1
+        ? parseFloat(calculateDistance(trackPoints[0], trackPoints[trackPoints.length - 1]).toFixed(2))
+        : 0
+
+    const totalMinutes = Math.max(1, Math.round(rideSeconds / 60))
+    const nowTimeStr = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+    const nowDateStr = new Date().toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })
+
+    if (trackPoints.length >= 2 || totalDist > 0) {
+      const startP = trackPoints[0] || currentLocation || BISHKEK
+      const finishP = trackPoints[trackPoints.length - 1] || currentLocation || BISHKEK
+
+      const savedRide = {
+        id: 'ride_' + Date.now(),
+        userId: currentUser?.id || 'guest',
+        start: startP,
+        mid: null,
+        finish: finishP,
+        distance: totalDist,
+        time: totalMinutes,
+        coordinates: trackPoints.length > 0 ? trackPoints : [startP, finishP],
+        steps: [],
+        summary: `Заезд ${nowDateStr} в ${nowTimeStr} (макс. ${maxSpeed} км/ч)`,
+        usedBikeLanes: [],
+        bikeLaneDistance: 0,
+        elevation: null,
+        createdAt: `${nowDateStr} ${nowTimeStr}`
+      }
+
+      if (currentUser && currentUser.id) {
+        try {
+          const dbSaved = await apiSaveRoute(savedRide)
+          if (dbSaved) {
+            setSavedRoutes(prev => [dbSaved, ...prev])
+          } else {
+            setSavedRoutes(prev => [savedRide, ...prev])
+          }
+        } catch (err) {
+          console.warn('Ошибка сохранения заезда в SQLite:', err.message)
+          setSavedRoutes(prev => [savedRide, ...prev])
+        }
+      } else {
+        setSavedRoutes(prev => [savedRide, ...prev])
+      }
+
+      try {
+        const localKey = 'veloquest_saved_routes_' + (currentUser?.id || 'guest')
+        const currentLocal = JSON.parse(localStorage.getItem(localKey) || '[]')
+        localStorage.setItem(localKey, JSON.stringify([savedRide, ...currentLocal]))
+      } catch { }
+
+      setRideSavedModal({
+        distance: totalDist,
+        time: totalMinutes,
+        seconds: rideSeconds,
+        maxSpeed: maxSpeed
+      })
+    }
+  }
+
+  function stopTracking() {
+    handleStopClick()
   }
 
   return (
@@ -3073,8 +3190,21 @@ function App() {
                         <Play size={13} /> Старт GPS трекера
                       </button>
                     ) : (
-                      <button className="compact-bar-btn stop" onClick={stopTracking}>
-                        <Square size={13} /> Стоп GPS (макс {maxSpeed} км/ч)
+                      <button
+                        type="button"
+                        className={`compact-bar-btn stop ${stopConfirming ? 'confirming-active' : ''}`}
+                        onClick={handleStopClick}
+                        title={stopConfirming ? 'Нажмите ещё раз для подтверждения остановки' : 'Остановить поездку (требует 2 нажатий)'}
+                      >
+                        {stopConfirming ? (
+                          <>
+                            <AlertTriangle size={13} /> Ещё раз для стоп (2/2)
+                          </>
+                        ) : (
+                          <>
+                            <Square size={13} /> Стоп GPS (макс {maxSpeed} км/ч)
+                          </>
+                        )}
                       </button>
                     )}
 
@@ -3158,6 +3288,20 @@ function App() {
                         <Marker position={currentLocation} icon={myLocationIcon}>
                           <Popup>Ты здесь!</Popup>
                         </Marker>
+                      )}
+
+                      {/* Живой трек движения по GPS */}
+                      {recordedTrack.length > 1 && (
+                        <Polyline
+                          positions={recordedTrack}
+                          pathOptions={{
+                            color: '#06b6d4',
+                            weight: 6,
+                            opacity: 0.98,
+                            lineCap: 'round',
+                            lineJoin: 'round'
+                          }}
+                        />
                       )}
 
                       {/* Сеть велодорожек на карте навигации (постоянно отображаются) */}
@@ -3821,6 +3965,32 @@ function App() {
                 </>
               )}
 
+              {/* Живой маршрут движения, который строится прямо при поездке */}
+              {recordedTrack.length > 1 && (
+                <>
+                  <Polyline
+                    positions={recordedTrack}
+                    pathOptions={{
+                      color: '#0891b2',
+                      weight: 10,
+                      opacity: 0.45,
+                      lineCap: 'round',
+                      lineJoin: 'round'
+                    }}
+                  />
+                  <Polyline
+                    positions={recordedTrack}
+                    pathOptions={{
+                      color: '#06b6d4',
+                      weight: 6,
+                      opacity: 0.98,
+                      lineCap: 'round',
+                      lineJoin: 'round'
+                    }}
+                  />
+                </>
+              )}
+
               {/* Текущее местоположение велосипедиста */}
               {currentLocation && (
                 <Marker position={currentLocation} icon={myLocationIcon}>
@@ -3892,12 +4062,21 @@ function App() {
               ) : (
                 <button
                   type="button"
-                  className="cockpit-btn-stop"
-                  onClick={stopTracking}
-                  title="Остановить поездку"
+                  className={`cockpit-btn-stop ${stopConfirming ? 'confirming-active' : ''}`}
+                  onClick={handleStopClick}
+                  title={stopConfirming ? 'Нажмите ещё раз для подтверждения остановки' : 'Остановить поездку (требует 2 нажатий)'}
                 >
-                  <Square size={18} />
-                  <span>СТОП</span>
+                  {stopConfirming ? (
+                    <>
+                      <AlertTriangle size={18} className="pulse-icon" />
+                      <span>ЕЩЁ РАЗ ДЛЯ СТОП (2/2)</span>
+                    </>
+                  ) : (
+                    <>
+                      <Square size={18} />
+                      <span>СТОП</span>
+                    </>
+                  )}
                 </button>
               )}
             </div>
@@ -3970,6 +4149,57 @@ function App() {
               </div>
             </div>
           ) : null}
+        </div>
+      )}
+
+      {/* Модальное окно успешного сохранения поездки */}
+      {rideSavedModal && (
+        <div className="ride-saved-modal-backdrop" onClick={() => setRideSavedModal(null)}>
+          <div className="ride-saved-card" onClick={e => e.stopPropagation()}>
+            <div className="ride-saved-badge-icon">
+              <Award size={38} color="#f59e0b" />
+            </div>
+            <h3>🎉 Поездка завершена и сохранена!</h3>
+            <p className="ride-saved-subtitle">Маршрут поездки сохранён в базу данных.</p>
+
+            <div className="ride-saved-metrics-row">
+              <div className="saved-metric-cell">
+                <span className="saved-metric-label">Дистанция</span>
+                <strong className="saved-metric-val">{rideSavedModal.distance} км</strong>
+              </div>
+              <div className="saved-metric-cell">
+                <span className="saved-metric-label">Время</span>
+                <strong className="saved-metric-val">{formatRideTime(rideSavedModal.seconds)}</strong>
+              </div>
+              <div className="saved-metric-cell">
+                <span className="saved-metric-label">Макс. скорость</span>
+                <strong className="saved-metric-val text-amber">{rideSavedModal.maxSpeed} км/ч</strong>
+              </div>
+            </div>
+
+            <div className="ride-saved-actions">
+              <button
+                type="button"
+                className="green-button"
+                style={{ width: '100%', justifyContent: 'center', padding: '12px', fontSize: '14px', fontWeight: 800 }}
+                onClick={() => {
+                  setRideSavedModal(null)
+                  setIsCockpitOpen(false)
+                  setActiveTab('Маршруты')
+                }}
+              >
+                Посмотреть в «Мои маршруты»
+              </button>
+              <button
+                type="button"
+                className="grey-button"
+                style={{ width: '100%', justifyContent: 'center', padding: '10px', fontSize: '13px' }}
+                onClick={() => setRideSavedModal(null)}
+              >
+                Закрыть
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

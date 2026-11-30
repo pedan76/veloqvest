@@ -3797,6 +3797,129 @@ button { cursor: pointer; }
   }
 }
 
+/* ── СТИЛИ ДЛЯ ДВОЙНОГО НАЖАТИЯ СТОП И МОДАЛКИ СОХРАНЕНИЯ ── */
+
+.cockpit-btn-stop.confirming-active,
+.compact-bar-btn.stop.confirming-active {
+  background: #dc2626 !important;
+  color: #ffffff !important;
+  border: 2px solid #fca5a5 !important;
+  animation: stopPulse 0.6s infinite alternate ease-in-out;
+  transform: scale(1.05);
+}
+
+@keyframes stopPulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.7);
+    filter: brightness(1);
+  }
+  100% {
+    box-shadow: 0 0 0 10px rgba(220, 38, 38, 0);
+    filter: brightness(1.2);
+  }
+}
+
+.pulse-icon {
+  animation: rotateShake 0.4s infinite ease-in-out;
+}
+
+@keyframes rotateShake {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-10deg); }
+  75% { transform: rotate(10deg); }
+}
+
+/* Модальное окно успешного заезда */
+.ride-saved-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9999999;
+  background: rgba(15, 23, 42, 0.75);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  animation: fadeIn 0.2s ease;
+}
+
+.ride-saved-card {
+  background: #ffffff;
+  border-radius: 24px;
+  width: 100%;
+  max-width: 440px;
+  padding: 28px 24px 24px 24px;
+  text-align: center;
+  box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  animation: modalPop 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.ride-saved-badge-icon {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: #fef3c7;
+  display: grid;
+  place-items: center;
+  margin-bottom: 12px;
+  box-shadow: 0 4px 14px rgba(245, 158, 11, 0.25);
+}
+
+.ride-saved-card h3 {
+  font-size: 19px;
+  font-weight: 900;
+  color: #0f172a;
+  margin: 0 0 6px 0;
+}
+
+.ride-saved-subtitle {
+  font-size: 13px;
+  color: #64748b;
+  margin: 0 0 18px 0;
+}
+
+.ride-saved-metrics-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 10px;
+  width: 100%;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 16px;
+  padding: 14px 10px;
+  margin-bottom: 20px;
+}
+
+.saved-metric-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.saved-metric-label {
+  font-size: 10px;
+  font-weight: 700;
+  color: #94a3b8;
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.saved-metric-val {
+  font-size: 16px;
+  font-weight: 900;
+  color: #0f172a;
+}
+
+.ride-saved-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+
 
 
 
