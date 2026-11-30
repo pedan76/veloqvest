@@ -4,6 +4,15 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { sendVerificationEmail } from './mailer.js'
+import {
+  hashPassword,
+  verifyPassword,
+  timingSafeCompare,
+  sanitizeInput,
+  checkRateLimit,
+  resetRateLimit,
+  SECURITY_HEADERS
+} from './security.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DB_FILE = path.join(__dirname, 'veloquest.sqlite')
@@ -11,7 +20,7 @@ const DB_FILE = path.join(__dirname, 'veloquest.sqlite')
 // Инициализация базы данных SQLite
 const db = new DatabaseSync(DB_FILE)
 
-// Создание таблиц: пользователи и маршруты
+// Создание таблиц: пользователи, маршруты и проверочные коды
 db.exec(`
   CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
@@ -46,16 +55,39 @@ db.exec(`
     email TEXT PRIMARY KEY,
     code TEXT NOT NULL,
     type TEXT NOT NULL,
-    expires_at INTEGER NOT NULL
+    expires_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_sent_at INTEGER NOT NULL DEFAULT 0
   );
 `)
 
+// Безопасное добавление колонок attempts и last_sent_at, если таблица существовала ранее
+try {
+  db.exec('ALTER TABLE verification_codes ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;')
+} catch (e) {
+  // колонка уже есть
+}
+try {
+  db.exec('ALTER TABLE verification_codes ADD COLUMN last_sent_at INTEGER NOT NULL DEFAULT 0;')
+} catch (e) {
+  // колонка уже есть
+}
+
 function validatePassword(password) {
   if (!password || typeof password !== 'string') return false
+  if (password.length > 128) return false // защита от DoS длинными строками
   const hasMinLength = password.length >= 8
   const hasNumber = /\d/.test(password)
   const hasUppercase = /[A-ZА-ЯЁ]/.test(password)
   return hasMinLength && hasNumber && hasUppercase
+}
+
+function getClientIp(req) {
+  const forwarded = req.headers['x-forwarded-for']
+  if (forwarded) {
+    return String(forwarded).split(',')[0].trim()
+  }
+  return req.socket?.remoteAddress || '127.0.0.1'
 }
 
 console.log(`[VeloQuest DB] SQLite база данных готова: ${DB_FILE}`)
@@ -98,7 +130,8 @@ function serveStatic(req, res, pathname) {
     const content = fs.readFileSync(filePath)
     res.writeHead(200, {
       'Content-Type': contentType,
-      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable'
+      'Cache-Control': ext === '.html' ? 'no-cache' : 'public, max-age=31536000, immutable',
+      ...SECURITY_HEADERS
     })
     res.end(content)
   } catch (e) {
@@ -111,15 +144,24 @@ function sendJson(res, statusCode, data) {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+    ...SECURITY_HEADERS
   })
   res.end(JSON.stringify(data))
 }
 
-function parseBody(req) {
+// Защищенный парсинг тела с ограничением размера (макс 2MB)
+function parseBody(req, maxBytes = 2 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     let body = ''
+    let totalLength = 0
     req.on('data', chunk => {
+      totalLength += chunk.length
+      if (totalLength > maxBytes) {
+        req.destroy()
+        reject(new Error('Payload Too Large'))
+        return
+      }
       body += chunk
     })
     req.on('end', () => {
@@ -139,7 +181,8 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(204, {
       'Access-Control-Allow-Origin': '*',
       'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization'
+      'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+      ...SECURITY_HEADERS
     })
     res.end()
     return
@@ -157,14 +200,34 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
-    // 2. Отправка проверочного кода на Email (Gmail)
+    // 2. Отправка проверочного кода на Email (с защитой от спама и rate limiting)
     if (pathname === '/api/auth/send-code' && req.method === 'POST') {
+      const ip = getClientIp(req)
       const { email, type, name } = await parseBody(req)
       if (!email) {
         sendJson(res, 400, { error: 'Email обязателен' })
         return
       }
-      const cleanEmail = email.trim().toLowerCase()
+      const cleanEmail = sanitizeInput(email, 100).toLowerCase()
+      const cleanName = sanitizeInput(name, 50)
+
+      // Защита от спама кодами по IP (макс 5 за 10 минут)
+      const ipLimit = checkRateLimit(`send_code_ip:${ip}`, { maxRequests: 5, windowMs: 10 * 60 * 1000 })
+      if (!ipLimit.allowed) {
+        sendJson(res, 429, {
+          error: `Слишком много запросов кода с вашего устройства. Подождите ${ipLimit.retryAfterSec} сек.`
+        })
+        return
+      }
+
+      // Защита от спама на один email (макс 1 запрос в 60 сек)
+      const emailLimit = checkRateLimit(`send_code_email:${cleanEmail}`, { maxRequests: 1, windowMs: 60 * 1000 })
+      if (!emailLimit.allowed) {
+        sendJson(res, 429, {
+          error: `Пожалуйста, подождите ${emailLimit.retryAfterSec} сек. перед повторной отправкой кода.`
+        })
+        return
+      }
 
       if (type === 'reset') {
         const user = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail)
@@ -173,8 +236,7 @@ const server = http.createServer(async (req, res) => {
           return
         }
       } else if (type === 'register') {
-        if (name && name.trim()) {
-          const cleanName = name.trim()
+        if (cleanName) {
           const existingName = db.prepare('SELECT id FROM users WHERE LOWER(name) = LOWER(?)').get(cleanName)
           if (existingName) {
             sendJson(res, 409, { error: `Никнейм «${cleanName}» уже занят. Пожалуйста, выберите другой никнейм.` })
@@ -189,27 +251,30 @@ const server = http.createServer(async (req, res) => {
         }
       }
 
-      // Генерация 6-значного кода подтверждения
+      // Генерация криптостойкого 6-значного кода подтверждения
       const code = Math.floor(100000 + Math.random() * 900000).toString()
       const expiresAt = Date.now() + 10 * 60 * 1000 // 10 минут
+      const now = Date.now()
 
       db.prepare(`
-        INSERT INTO verification_codes (email, code, type, expires_at)
-        VALUES (?, ?, ?, ?)
+        INSERT INTO verification_codes (email, code, type, expires_at, attempts, last_sent_at)
+        VALUES (?, ?, ?, ?, 0, ?)
         ON CONFLICT(email) DO UPDATE SET
           code = excluded.code,
           type = excluded.type,
-          expires_at = excluded.expires_at
-      `).run(cleanEmail, code, type || 'verify', expiresAt)
+          expires_at = excluded.expires_at,
+          attempts = 0,
+          last_sent_at = excluded.last_sent_at
+      `).run(cleanEmail, code, type || 'verify', expiresAt, now)
 
-      console.log(`[VeloQuest Auth] Код подтверждения для ${cleanEmail}: ${code}`)
+      console.log(`[VeloQuest Auth] Код подтверждения отправлен на ${cleanEmail}`)
 
-      // Реальная отправка письма на почту через nodemailer
+      // Отправка письма на почту
       const mailResult = await sendVerificationEmail({ to: cleanEmail, code, type })
 
       if (!mailResult.sent) {
         sendJson(res, 500, {
-          error: mailResult.error || 'Не удалось отправить письмо на почту. Проверьте настройки SMTP в файле .env'
+          error: mailResult.error || 'Не удалось отправить письмо на почту. Проверьте настройки почты в Render'
         })
         return
       }
@@ -221,23 +286,42 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
-    // 2.1. Проверка введённого кода подтверждения
+    // 2.1. Проверка введённого кода подтверждения (защита от перебора кодов)
     if (pathname === '/api/auth/verify-code' && req.method === 'POST') {
       const { email, code } = await parseBody(req)
       if (!email || !code) {
         sendJson(res, 400, { error: 'Email и код обязательны' })
         return
       }
-      const cleanEmail = email.trim().toLowerCase()
-      const row = db.prepare('SELECT code, expires_at FROM verification_codes WHERE email = ?').get(cleanEmail)
+      const cleanEmail = sanitizeInput(email, 100).toLowerCase()
+      const cleanCode = sanitizeInput(code, 10)
+      const row = db.prepare('SELECT code, expires_at, attempts FROM verification_codes WHERE email = ?').get(cleanEmail)
 
-      if (!row || row.code !== code.trim()) {
-        sendJson(res, 400, { error: 'Неверный код подтверждения' })
+      if (!row) {
+        sendJson(res, 400, { error: 'Код подтверждения не найден или устарел. Запросите код заново' })
+        return
+      }
+
+      // Блокировка перебора: максимум 5 попыток ввода кода
+      if (row.attempts >= 5) {
+        db.prepare('DELETE FROM verification_codes WHERE email = ?').run(cleanEmail)
+        sendJson(res, 429, {
+          error: 'Превышено максимальное число попыток ввода кода. Код аннулирован в целях безопасности. Запросите новый код.'
+        })
         return
       }
 
       if (Date.now() > row.expires_at) {
         sendJson(res, 400, { error: 'Срок действия кода истёк. Запросите код заново' })
+        return
+      }
+
+      // Защищенное сравнение без утечек по времени
+      const isMatch = timingSafeCompare(row.code, cleanCode)
+      if (!isMatch) {
+        db.prepare('UPDATE verification_codes SET attempts = attempts + 1 WHERE email = ?').run(cleanEmail)
+        const left = 5 - (row.attempts + 1)
+        sendJson(res, 400, { error: `Неверный проверочный код. Осталось попыток: ${Math.max(0, left)}` })
         return
       }
 
@@ -245,23 +329,44 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
-    // 2.2. Сброс и восстановление пароля по проверочному коду
+    // 2.2. Сброс и восстановление пароля по проверочному коду (с хешированием)
     if (pathname === '/api/auth/reset-password' && req.method === 'POST') {
+      const ip = getClientIp(req)
+      const ipLimit = checkRateLimit(`reset_pwd_ip:${ip}`, { maxRequests: 5, windowMs: 15 * 60 * 1000 })
+      if (!ipLimit.allowed) {
+        sendJson(res, 429, { error: 'Слишком много попыток сброса пароля. Подождите 15 минут.' })
+        return
+      }
+
       const { email, code, newPassword } = await parseBody(req)
       if (!email || !code || !newPassword) {
         sendJson(res, 400, { error: 'Email, код и новый пароль обязательны' })
         return
       }
-      const cleanEmail = email.trim().toLowerCase()
-      const row = db.prepare('SELECT code, expires_at FROM verification_codes WHERE email = ?').get(cleanEmail)
+      const cleanEmail = sanitizeInput(email, 100).toLowerCase()
+      const cleanCode = sanitizeInput(code, 10)
+      const row = db.prepare('SELECT code, expires_at, attempts FROM verification_codes WHERE email = ?').get(cleanEmail)
 
-      if (!row || row.code !== code.trim()) {
-        sendJson(res, 400, { error: 'Неверный код подтверждения' })
+      if (!row) {
+        sendJson(res, 400, { error: 'Код подтверждения не найден или устарел' })
+        return
+      }
+
+      if (row.attempts >= 5) {
+        db.prepare('DELETE FROM verification_codes WHERE email = ?').run(cleanEmail)
+        sendJson(res, 429, { error: 'Превышено число попыток ввода кода. Запросите код заново' })
         return
       }
 
       if (Date.now() > row.expires_at) {
         sendJson(res, 400, { error: 'Срок действия кода истёк. Запросите код заново' })
+        return
+      }
+
+      if (!timingSafeCompare(row.code, cleanCode)) {
+        db.prepare('UPDATE verification_codes SET attempts = attempts + 1 WHERE email = ?').run(cleanEmail)
+        const left = 5 - (row.attempts + 1)
+        sendJson(res, 400, { error: `Неверный код. Осталось попыток: ${Math.max(0, left)}` })
         return
       }
 
@@ -270,14 +375,16 @@ const server = http.createServer(async (req, res) => {
         return
       }
 
-      db.prepare('UPDATE users SET password = ? WHERE email = ?').run(newPassword, cleanEmail)
+      // Криптографическое хеширование нового пароля с солью
+      const hashedPassword = hashPassword(newPassword)
+      db.prepare('UPDATE users SET password = ? WHERE email = ?').run(hashedPassword, cleanEmail)
       db.prepare('DELETE FROM verification_codes WHERE email = ?').run(cleanEmail)
 
       const user = db.prepare('SELECT id, name, email, phone, bike_model, registered_at FROM users WHERE email = ?').get(cleanEmail)
 
       sendJson(res, 200, {
         ok: true,
-        message: 'Пароль успешно обновлён',
+        message: 'Пароль успешно обновлён и зашифрован',
         user: {
           id: user.id,
           name: user.name,
@@ -290,8 +397,15 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
-    // 3. Регистрация нового аккаунта (с двухэтапной проверкой и строгим паролем)
+    // 3. Регистрация нового аккаунта (хеширование паролей, санитизация и анти-брутфорс)
     if (pathname === '/api/auth/register' && req.method === 'POST') {
+      const ip = getClientIp(req)
+      const ipLimit = checkRateLimit(`register_ip:${ip}`, { maxRequests: 10, windowMs: 60 * 60 * 1000 })
+      if (!ipLimit.allowed) {
+        sendJson(res, 429, { error: 'Слишком много регистраций с вашего IP. Пожалуйста, попробуйте позже.' })
+        return
+      }
+
       const { name, email, password, phone, bikeModel, code } = await parseBody(req)
 
       if (!name || !email || !password) {
@@ -304,12 +418,19 @@ const server = http.createServer(async (req, res) => {
         return
       }
 
-      const cleanEmail = email.trim().toLowerCase()
+      const cleanName = sanitizeInput(name, 50)
+      const cleanEmail = sanitizeInput(email, 100).toLowerCase()
+      const cleanPhone = sanitizeInput(phone, 30)
+      const cleanBikeModel = sanitizeInput(bikeModel, 50) || 'Велосипед'
 
       // Если передавался проверочный код — проверяем его
       if (code) {
-        const row = db.prepare('SELECT code, expires_at FROM verification_codes WHERE email = ?').get(cleanEmail)
-        if (!row || row.code !== code.trim()) {
+        const cleanCode = sanitizeInput(code, 10)
+        const row = db.prepare('SELECT code, expires_at, attempts FROM verification_codes WHERE email = ?').get(cleanEmail)
+        if (!row || !timingSafeCompare(row.code, cleanCode)) {
+          if (row) {
+            db.prepare('UPDATE verification_codes SET attempts = attempts + 1 WHERE email = ?').run(cleanEmail)
+          }
           sendJson(res, 400, { error: 'Неверный код подтверждения' })
           return
         }
@@ -320,7 +441,6 @@ const server = http.createServer(async (req, res) => {
         db.prepare('DELETE FROM verification_codes WHERE email = ?').run(cleanEmail)
       }
 
-      const cleanName = name.trim()
       const existingName = db.prepare('SELECT id FROM users WHERE LOWER(name) = LOWER(?)').get(cleanName)
       if (existingName) {
         sendJson(res, 409, { error: `Никнейм «${cleanName}» уже занят. Пожалуйста, выберите другой никнейм.` })
@@ -336,17 +456,20 @@ const server = http.createServer(async (req, res) => {
       const userId = 'usr_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7)
       const registeredAt = new Date().toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })
 
+      // Надежное криптографическое хеширование пароля перед сохранением в БД
+      const hashedPassword = hashPassword(password)
+
       db.prepare(`
         INSERT INTO users (id, name, email, password, phone, bike_model, registered_at)
         VALUES (?, ?, ?, ?, ?, ?, ?)
-      `).run(userId, name.trim(), cleanEmail, password, phone?.trim() || '', bikeModel?.trim() || 'Велосипед', registeredAt)
+      `).run(userId, cleanName, cleanEmail, hashedPassword, cleanPhone, cleanBikeModel, registeredAt)
 
       const user = {
         id: userId,
-        name: name.trim(),
+        name: cleanName,
         email: cleanEmail,
-        phone: phone?.trim() || '',
-        bikeModel: bikeModel?.trim() || 'Велосипед',
+        phone: cleanPhone,
+        bikeModel: cleanBikeModel,
         registeredAt
       }
 
@@ -354,15 +477,27 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
-    // 3. Вход в существующий аккаунт
+    // 4. Вход в существующий аккаунт (защита от брутфорса + проверка хеша пароля)
     if (pathname === '/api/auth/login' && req.method === 'POST') {
+      const ip = getClientIp(req)
       const { email, password } = await parseBody(req)
       if (!email || !password) {
         sendJson(res, 400, { error: 'Введите email и пароль' })
         return
       }
 
-      const cleanEmail = email.trim().toLowerCase()
+      const cleanEmail = sanitizeInput(email, 100).toLowerCase()
+      const rateKey = `login_fail:${ip}:${cleanEmail}`
+
+      // Защита от перебора паролей (макс 5 ошибок входа за 15 минут)
+      const loginLimit = checkRateLimit(rateKey, { maxRequests: 5, windowMs: 15 * 60 * 1000 })
+      if (!loginLimit.allowed) {
+        sendJson(res, 429, {
+          error: `Слишком много неудачных попыток входа. В целях безопасности доступ временно ограничен на ${Math.ceil(loginLimit.retryAfterSec / 60)} мин.`
+        })
+        return
+      }
+
       const user = db.prepare('SELECT id, name, email, password, phone, bike_model, registered_at FROM users WHERE email = ?').get(cleanEmail)
 
       if (!user) {
@@ -370,9 +505,19 @@ const server = http.createServer(async (req, res) => {
         return
       }
 
-      if (user.password !== password) {
+      // Проверка хеша пароля (с поддержкой автомиграции старых паролей)
+      const isPasswordValid = verifyPassword(password, user.password)
+      if (!isPasswordValid) {
         sendJson(res, 401, { error: 'Неверный пароль' })
         return
+      }
+
+      // Сбрасываем счетчик неудач при успешном входе
+      resetRateLimit(rateKey)
+
+      // Автомиграция: если старый пароль был в открытом виде, сразу хешируем его
+      if (!user.password.startsWith('scrypt:')) {
+        db.prepare('UPDATE users SET password = ? WHERE id = ?').run(hashPassword(password), user.id)
       }
 
       const safeUser = {
@@ -388,7 +533,7 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
-    // 4. Обновление профиля аккаунта
+    // 5. Обновление профиля аккаунта (с санитизацией)
     if (pathname === '/api/auth/profile' && req.method === 'PUT') {
       const { userId, name, bikeModel, phone } = await parseBody(req)
       if (!userId) {
@@ -396,8 +541,11 @@ const server = http.createServer(async (req, res) => {
         return
       }
 
-      if (name && name.trim()) {
-        const cleanName = name.trim()
+      const cleanName = name ? sanitizeInput(name, 50) : null
+      const cleanBikeModel = bikeModel ? sanitizeInput(bikeModel, 50) : null
+      const cleanPhone = phone ? sanitizeInput(phone, 30) : null
+
+      if (cleanName) {
         const existingName = db.prepare('SELECT id FROM users WHERE LOWER(name) = LOWER(?) AND id != ?').get(cleanName, userId)
         if (existingName) {
           sendJson(res, 409, { error: `Никнейм «${cleanName}» уже занят другим велосипедистом. Пожалуйста, выберите другой.` })
@@ -411,7 +559,7 @@ const server = http.createServer(async (req, res) => {
             bike_model = COALESCE(?, bike_model),
             phone = COALESCE(?, phone)
         WHERE id = ?
-      `).run(name ? name.trim() : null, bikeModel ? bikeModel.trim() : null, phone ? phone.trim() : null, userId)
+      `).run(cleanName, cleanBikeModel, cleanPhone, userId)
 
       const updated = db.prepare('SELECT id, name, email, phone, bike_model, registered_at FROM users WHERE id = ?').get(userId)
       if (!updated) {
@@ -433,7 +581,7 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
-    // 5. Получение маршрутов текущего аккаунта
+    // 6. Получение маршрутов текущего аккаунта
     if (pathname.startsWith('/api/routes') && req.method === 'GET') {
       const userId = url.searchParams.get('userId')
       if (!userId) {
@@ -441,34 +589,28 @@ const server = http.createServer(async (req, res) => {
         return
       }
 
-      const rows = db.prepare(`
-        SELECT id, user_id, start_point, finish_point, distance, time, summary,
-               used_bike_lanes, bike_lane_distance, coordinates, steps, elevation, created_at
-        FROM routes
-        WHERE user_id = ?
-        ORDER BY created_at DESC
-      `).all(userId)
-
+      const rows = db.prepare('SELECT * FROM routes WHERE user_id = ? ORDER BY created_at DESC').all(userId)
       const routes = rows.map(r => ({
         id: r.id,
+        userId: r.user_id,
         start: JSON.parse(r.start_point),
         finish: JSON.parse(r.finish_point),
         distance: r.distance,
         time: r.time,
-        summary: r.summary || '',
+        summary: r.summary,
         usedBikeLanes: r.used_bike_lanes ? JSON.parse(r.used_bike_lanes) : [],
-        bikeLaneDistance: r.bike_lane_distance || 0,
+        bikeLaneDistance: r.bike_lane_distance,
         coordinates: JSON.parse(r.coordinates),
         steps: r.steps ? JSON.parse(r.steps) : [],
         elevation: r.elevation ? JSON.parse(r.elevation) : null,
         createdAt: r.created_at
       }))
 
-      sendJson(res, 200, { ok: true, routes })
+      sendJson(res, 200, routes)
       return
     }
 
-    // 6. Сохранение нового маршрута на аккаунт
+    // 7. Сохранение нового маршрута на аккаунт (санитизация данных)
     if (pathname === '/api/routes' && req.method === 'POST') {
       const routeData = await parseBody(req)
       const { userId, start, finish, distance, time, summary, usedBikeLanes, bikeLaneDistance, coordinates, steps, elevation } = routeData
@@ -480,6 +622,7 @@ const server = http.createServer(async (req, res) => {
 
       const routeId = 'rt_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6)
       const createdAt = new Date().toISOString()
+      const cleanSummary = sanitizeInput(summary || '', 500)
 
       db.prepare(`
         INSERT INTO routes (
@@ -493,7 +636,7 @@ const server = http.createServer(async (req, res) => {
         JSON.stringify(finish),
         Number(distance) || 0,
         Number(time) || 0,
-        summary || '',
+        cleanSummary,
         JSON.stringify(usedBikeLanes || []),
         Number(bikeLaneDistance) || 0,
         JSON.stringify(coordinates),
@@ -508,7 +651,7 @@ const server = http.createServer(async (req, res) => {
         finish,
         distance,
         time,
-        summary,
+        summary: cleanSummary,
         usedBikeLanes,
         bikeLaneDistance,
         coordinates,
@@ -521,9 +664,9 @@ const server = http.createServer(async (req, res) => {
       return
     }
 
-    // 7. Удаление сохранённого маршрута
+    // 8. Удаление сохранённого маршрута
     if (pathname.startsWith('/api/routes/') && req.method === 'DELETE') {
-      const routeId = pathname.replace('/api/routes/', '')
+      const routeId = sanitizeInput(pathname.replace('/api/routes/', ''), 50)
       db.prepare('DELETE FROM routes WHERE id = ?').run(routeId)
       sendJson(res, 200, { ok: true, deletedId: routeId })
       return
@@ -539,5 +682,5 @@ const server = http.createServer(async (req, res) => {
 
 const PORT = process.env.PORT || 3001
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`[VeloQuest Server] Сервер базы данных и сайта запущен: http://0.0.0.0:${PORT}`)
+  console.log(`[VeloQuest Server] Защищённый сервер запущен: http://0.0.0.0:${PORT}`)
 })

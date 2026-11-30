@@ -4,6 +4,15 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DatabaseSync } from 'node:sqlite'
 import { sendVerificationEmail } from './mailer.js'
+import {
+  hashPassword,
+  verifyPassword,
+  timingSafeCompare,
+  sanitizeInput,
+  checkRateLimit,
+  resetRateLimit,
+  SECURITY_HEADERS
+} from './security.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DB_FILE = path.join(__dirname, 'veloquest.sqlite')
@@ -45,12 +54,22 @@ db.exec(`
     email TEXT PRIMARY KEY,
     code TEXT NOT NULL,
     type TEXT NOT NULL,
-    expires_at INTEGER NOT NULL
+    expires_at INTEGER NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_sent_at INTEGER NOT NULL DEFAULT 0
   );
 `)
 
+try {
+  db.exec('ALTER TABLE verification_codes ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0;')
+} catch (e) {}
+try {
+  db.exec('ALTER TABLE verification_codes ADD COLUMN last_sent_at INTEGER NOT NULL DEFAULT 0;')
+} catch (e) {}
+
 function validatePassword(password) {
   if (!password || typeof password !== 'string') return false
+  if (password.length > 128) return false
   const hasMinLength = password.length >= 8
   const hasNumber = /\d/.test(password)
   const hasUppercase = /[A-ZА-ЯЁ]/.test(password)
@@ -59,10 +78,19 @@ function validatePassword(password) {
 
 console.log(`[VeloQuest DB] SQLite база данных готова в файле: ${DB_FILE}`)
 
-function parseJsonBody(req) {
+function parseJsonBody(req, maxBytes = 2 * 1024 * 1024) {
   return new Promise((resolve, reject) => {
     let data = ''
-    req.on('data', chunk => { data += chunk })
+    let totalLength = 0
+    req.on('data', chunk => {
+      totalLength += chunk.length
+      if (totalLength > maxBytes) {
+        req.destroy()
+        reject(new Error('Payload too large'))
+        return
+      }
+      data += chunk
+    })
     req.on('end', () => {
       try {
         resolve(data ? JSON.parse(data) : {})
@@ -77,9 +105,18 @@ function parseJsonBody(req) {
 function sendJson(res, statusCode, payload) {
   res.writeHead(statusCode, {
     'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*'
+    'Access-Control-Allow-Origin': '*',
+    ...SECURITY_HEADERS
   })
   res.end(JSON.stringify(payload))
+}
+
+function getClientIp(req) {
+  const forwarded = req.headers['x-forwarded-for']
+  if (forwarded) {
+    return String(forwarded).split(',')[0].trim()
+  }
+  return req.socket?.remoteAddress || '127.0.0.1'
 }
 
 function veloquestDatabasePlugin() {
@@ -102,13 +139,25 @@ function veloquestDatabasePlugin() {
             return sendJson(res, 200, { ok: true, usersCount, routesCount, dbFile: DB_FILE })
           }
 
-          // 2. Отправка проверочного кода на Email (Gmail)
+          // 2. Отправка проверочного кода на Email
           if (pathname === '/api/auth/send-code' && req.method === 'POST') {
+            const ip = getClientIp(req)
             const { email, type, name } = await parseJsonBody(req)
             if (!email) {
               return sendJson(res, 400, { error: 'Email обязателен' })
             }
-            const cleanEmail = email.trim().toLowerCase()
+            const cleanEmail = sanitizeInput(email, 100).toLowerCase()
+            const cleanName = sanitizeInput(name, 50)
+
+            const ipLimit = checkRateLimit(`send_code_ip:${ip}`, { maxRequests: 5, windowMs: 10 * 60 * 1000 })
+            if (!ipLimit.allowed) {
+              return sendJson(res, 429, { error: `Слишком много запросов кода. Подождите ${ipLimit.retryAfterSec} сек.` })
+            }
+
+            const emailLimit = checkRateLimit(`send_code_email:${cleanEmail}`, { maxRequests: 1, windowMs: 60 * 1000 })
+            if (!emailLimit.allowed) {
+              return sendJson(res, 429, { error: `Пожалуйста, подождите ${emailLimit.retryAfterSec} сек. перед повторной отправкой кода.` })
+            }
 
             if (type === 'reset') {
               const user = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail)
@@ -116,8 +165,7 @@ function veloquestDatabasePlugin() {
                 return sendJson(res, 404, { error: 'Пользователь с таким email не найден' })
               }
             } else if (type === 'register') {
-              if (name && name.trim()) {
-                const cleanName = name.trim()
+              if (cleanName) {
                 const existingName = db.prepare('SELECT id FROM users WHERE LOWER(name) = LOWER(?)').get(cleanName)
                 if (existingName) {
                   return sendJson(res, 409, { error: `Никнейм «${cleanName}» уже занят. Пожалуйста, выберите другой никнейм.` })
@@ -131,25 +179,27 @@ function veloquestDatabasePlugin() {
             }
 
             const code = Math.floor(100000 + Math.random() * 900000).toString()
-            const expiresAt = Date.now() + 10 * 60 * 1000 // 10 минут
+            const expiresAt = Date.now() + 10 * 60 * 1000
+            const now = Date.now()
 
             db.prepare(`
-              INSERT INTO verification_codes (email, code, type, expires_at)
-              VALUES (?, ?, ?, ?)
+              INSERT INTO verification_codes (email, code, type, expires_at, attempts, last_sent_at)
+              VALUES (?, ?, ?, ?, 0, ?)
               ON CONFLICT(email) DO UPDATE SET
                 code = excluded.code,
                 type = excluded.type,
-                expires_at = excluded.expires_at
-            `).run(cleanEmail, code, type || 'verify', expiresAt)
+                expires_at = excluded.expires_at,
+                attempts = 0,
+                last_sent_at = excluded.last_sent_at
+            `).run(cleanEmail, code, type || 'verify', expiresAt, now)
 
-            console.log(`[VeloQuest Auth Vite] Код подтверждения для ${cleanEmail}: ${code}`)
+            console.log(`[VeloQuest Auth] Код подтверждения отправлен на ${cleanEmail}`)
 
-            // Реальная отправка письма на почту через nodemailer
             const mailResult = await sendVerificationEmail({ to: cleanEmail, code, type })
 
             if (!mailResult.sent) {
               return sendJson(res, 500, {
-                error: mailResult.error || 'Не удалось отправить письмо на почту. Проверьте настройки SMTP в файле .env'
+                error: mailResult.error || 'Не удалось отправить письмо на почту'
               })
             }
 
@@ -159,55 +209,87 @@ function veloquestDatabasePlugin() {
             })
           }
 
-          // 2.1. Проверка проверочного кода
+          // 2.1. Проверка введённого кода
           if (pathname === '/api/auth/verify-code' && req.method === 'POST') {
             const { email, code } = await parseJsonBody(req)
             if (!email || !code) {
               return sendJson(res, 400, { error: 'Email и код обязательны' })
             }
-            const cleanEmail = email.trim().toLowerCase()
-            const row = db.prepare('SELECT code, expires_at FROM verification_codes WHERE email = ?').get(cleanEmail)
+            const cleanEmail = sanitizeInput(email, 100).toLowerCase()
+            const cleanCode = sanitizeInput(code, 10)
+            const row = db.prepare('SELECT code, expires_at, attempts FROM verification_codes WHERE email = ?').get(cleanEmail)
 
-            if (!row || row.code !== code.trim()) {
-              return sendJson(res, 400, { error: 'Неверный код подтверждения' })
+            if (!row) {
+              return sendJson(res, 400, { error: 'Код подтверждения не найден или истёк' })
+            }
+
+            if (row.attempts >= 5) {
+              db.prepare('DELETE FROM verification_codes WHERE email = ?').run(cleanEmail)
+              return sendJson(res, 429, { error: 'Превышено максимальное число попыток ввода. Код аннулирован.' })
             }
 
             if (Date.now() > row.expires_at) {
               return sendJson(res, 400, { error: 'Срок действия кода истёк. Запросите код заново' })
+            }
+
+            const isMatch = timingSafeCompare(row.code, cleanCode)
+            if (!isMatch) {
+              db.prepare('UPDATE verification_codes SET attempts = attempts + 1 WHERE email = ?').run(cleanEmail)
+              const left = 5 - (row.attempts + 1)
+              return sendJson(res, 400, { error: `Неверный код. Осталось попыток: ${Math.max(0, left)}` })
             }
 
             return sendJson(res, 200, { ok: true, message: 'Код подтверждён' })
           }
 
-          // 2.2. Сброс и восстановление пароля по коду
+          // 2.2. Сброс пароля
           if (pathname === '/api/auth/reset-password' && req.method === 'POST') {
+            const ip = getClientIp(req)
+            const ipLimit = checkRateLimit(`reset_pwd_ip:${ip}`, { maxRequests: 5, windowMs: 15 * 60 * 1000 })
+            if (!ipLimit.allowed) {
+              return sendJson(res, 429, { error: 'Слишком много попыток сброса пароля. Подождите 15 минут.' })
+            }
+
             const { email, code, newPassword } = await parseJsonBody(req)
             if (!email || !code || !newPassword) {
               return sendJson(res, 400, { error: 'Email, код и новый пароль обязательны' })
             }
-            const cleanEmail = email.trim().toLowerCase()
-            const row = db.prepare('SELECT code, expires_at FROM verification_codes WHERE email = ?').get(cleanEmail)
+            const cleanEmail = sanitizeInput(email, 100).toLowerCase()
+            const cleanCode = sanitizeInput(code, 10)
+            const row = db.prepare('SELECT code, expires_at, attempts FROM verification_codes WHERE email = ?').get(cleanEmail)
 
-            if (!row || row.code !== code.trim()) {
-              return sendJson(res, 400, { error: 'Неверный код подтверждения' })
+            if (!row) {
+              return sendJson(res, 400, { error: 'Код подтверждения не найден или истёк' })
+            }
+
+            if (row.attempts >= 5) {
+              db.prepare('DELETE FROM verification_codes WHERE email = ?').run(cleanEmail)
+              return sendJson(res, 429, { error: 'Превышено число попыток ввода. Запросите новый код.' })
             }
 
             if (Date.now() > row.expires_at) {
               return sendJson(res, 400, { error: 'Срок действия кода истёк. Запросите код заново' })
+            }
+
+            if (!timingSafeCompare(row.code, cleanCode)) {
+              db.prepare('UPDATE verification_codes SET attempts = attempts + 1 WHERE email = ?').run(cleanEmail)
+              const left = 5 - (row.attempts + 1)
+              return sendJson(res, 400, { error: `Неверный проверочный код. Осталось попыток: ${Math.max(0, left)}` })
             }
 
             if (!validatePassword(newPassword)) {
               return sendJson(res, 400, { error: 'Пароль должен содержать минимум 8 символов, заглавную букву и цифру' })
             }
 
-            db.prepare('UPDATE users SET password = ? WHERE email = ?').run(newPassword, cleanEmail)
+            const hashedPassword = hashPassword(newPassword)
+            db.prepare('UPDATE users SET password = ? WHERE email = ?').run(hashedPassword, cleanEmail)
             db.prepare('DELETE FROM verification_codes WHERE email = ?').run(cleanEmail)
 
             const user = db.prepare('SELECT id, name, email, phone, bike_model, registered_at FROM users WHERE email = ?').get(cleanEmail)
 
             return sendJson(res, 200, {
               ok: true,
-              message: 'Пароль успешно обновлён',
+              message: 'Пароль успешно обновлён и зашифрован',
               user: {
                 id: user.id,
                 name: user.name,
@@ -219,9 +301,16 @@ function veloquestDatabasePlugin() {
             })
           }
 
-          // 3. Регистрация нового аккаунта в SQLite (с валидацией пароля и кода)
+          // 3. Регистрация нового аккаунта
           if (pathname === '/api/auth/register' && req.method === 'POST') {
+            const ip = getClientIp(req)
+            const ipLimit = checkRateLimit(`register_ip:${ip}`, { maxRequests: 10, windowMs: 60 * 60 * 1000 })
+            if (!ipLimit.allowed) {
+              return sendJson(res, 429, { error: 'Слишком много регистраций с вашего IP. Пожалуйста, попробуйте позже.' })
+            }
+
             const { name, email, password, phone, bikeModel, code } = await parseJsonBody(req)
+
             if (!name || !email || !password) {
               return sendJson(res, 400, { error: 'Имя, email и пароль обязательны' })
             }
@@ -230,11 +319,18 @@ function veloquestDatabasePlugin() {
               return sendJson(res, 400, { error: 'Пароль должен содержать минимум 8 символов, заглавную букву и цифру' })
             }
 
-            const cleanEmail = email.trim().toLowerCase()
+            const cleanName = sanitizeInput(name, 50)
+            const cleanEmail = sanitizeInput(email, 100).toLowerCase()
+            const cleanPhone = sanitizeInput(phone, 30)
+            const cleanBikeModel = sanitizeInput(bikeModel, 50) || 'Велосипед'
 
             if (code) {
-              const row = db.prepare('SELECT code, expires_at FROM verification_codes WHERE email = ?').get(cleanEmail)
-              if (!row || row.code !== code.trim()) {
+              const cleanCode = sanitizeInput(code, 10)
+              const row = db.prepare('SELECT code, expires_at, attempts FROM verification_codes WHERE email = ?').get(cleanEmail)
+              if (!row || !timingSafeCompare(row.code, cleanCode)) {
+                if (row) {
+                  db.prepare('UPDATE verification_codes SET attempts = attempts + 1 WHERE email = ?').run(cleanEmail)
+                }
                 return sendJson(res, 400, { error: 'Неверный код подтверждения' })
               }
               if (Date.now() > row.expires_at) {
@@ -243,7 +339,6 @@ function veloquestDatabasePlugin() {
               db.prepare('DELETE FROM verification_codes WHERE email = ?').run(cleanEmail)
             }
 
-            const cleanName = name.trim()
             const existingName = db.prepare('SELECT id FROM users WHERE LOWER(name) = LOWER(?)').get(cleanName)
             if (existingName) {
               return sendJson(res, 409, { error: `Никнейм «${cleanName}» уже занят. Пожалуйста, выберите другой никнейм.` })
@@ -251,69 +346,89 @@ function veloquestDatabasePlugin() {
 
             const existing = db.prepare('SELECT id FROM users WHERE email = ?').get(cleanEmail)
             if (existing) {
-              return sendJson(res, 409, { error: 'Пользователь с таким email уже зарегистрирован' })
+              return sendJson(res, 409, { error: 'Пользователь с таким email уже существует' })
             }
 
             const userId = 'usr_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7)
             const registeredAt = new Date().toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' })
+            const hashedPassword = hashPassword(password)
 
             db.prepare(`
               INSERT INTO users (id, name, email, password, phone, bike_model, registered_at)
               VALUES (?, ?, ?, ?, ?, ?, ?)
-            `).run(userId, name.trim(), cleanEmail, password, phone?.trim() || '', bikeModel?.trim() || 'Велосипед', registeredAt)
+            `).run(userId, cleanName, cleanEmail, hashedPassword, cleanPhone, cleanBikeModel, registeredAt)
 
             const user = {
               id: userId,
-              name: name.trim(),
+              name: cleanName,
               email: cleanEmail,
-              phone: phone?.trim() || '',
-              bikeModel: bikeModel?.trim() || 'Велосипед',
+              phone: cleanPhone,
+              bikeModel: cleanBikeModel,
               registeredAt
             }
 
             return sendJson(res, 201, { ok: true, user })
           }
 
-          // 3. Вход в аккаунт
+          // 4. Вход в аккаунт
           if (pathname === '/api/auth/login' && req.method === 'POST') {
+            const ip = getClientIp(req)
             const { email, password } = await parseJsonBody(req)
             if (!email || !password) {
               return sendJson(res, 400, { error: 'Введите email и пароль' })
             }
 
-            const cleanEmail = email.trim().toLowerCase()
+            const cleanEmail = sanitizeInput(email, 100).toLowerCase()
+            const rateKey = `login_fail:${ip}:${cleanEmail}`
+
+            const loginLimit = checkRateLimit(rateKey, { maxRequests: 5, windowMs: 15 * 60 * 1000 })
+            if (!loginLimit.allowed) {
+              return sendJson(res, 429, {
+                error: `Слишком много неудачных попыток входа. В целях безопасности доступ временно ограничен на ${Math.ceil(loginLimit.retryAfterSec / 60)} мин.`
+              })
+            }
+
             const user = db.prepare('SELECT id, name, email, password, phone, bike_model, registered_at FROM users WHERE email = ?').get(cleanEmail)
 
             if (!user) {
               return sendJson(res, 404, { error: 'Пользователь с таким email не найден' })
             }
 
-            if (user.password !== password) {
+            const isPasswordValid = verifyPassword(password, user.password)
+            if (!isPasswordValid) {
               return sendJson(res, 401, { error: 'Неверный пароль' })
             }
 
-            return sendJson(res, 200, {
-              ok: true,
-              user: {
-                id: user.id,
-                name: user.name,
-                email: user.email,
-                phone: user.phone,
-                bikeModel: user.bike_model,
-                registeredAt: user.registered_at
-              }
-            })
+            resetRateLimit(rateKey)
+
+            if (!user.password.startsWith('scrypt:')) {
+              db.prepare('UPDATE users SET password = ? WHERE id = ?').run(hashPassword(password), user.id)
+            }
+
+            const safeUser = {
+              id: user.id,
+              name: user.name,
+              email: user.email,
+              phone: user.phone,
+              bikeModel: user.bike_model,
+              registeredAt: user.registered_at
+            }
+
+            return sendJson(res, 200, { ok: true, user: safeUser })
           }
 
-          // 4. Обновление профиля аккаунта
+          // 5. Обновление профиля
           if (pathname === '/api/auth/profile' && req.method === 'PUT') {
             const { userId, name, bikeModel, phone } = await parseJsonBody(req)
             if (!userId) {
               return sendJson(res, 400, { error: 'userId обязателен' })
             }
 
-            if (name && name.trim()) {
-              const cleanName = name.trim()
+            const cleanName = name ? sanitizeInput(name, 50) : null
+            const cleanBikeModel = bikeModel ? sanitizeInput(bikeModel, 50) : null
+            const cleanPhone = phone ? sanitizeInput(phone, 30) : null
+
+            if (cleanName) {
               const existingName = db.prepare('SELECT id FROM users WHERE LOWER(name) = LOWER(?) AND id != ?').get(cleanName, userId)
               if (existingName) {
                 return sendJson(res, 409, { error: `Никнейм «${cleanName}» уже занят другим велосипедистом. Пожалуйста, выберите другой.` })
@@ -326,9 +441,13 @@ function veloquestDatabasePlugin() {
                   bike_model = COALESCE(?, bike_model),
                   phone = COALESCE(?, phone)
               WHERE id = ?
-            `).run(name ? name.trim() : null, bikeModel ? bikeModel.trim() : null, phone ? phone.trim() : null, userId)
+            `).run(cleanName, cleanBikeModel, cleanPhone, userId)
 
             const updated = db.prepare('SELECT id, name, email, phone, bike_model, registered_at FROM users WHERE id = ?').get(userId)
+            if (!updated) {
+              return sendJson(res, 404, { error: 'Пользователь не найден' })
+            }
+
             return sendJson(res, 200, {
               ok: true,
               user: {
@@ -342,43 +461,37 @@ function veloquestDatabasePlugin() {
             })
           }
 
-          // 5. Получение всех маршрутов конкретного пользователя
-          if (pathname === '/api/routes' && req.method === 'GET') {
+          // 6. Получение маршрутов
+          if (pathname.startsWith('/api/routes') && req.method === 'GET') {
             const userId = url.searchParams.get('userId')
             if (!userId) {
-              return sendJson(res, 400, { error: 'userId обязателен' })
+              return sendJson(res, 400, { error: 'userId обязателен в запросе' })
             }
 
-            const rows = db.prepare(`
-              SELECT id, user_id, start_point, finish_point, distance, time, summary,
-                     used_bike_lanes, bike_lane_distance, coordinates, steps, elevation, created_at
-              FROM routes
-              WHERE user_id = ?
-              ORDER BY created_at DESC
-            `).all(userId)
-
+            const rows = db.prepare('SELECT * FROM routes WHERE user_id = ? ORDER BY created_at DESC').all(userId)
             const routes = rows.map(r => ({
               id: r.id,
+              userId: r.user_id,
               start: JSON.parse(r.start_point),
               finish: JSON.parse(r.finish_point),
               distance: r.distance,
               time: r.time,
-              summary: r.summary || '',
+              summary: r.summary,
               usedBikeLanes: r.used_bike_lanes ? JSON.parse(r.used_bike_lanes) : [],
-              bikeLaneDistance: r.bike_lane_distance || 0,
+              bikeLaneDistance: r.bike_lane_distance,
               coordinates: JSON.parse(r.coordinates),
               steps: r.steps ? JSON.parse(r.steps) : [],
               elevation: r.elevation ? JSON.parse(r.elevation) : null,
               createdAt: r.created_at
             }))
 
-            return sendJson(res, 200, { ok: true, routes })
+            return sendJson(res, 200, routes)
           }
 
-          // 6. Сохранение маршрута в аккаунт в базе данных
+          // 7. Сохранение маршрута
           if (pathname === '/api/routes' && req.method === 'POST') {
-            const body = await parseJsonBody(req)
-            const { userId, start, finish, distance, time, summary, usedBikeLanes, bikeLaneDistance, coordinates, steps, elevation } = body
+            const routeData = await parseJsonBody(req)
+            const { userId, start, finish, distance, time, summary, usedBikeLanes, bikeLaneDistance, coordinates, steps, elevation } = routeData
 
             if (!userId || !start || !finish || !coordinates) {
               return sendJson(res, 400, { error: 'Не все данные маршрута переданы' })
@@ -386,6 +499,7 @@ function veloquestDatabasePlugin() {
 
             const routeId = 'rt_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6)
             const createdAt = new Date().toISOString()
+            const cleanSummary = sanitizeInput(summary || '', 500)
 
             db.prepare(`
               INSERT INTO routes (
@@ -399,7 +513,7 @@ function veloquestDatabasePlugin() {
               JSON.stringify(finish),
               Number(distance) || 0,
               Number(time) || 0,
-              summary || '',
+              cleanSummary,
               JSON.stringify(usedBikeLanes || []),
               Number(bikeLaneDistance) || 0,
               JSON.stringify(coordinates),
@@ -414,7 +528,7 @@ function veloquestDatabasePlugin() {
               finish,
               distance,
               time,
-              summary,
+              summary: cleanSummary,
               usedBikeLanes,
               bikeLaneDistance,
               coordinates,
@@ -426,9 +540,9 @@ function veloquestDatabasePlugin() {
             return sendJson(res, 201, { ok: true, route: saved })
           }
 
-          // 7. Удаление маршрута
+          // 8. Удаление маршрута
           if (pathname.startsWith('/api/routes/') && req.method === 'DELETE') {
-            const routeId = pathname.replace('/api/routes/', '')
+            const routeId = sanitizeInput(pathname.replace('/api/routes/', ''), 50)
             db.prepare('DELETE FROM routes WHERE id = ?').run(routeId)
             return sendJson(res, 200, { ok: true, deletedId: routeId })
           }
