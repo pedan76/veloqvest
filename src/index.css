@@ -5164,13 +5164,384 @@ button {
   color: #92400e;
 }
 
+/* ═════════════════════════════════════════════════════════════════════
+   ПОЛНАЯ АДАПТИВНОСТЬ ПОД ВСЕ МОДЕЛИ СМАРТФОНОВ (MOBILE RESPONSIVE)
+   Поддержка: iPhone SE/Mini, iPhone 12-16 Pro/Max, Samsung Galaxy, Pixel
+   ═════════════════════════════════════════════════════════════════════ */
+
+/* Базовые мобильные улучшения для iOS и Android */
+@supports (padding: max(0px)) {
+  .bottom-nav {
+    padding-bottom: max(6px, env(safe-area-inset-bottom, 0px));
+  }
+
+  .app {
+    padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* Предотвращение нежелательного зума на iPhone при фокусе в поля ввода */
+@media screen and (max-width: 768px) {
+  input[type="text"],
+  input[type="email"],
+  input[type="password"],
+  input[type="tel"],
+  select,
+  textarea {
+    font-size: 16px !important; /* iOS Safari не зумит при font-size >= 16px */
+  }
+}
+
+/* ── Планшеты и фаблеты (≤ 768px) ── */
 @media (max-width: 768px) {
-  .user-stats-cards-grid {
-    grid-template-columns: 1fr;
-    gap: 12px;
+  .content {
+    padding: 16px 14px;
   }
 
   .popular-routes-grid {
     grid-template-columns: 1fr;
+    gap: 16px;
+  }
+
+  .user-stats-cards-grid {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+  }
+
+  .home-popular-routes-section,
+  .home-user-stats-section {
+    padding: 18px 16px;
+    margin-top: 20px;
+    border-radius: 18px;
   }
 }
+
+/* ── Стандартные и крупные смартфоны (≤ 480px) ──
+   iPhone 13 / 14 / 15 / 16, Pro Max, Galaxy S23/S24, Pixel 7/8/9 */
+@media (max-width: 480px) {
+  .topbar {
+    height: 52px;
+    padding: 0 12px;
+  }
+
+  .topbar-brand {
+    font-size: 19px;
+  }
+
+  .content {
+    padding: 12px 10px;
+  }
+
+  .content h1 {
+    font-size: 21px;
+    line-height: 1.25;
+  }
+
+  .page-description {
+    font-size: 12.5px;
+    margin-bottom: 12px;
+  }
+
+  /* Карта на смартфоне: оптимальная высота и сенсорное управление */
+  .map-tools {
+    gap: 12px;
+  }
+
+  .real-map {
+    height: clamp(300px, 48vh, 380px) !important;
+    border-radius: 18px;
+    touch-action: pan-x pan-y;
+  }
+
+  .map-panel {
+    padding: 14px 12px;
+    border-radius: 16px;
+  }
+
+  /* Кнопки быстрых действий («Где я», «Моё место как А») */
+  .map-quick-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .map-quick-actions button {
+    min-height: 40px;
+    font-size: 12.5px !important;
+    padding: 8px 10px !important;
+  }
+
+  /* Плавающая кнопка геолокации на карте */
+  .map-locate-fab {
+    width: 44px;
+    height: 44px;
+    bottom: 16px;
+    right: 14px;
+  }
+
+  /* Популярные маршруты на смартфонах */
+  .home-popular-routes-section,
+  .home-user-stats-section {
+    padding: 16px 12px;
+    margin-top: 18px;
+    border-radius: 16px;
+  }
+
+  .home-section-title-wrap h2 {
+    font-size: 17px;
+  }
+
+  .popular-card-banner {
+    padding: 14px 16px;
+  }
+
+  .popular-card-icon-bubble {
+    width: 42px;
+    height: 42px;
+    border-radius: 12px;
+  }
+
+  .popular-card-body {
+    padding: 14px 16px;
+  }
+
+  .popular-card-title {
+    font-size: 15.5px;
+  }
+
+  .popular-card-desc {
+    font-size: 12.5px;
+    line-height: 1.5;
+    margin-bottom: 14px;
+  }
+
+  .popular-card-btn {
+    min-height: 44px;
+    font-size: 14px;
+    padding: 12px;
+    border-radius: 12px;
+  }
+
+  /* Сетка статистики пользователя (3 карточки в 1 ряд на смартфонах) */
+  .user-stats-cards-grid {
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    margin-bottom: 12px;
+  }
+
+  .user-stat-card {
+    padding: 14px 6px;
+    border-radius: 14px;
+  }
+
+  .stat-card-icon-wrap {
+    width: 36px;
+    height: 36px;
+    margin-bottom: 8px;
+    border-radius: 10px;
+  }
+
+  .stat-card-icon-wrap svg {
+    width: 18px;
+    height: 18px;
+  }
+
+  .stat-card-val {
+    font-size: 22px;
+  }
+
+  .stat-card-unit {
+    font-size: 11px;
+  }
+
+  .stat-card-label {
+    font-size: 11.5px;
+  }
+
+  .stat-card-sub {
+    font-size: 10px;
+  }
+
+  /* Спидометр на смартфонах */
+  .speedo-tab-card {
+    padding: 20px 14px;
+    border-radius: 20px;
+  }
+
+  .speedo-tab-circle {
+    width: 150px;
+    height: 150px;
+  }
+
+  .speedo-tab-speed-val {
+    font-size: 48px;
+  }
+
+  .speedo-tab-stats-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+
+  .speedo-stat-box {
+    padding: 14px 10px;
+  }
+
+  .speedo-stat-val {
+    font-size: 20px;
+  }
+
+  /* Модальные окна на смартфонах */
+  .verify-modal-card,
+  .ride-saved-card,
+  .pwd-reset-modal-card {
+    width: 94vw !important;
+    max-width: 400px;
+    padding: 22px 16px !important;
+    border-radius: 20px !important;
+  }
+
+  .verify-digits-input {
+    font-size: 20px !important;
+    letter-spacing: 6px !important;
+    padding: 10px 8px !important;
+  }
+
+  /* Нижняя панель навигации (увеличенные зоны нажатия под палец) */
+  .bottom-nav {
+    height: auto;
+  }
+
+  .bottom-nav-item {
+    padding: 8px 2px;
+    min-height: 48px;
+  }
+
+  .bottom-nav-item svg {
+    width: 19px;
+    height: 19px;
+  }
+
+  .bottom-nav-item span {
+    font-size: 10px;
+  }
+}
+
+/* ── Компактные смартфоны (≤ 375px) ──
+   iPhone SE (2-е и 3-е пок.), iPhone 12/13 Mini, iPhone 7/8 */
+@media (max-width: 375px) {
+  .content {
+    padding: 10px 8px;
+  }
+
+  .real-map {
+    height: 290px !important;
+  }
+
+  .user-stats-cards-grid {
+    gap: 4px;
+  }
+
+  .user-stat-card {
+    padding: 12px 4px;
+  }
+
+  .stat-card-val {
+    font-size: 19px;
+  }
+
+  .stat-card-unit {
+    font-size: 10px;
+  }
+
+  .stat-card-label {
+    font-size: 10.5px;
+  }
+
+  .stat-card-sub {
+    display: none; /* скрываем мелкую подпись на самых узких экранах для читаемости */
+  }
+
+  .popular-card-banner {
+    padding: 12px 14px;
+  }
+
+  .popular-card-body {
+    padding: 12px 14px;
+  }
+
+  .popular-card-title {
+    font-size: 14.5px;
+  }
+}
+
+/* ── Сверхкомпактные экраны (≤ 340px) ──
+   iPhone SE (1-е пок. / 320px), Galaxy Z Flip / Fold внешний экран */
+@media (max-width: 340px) {
+  .topbar-brand {
+    font-size: 17px;
+  }
+
+  .real-map {
+    height: 270px !important;
+  }
+
+  .user-stats-cards-grid {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+
+  .user-stat-card {
+    flex-direction: row;
+    justify-content: space-between;
+    padding: 12px 16px;
+    text-align: left;
+  }
+
+  .stat-card-icon-wrap {
+    margin-bottom: 0;
+  }
+
+  .stat-card-sub {
+    display: block;
+  }
+}
+
+/* ── Альбомная ориентация смартфонов (Landscape) ──
+   Удобное отображение при горизонтальном креплении телефона на руль */
+@media (max-height: 500px) and (orientation: landscape) {
+  .topbar {
+    height: 44px;
+  }
+
+  .real-map {
+    height: 240px !important;
+  }
+
+  .bottom-nav {
+    padding: 2px 8px env(safe-area-inset-bottom, 0px);
+  }
+
+  .bottom-nav-item {
+    min-height: 40px;
+    padding: 4px;
+  }
+
+  .bottom-nav-item svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  .speedo-tab-card {
+    padding: 14px;
+  }
+
+  .speedo-tab-circle {
+    width: 120px;
+    height: 120px;
+  }
+
+  .speedo-tab-speed-val {
+    font-size: 38px;
+  }
+}
+
