@@ -2180,6 +2180,10 @@ function App() {
   }
 
   function openSavedRoute(route) {
+    if (!route) return
+    setIsRouteSaved(true)
+    setRouteLoading(false)
+    setRouteError('')
     setStartPoint(route.start)
     setMidPoint(route.mid || null)
     setFinishPoint(route.finish)
@@ -2198,6 +2202,7 @@ function App() {
       fetchElevationData(route.coordinates).then(setRouteElevation)
     }
     setActiveTab('Карта')
+    window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   function toggleFilter(type) {
@@ -3378,29 +3383,35 @@ function App() {
                             Спуск = Свежий бирюзовый / циан (#06b6d4)
                             Равнина = Насыщенный синий индиго (#4f46e5) */}
                         {routeElevation && routeElevation.coloredSegments && routeElevation.coloredSegments.length > 0 ? (
-                          routeElevation.coloredSegments.map((seg, sIdx) => (
-                            <Polyline
-                              key={`colored-seg-${sIdx}`}
-                              positions={seg.coords}
-                              pathOptions={{
-                                color: seg.color,
-                                weight: 6,
-                                opacity: 0.98,
-                                lineCap: 'round',
-                                lineJoin: 'round'
-                              }}
-                            >
-                              <Tooltip sticky direction="top">
-                                <div className="route-elev-tooltip">
-                                  <strong>{seg.slopeType === 'climb' ? '🔺 Подъём' : seg.slopeType === 'descent' ? '🔻 Спуск' : '➡️ Равнина'}</strong>
-                                  <span>Высота: {seg.startElev} м → {seg.endElev} м ({seg.diff > 0 ? `+${seg.diff}` : seg.diff} м)</span>
-                                  {seg.grade !== 0 && (
-                                    <span className="tooltip-grade-num">Уклон: {seg.grade > 0 ? `+${seg.grade}%` : `${seg.grade}%`}</span>
-                                  )}
-                                </div>
-                              </Tooltip>
-                            </Polyline>
-                          ))
+                          routeElevation.coloredSegments.map((seg, sIdx) => {
+                            const segCoords = (seg.coords && Array.isArray(seg.coords) && seg.coords.length >= 2)
+                              ? seg.coords
+                              : (seg.from && seg.to ? [seg.from, seg.to] : null)
+                            if (!segCoords) return null
+                            return (
+                              <Polyline
+                                key={`colored-seg-${sIdx}`}
+                                positions={segCoords}
+                                pathOptions={{
+                                  color: seg.color || '#4f46e5',
+                                  weight: 6,
+                                  opacity: 0.98,
+                                  lineCap: 'round',
+                                  lineJoin: 'round'
+                                }}
+                              >
+                                <Tooltip sticky direction="top">
+                                  <div className="route-elev-tooltip">
+                                    <strong>{seg.slopeType === 'climb' ? '🔺 Подъём' : seg.slopeType === 'descent' ? '🔻 Спуск' : '➡️ Равнина'}</strong>
+                                    <span>Высота: {seg.startElev ?? ''} м → {seg.endElev ?? ''} м {seg.diff !== undefined ? `(${seg.diff > 0 ? `+${seg.diff}` : seg.diff} м)` : ''}</span>
+                                    {seg.grade !== undefined && seg.grade !== 0 && (
+                                      <span className="tooltip-grade-num">Уклон: {seg.grade > 0 ? `+${seg.grade}%` : `${seg.grade}%`}</span>
+                                    )}
+                                  </div>
+                                </Tooltip>
+                              </Polyline>
+                            )
+                          })
                         ) : (
                           <Polyline
                             positions={routeCoordinates}
@@ -4826,19 +4837,25 @@ function App() {
                     }}
                   />
                   {routeElevation && routeElevation.coloredSegments && routeElevation.coloredSegments.length > 0 ? (
-                    routeElevation.coloredSegments.map((seg, sIdx) => (
-                      <Polyline
-                        key={`cockpit-seg-${sIdx}`}
-                        positions={seg.coords}
-                        pathOptions={{
-                          color: seg.color,
-                          weight: 6,
-                          opacity: 0.98,
-                          lineCap: 'round',
-                          lineJoin: 'round'
-                        }}
-                      />
-                    ))
+                    routeElevation.coloredSegments.map((seg, sIdx) => {
+                      const segCoords = (seg.coords && Array.isArray(seg.coords) && seg.coords.length >= 2)
+                        ? seg.coords
+                        : (seg.from && seg.to ? [seg.from, seg.to] : null)
+                      if (!segCoords) return null
+                      return (
+                        <Polyline
+                          key={`cockpit-seg-${sIdx}`}
+                          positions={segCoords}
+                          pathOptions={{
+                            color: seg.color || '#4f46e5',
+                            weight: 6,
+                            opacity: 0.98,
+                            lineCap: 'round',
+                            lineJoin: 'round'
+                          }}
+                        />
+                      )
+                    })
                   ) : (
                     <Polyline
                       positions={routeCoordinates}
