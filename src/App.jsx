@@ -3980,7 +3980,7 @@ function App() {
                               return (
                                 <div key={msg.id} className={`chat-bubble-row ${isMine ? 'mine' : 'theirs'}`}>
                                   <div className={`chat-bubble ${isMine ? 'mine' : 'theirs'}`}>
-                                    
+
                                     {/* Текстовое сообщение */}
                                     {msg.type === 'text' && (
                                       <p className="chat-bubble-text">{msg.text}</p>

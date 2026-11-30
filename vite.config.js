@@ -64,9 +64,7 @@ db.exec(`
     user_id TEXT NOT NULL,
     friend_id TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    UNIQUE(user_id, friend_id),
-    FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
-    FOREIGN KEY(friend_id) REFERENCES users(id) ON DELETE CASCADE
+    UNIQUE(user_id, friend_id)
   );
 
   CREATE TABLE IF NOT EXISTS messages (
@@ -76,9 +74,7 @@ db.exec(`
     text TEXT,
     type TEXT NOT NULL DEFAULT 'text',
     payload TEXT,
-    created_at TEXT NOT NULL,
-    FOREIGN KEY(sender_id) REFERENCES users(id) ON DELETE CASCADE,
-    FOREIGN KEY(receiver_id) REFERENCES users(id) ON DELETE CASCADE
+    created_at TEXT NOT NULL
   );
 
   CREATE INDEX IF NOT EXISTS idx_friends_user ON friends(user_id);
@@ -606,22 +602,50 @@ function veloquestDatabasePlugin() {
             return sendJson(res, 200, friendsWithLastMsg)
           }
 
-          // 10. Добавление друга по никнейму
+          // 10. Добавление друга по никнейму (с поддержкой русского/английского ввода)
           if (pathname === '/api/friends/add' && req.method === 'POST') {
             const { userId, nickname } = await parseJsonBody(req)
             if (!userId || !nickname || !nickname.trim()) {
               return sendJson(res, 400, { error: 'Укажите никнейм друга' })
             }
 
+            const currentUserRow = db.prepare('SELECT id, name FROM users WHERE id = ?').get(userId)
+            if (!currentUserRow) {
+              return sendJson(res, 401, { error: 'Ваша сессия устарела. Пожалуйста, выйдите и войдите в свой профиль заново.' })
+            }
+
             const cleanName = sanitizeInput(nickname, 50).trim()
-            const targetUser = db.prepare('SELECT id, name, bike_model as bikeModel FROM users WHERE LOWER(name) = LOWER(?)').get(cleanName)
+
+            const RU_TO_EN = {
+              'а':'a', 'б':'b', 'в':'v', 'г':'g', 'д':'d', 'е':'e', 'ё':'e', 'ж':'zh',
+              'з':'z', 'и':'i', 'й':'y', 'к':'k', 'л':'l', 'м':'m', 'н':'n', 'о':'o',
+              'п':'p', 'р':'r', 'с':'s', 'т':'t', 'у':'u', 'ф':'f', 'х':'kh', 'ц':'ts',
+              'ч':'ch', 'ш':'sh', 'щ':'shch', 'ъ':'', 'ы':'y', 'ь':'', 'э':'e', 'ю':'yu', 'я':'ya'
+            }
+            const normalizeNick = str => String(str || '').toLowerCase().split('').map(c => RU_TO_EN[c] || c).join('')
+
+            // 1) Прямой поиск в базе
+            let targetUser = db.prepare('SELECT id, name, bike_model as bikeModel FROM users WHERE LOWER(name) = LOWER(?)').get(cleanName)
+
+            // 2) Если не найдено напрямую — ищем с транслитерацией (русский/английский)
+            if (!targetUser) {
+              const allUsers = db.prepare('SELECT id, name, bike_model as bikeModel FROM users').all()
+              const searchNorm = normalizeNick(cleanName)
+              const searchLower = cleanName.toLowerCase()
+
+              targetUser = allUsers.find(u => {
+                const uNorm = normalizeNick(u.name)
+                const uLower = (u.name || '').trim().toLowerCase()
+                return uLower === searchLower || uNorm === searchNorm || uNorm === searchLower || uLower === searchNorm
+              })
+            }
 
             if (!targetUser) {
               return sendJson(res, 404, { error: `Велосипедист с никнеймом «${cleanName}» не найден` })
             }
 
             if (targetUser.id === userId) {
-              return sendJson(res, 400, { error: 'Нельзя добавить самого себя в друзья' })
+              return sendJson(res, 400, { error: 'Вы не можете добавить самого себя в друзья :)' })
             }
 
             const alreadyFriends = db.prepare('SELECT id FROM friends WHERE user_id = ? AND friend_id = ?').get(userId, targetUser.id)
@@ -633,8 +657,13 @@ function veloquestDatabasePlugin() {
             const id1 = 'fr_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6)
             const id2 = 'fr_' + (Date.now() + 1) + '_' + Math.random().toString(36).substring(2, 6)
 
-            db.prepare('INSERT OR IGNORE INTO friends (id, user_id, friend_id, created_at) VALUES (?, ?, ?, ?)').run(id1, userId, targetUser.id, now)
-            db.prepare('INSERT OR IGNORE INTO friends (id, user_id, friend_id, created_at) VALUES (?, ?, ?, ?)').run(id2, targetUser.id, userId, now)
+            try {
+              db.prepare('INSERT OR IGNORE INTO friends (id, user_id, friend_id, created_at) VALUES (?, ?, ?, ?)').run(id1, userId, targetUser.id, now)
+              db.prepare('INSERT OR IGNORE INTO friends (id, user_id, friend_id, created_at) VALUES (?, ?, ?, ?)').run(id2, targetUser.id, userId, now)
+            } catch (err) {
+              console.error('[Add Friend Error]', err)
+              return sendJson(res, 500, { error: 'Ошибка сохранения в базе данных' })
+            }
 
             return sendJson(res, 201, {
               ok: true,
