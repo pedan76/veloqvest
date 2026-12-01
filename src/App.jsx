@@ -76,7 +76,12 @@ import {
   AtSign,
   SunMedium,
   RotateCcw,
-  Smartphone
+  Smartphone,
+  Minus,
+  Maximize2,
+  Minimize2,
+  ArrowLeftRight,
+  Expand
 } from 'lucide-react'
 
 // Популярные типы и модели велосипедов для выбора
@@ -646,6 +651,25 @@ function MapRouteFit({ coordinates }) {
       }
     }
   }, [coordinates, map])
+
+  return null
+}
+
+function MapController({ mapRef, expanded }) {
+  const map = useMap()
+
+  useEffect(() => {
+    mapRef.current = map
+  }, [map, mapRef])
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      try {
+        map.invalidateSize({ animate: true })
+      } catch { }
+    }, 80)
+    return () => clearTimeout(timer)
+  }, [expanded, map])
 
   return null
 }
@@ -1493,6 +1517,17 @@ function App() {
   const [locationError, setLocationError] = useState('')
   const [locating, setLocating] = useState(false)
   const [centerTrigger, setCenterTrigger] = useState(0)
+  const [isMapExpanded, setIsMapExpanded] = useState(false)
+  const mainMapRef = useRef(null)
+
+  useEffect(() => {
+    if (!isMapExpanded) return
+    const onKeyDown = e => {
+      if (e.key === 'Escape') setIsMapExpanded(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [isMapExpanded])
 
   const [startPoint, setStartPoint] = useState(null)
   const [midPoint, setMidPoint] = useState(null)
@@ -2123,7 +2158,7 @@ function App() {
     }
   }, [tracking])
 
-  function locateMe() {
+  function locateMe(onSuccess = null) {
     if (!navigator.geolocation) {
       setLocationError('Браузер не поддерживает геолокацию.')
       return
@@ -2142,6 +2177,9 @@ function App() {
         setCurrentLocation(coords)
         setCenterTrigger(prev => prev + 1)
         setLocating(false)
+        if (typeof onSuccess === 'function') {
+          onSuccess(coords)
+        }
       },
       error => {
         setLocating(false)
@@ -2167,6 +2205,32 @@ function App() {
     locateMe()
   }
 
+  function setStartCoordsClean(coords) {
+    setStartPoint(coords)
+    setPendingSecondPoint(null)
+    setMidPoint(null)
+    setFinishPoint(null)
+    setIsSelectingThirdPoint(false)
+    setRouteCoordinates([])
+    setRouteSteps([])
+  }
+
+  function swapRoutePoints() {
+    if (!startPoint || !finishPoint) return
+    const prevStart = startPoint
+    const prevFinish = finishPoint
+    setStartPoint(prevFinish)
+    setFinishPoint(prevStart)
+  }
+
+  function fitWholeRouteOnMap() {
+    if (!mainMapRef.current || routeCoordinates.length < 2) return
+    try {
+      const bounds = L.latLngBounds(routeCoordinates)
+      mainMapRef.current.fitBounds(bounds, { padding: [50, 50], maxZoom: 16 })
+    } catch { }
+  }
+
   function choosePoint(coords) {
     // 1. Если включен режим выбора 3-й точки (Финиш В):
     if (isSelectingThirdPoint) {
@@ -2177,13 +2241,7 @@ function App() {
 
     // 2. Если точки А нет, или маршрут уже был ранее полностью построен:
     if (!startPoint || (startPoint && finishPoint)) {
-      setStartPoint(coords)
-      setPendingSecondPoint(null)
-      setMidPoint(null)
-      setFinishPoint(null)
-      setIsSelectingThirdPoint(false)
-      setRouteCoordinates([])
-      setRouteSteps([])
+      setStartCoordsClean(coords)
       return
     }
 
@@ -2202,17 +2260,11 @@ function App() {
 
   function useMyLocationAsStart() {
     if (!currentLocation) {
-      locateMe()
+      locateMe(coords => setStartCoordsClean(coords))
       return
     }
 
-    setStartPoint(currentLocation)
-    setPendingSecondPoint(null)
-    setMidPoint(null)
-    setFinishPoint(null)
-    setIsSelectingThirdPoint(false)
-    setRouteCoordinates([])
-    setRouteSteps([])
+    setStartCoordsClean(currentLocation)
   }
 
   // Построение популярного маршрута от местоположения пользователя
@@ -3389,6 +3441,18 @@ function App() {
                       <Locate size={13} /> Моё место как А
                     </button>
 
+                    {startPoint && finishPoint && (
+                      <button
+                        type="button"
+                        className="grey-button"
+                        style={{ margin: 0, padding: '8px 10px', fontSize: '12px' }}
+                        onClick={swapRoutePoints}
+                        title="Поменять местами старт А и финиш"
+                      >
+                        <ArrowLeftRight size={13} /> А ↔ Б
+                      </button>
+                    )}
+
                     {(startPoint || finishPoint || pendingSecondPoint) && (
                       <button
                         type="button"
@@ -3511,17 +3575,46 @@ function App() {
                   )}
                 </section>
 
-                <div className="real-map" style={{ position: 'relative' }}>
-                  {/* Плавающая кнопка фильтров прямо на карте */}
-                  <button
-                    type="button"
-                    className="map-layer-fab"
-                    onClick={() => setShowFiltersModal(true)}
-                    title="Слои и фильтры карты"
-                  >
-                    <SlidersHorizontal size={16} />
-                    <span>Слои</span>
-                  </button>
+                <div className={`real-map ${isMapExpanded ? 'expanded' : ''}`} style={{ position: isMapExpanded ? undefined : 'relative' }}>
+                  {/* Плавающие кнопки управления сверху справа: Слои + Развернуть карту */}
+                  <div className="map-top-fab-group">
+                    <button
+                      type="button"
+                      className="map-layer-fab"
+                      onClick={() => setShowFiltersModal(true)}
+                      title="Слои и фильтры карты"
+                    >
+                      <SlidersHorizontal size={16} />
+                      <span>Слои</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="map-expand-fab"
+                      onClick={() => setIsMapExpanded(prev => !prev)}
+                      title={isMapExpanded ? 'Свернуть карту (Esc)' : 'Развернуть карту на весь экран'}
+                      aria-label={isMapExpanded ? 'Свернуть карту' : 'Развернуть карту'}
+                    >
+                      {isMapExpanded ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+                    </button>
+                  </div>
+
+                  {/* Компактная подсказка сверху слева, когда выбрана только точка А */}
+                  {startPoint && !pendingSecondPoint && !finishPoint && !isSelectingThirdPoint && (
+                    <div className="map-picking-pill">
+                      <span className="picking-dot-a">А</span>
+                      <span>Нажмите на карту для выбора финиша</span>
+                      <button
+                        type="button"
+                        className="picking-pill-clear"
+                        onClick={clearRoute}
+                        title="Отменить выбор точки А"
+                        aria-label="Отменить точку А"
+                      >
+                        <X size={13} />
+                      </button>
+                    </div>
+                  )}
 
                   {/* Плавающий блок выбора из 3 кнопок прямо на карте при выборе 2 точек */}
                   {pendingSecondPoint && !finishPoint && (
@@ -3592,12 +3685,14 @@ function App() {
                     center={BISHKEK}
                     zoom={13}
                     scrollWheelZoom={true}
+                    zoomControl={false}
                     attributionControl={false}
                   >
                     <TileLayer
                       url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                     />
 
+                    <MapController mapRef={mainMapRef} expanded={isMapExpanded} />
                     <MapClick onPick={choosePoint} />
 
                     <MapCenter position={currentLocation} trigger={centerTrigger} />
@@ -3659,13 +3754,8 @@ function App() {
                                     cursor: 'pointer'
                                   }}
                                   onClick={() => {
-                                    setStartPoint(place.position)
-                                    setPendingSecondPoint(null)
-                                    setMidPoint(null)
-                                    setFinishPoint(null)
-                                    setIsSelectingThirdPoint(false)
-                                    setRouteCoordinates([])
-                                    setRouteSteps([])
+                                    setStartCoordsClean(place.position)
+                                    try { mainMapRef.current?.closePopup() } catch { }
                                   }}
                                 >
                                   Старт А
@@ -3694,6 +3784,7 @@ function App() {
                                     } else {
                                       setFinishPoint(place.position)
                                     }
+                                    try { mainMapRef.current?.closePopup() } catch { }
                                   }}
                                 >
                                   {isSelectingThirdPoint ? 'Финиш В' : 'Финиш Б'}
@@ -3923,20 +4014,86 @@ function App() {
                     </div>
                   )}
 
-                  {/* Плавающая кнопка геолокации "Найти меня" со стрелкой как в картах */}
-                  <button
-                    type="button"
-                    className={`map-locate-fab ${locating ? 'locating' : ''} ${currentLocation ? 'located' : ''}`}
-                    onClick={handleLocateMe}
-                    title="Найти меня"
-                    aria-label="Найти моё местоположение"
-                  >
-                    {locating ? (
-                      <Loader2 size={22} className="spin-icon" />
-                    ) : (
-                      <Navigation size={22} className="locate-arrow-icon" />
+                  {/* Компактная панель маршрута при развёрнутой на весь экран карте */}
+                  {isMapExpanded && finishPoint && !routeLoading && routeDistance > 0 && (
+                    <div className="map-expanded-route-bar">
+                      <div className="expanded-route-metrics">
+                        <span><strong>{routeDistance}</strong> км</span>
+                        <span className="dot-sep">·</span>
+                        <span><strong>{routeDuration}</strong> мин</span>
+                        {routeElevation && routeElevation.ascent > 0 && (
+                          <>
+                            <span className="dot-sep">·</span>
+                            <span className="text-ascent">+{routeElevation.ascent} м</span>
+                          </>
+                        )}
+                      </div>
+                      <button
+                        type="button"
+                        className="expanded-route-go-btn"
+                        onClick={() => {
+                          if (!isRouteSaved && startPoint && finishPoint) {
+                            saveRoute()
+                          }
+                          setIsMapExpanded(false)
+                          setIsCockpitOpen(true)
+                          if (!tracking) startTracking()
+                        }}
+                      >
+                        <Gauge size={14} /> В спидометр
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Эргономичная стойка кнопок справа снизу: Зум (+ / −), Весь маршрут, Найти меня */}
+                  <div className="map-controls-stack">
+                    <div className="map-zoom-group">
+                      <button
+                        type="button"
+                        className="map-ctrl-btn"
+                        onClick={() => mainMapRef.current?.zoomIn()}
+                        title="Приблизить"
+                        aria-label="Приблизить карту"
+                      >
+                        <Plus size={18} />
+                      </button>
+                      <button
+                        type="button"
+                        className="map-ctrl-btn"
+                        onClick={() => mainMapRef.current?.zoomOut()}
+                        title="Отдалить"
+                        aria-label="Отдалить карту"
+                      >
+                        <Minus size={18} />
+                      </button>
+                    </div>
+
+                    {routeCoordinates.length > 1 && (
+                      <button
+                        type="button"
+                        className="map-ctrl-btn map-fit-btn"
+                        onClick={fitWholeRouteOnMap}
+                        title="Показать весь маршрут"
+                        aria-label="Показать весь маршрут"
+                      >
+                        <Expand size={17} />
+                      </button>
                     )}
-                  </button>
+
+                    <button
+                      type="button"
+                      className={`map-locate-fab ${locating ? 'locating' : ''} ${currentLocation ? 'located' : ''}`}
+                      onClick={handleLocateMe}
+                      title="Найти меня"
+                      aria-label="Найти моё местоположение"
+                    >
+                      {locating ? (
+                        <Loader2 size={22} className="spin-icon" />
+                      ) : (
+                        <Navigation size={22} className="locate-arrow-icon" />
+                      )}
+                    </button>
+                  </div>
 
                   {/* Ошибка геолокации (если доступ запрещен) */}
                   {locationError && (
