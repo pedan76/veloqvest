@@ -3592,9 +3592,9 @@ function App() {
                     center={BISHKEK}
                     zoom={13}
                     scrollWheelZoom={true}
+                    attributionControl={false}
                   >
                     <TileLayer
-                      attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
                       url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                     />
 
@@ -5011,10 +5011,10 @@ function App() {
               zoom={16}
               scrollWheelZoom={true}
               zoomControl={false}
+              attributionControl={false}
               className="cockpit-leaflet"
             >
               <TileLayer
-                attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
                 url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
               />
               <MapCenter position={currentLocation} trigger={centerTrigger} />

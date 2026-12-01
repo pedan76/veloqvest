@@ -6983,3 +6983,7 @@ button {
   color: #dc2626;
   border-color: #fecaca;
 }
+
+.leaflet-control-attribution {
+  display: none !important;
+}
