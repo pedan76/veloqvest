@@ -75,7 +75,8 @@ import {
   Search,
   AtSign,
   SunMedium,
-  RotateCcw
+  RotateCcw,
+  Smartphone
 } from 'lucide-react'
 
 // Популярные типы и модели велосипедов для выбора
@@ -111,6 +112,10 @@ const BIKE_TYPES = [
 import {
   apiRegister,
   apiLogin,
+  apiVerify2FA,
+  apiResend2FA,
+  apiGetTrustedDevices,
+  apiRevokeTrustedDevice,
   apiSendCode,
   apiVerifyCode,
   apiResetPassword,
@@ -1608,6 +1613,15 @@ function App() {
   const [verifyCode, setVerifyCode] = useState('')
   const [verifyLoading, setVerifyLoading] = useState(false)
 
+  // 2FA при входе с нового устройства
+  const [loginLoading, setLoginLoading] = useState(false)
+  const [twoFactorChallenge, setTwoFactorChallenge] = useState(null)
+  const [twoFactorCode, setTwoFactorCode] = useState('')
+  const [twoFactorLoading, setTwoFactorLoading] = useState(false)
+  const [twoFactorError, setTwoFactorError] = useState('')
+  const [twoFactorInfo, setTwoFactorInfo] = useState('')
+  const [trustedDevices, setTrustedDevices] = useState([])
+
   // Восстановление пароля через Gmail-код
   const [resetStep, setResetStep] = useState(1) // 1: ввод email, 2: ввод кода и нового пароля
   const [resetEmail, setResetEmail] = useState('')
@@ -1793,19 +1807,35 @@ function App() {
     } catch (e) { }
   }, [currentUser])
 
+  // Загрузка списка доверенных устройств аккаунта
+  const loadTrustedDevices = useCallback(async (userOverride = null) => {
+    const activeUser = userOverride || currentUser
+    if (!activeUser || !activeUser.id) {
+      setTrustedDevices([])
+      return
+    }
+    try {
+      const devices = await apiGetTrustedDevices(activeUser.id)
+      setTrustedDevices(devices)
+    } catch { }
+  }, [currentUser])
+
   // 1. Загрузка маршрутов и статистики при смене пользователя
   useEffect(() => {
     loadUserRoutes()
     loadUserStats()
-  }, [loadUserRoutes, loadUserStats])
+    loadTrustedDevices()
+  }, [loadUserRoutes, loadUserStats, loadTrustedDevices])
 
-  // 2. Автоматическая синхронизация при открытии вкладки "Маршруты"
+  // 2. Автоматическая синхронизация при открытии вкладки "Маршруты" или "Профиль"
   useEffect(() => {
     if (activeTab === 'Маршруты') {
       loadUserRoutes()
       loadUserStats()
+    } else if (activeTab === 'Профиль') {
+      loadTrustedDevices()
     }
-  }, [activeTab, loadUserRoutes, loadUserStats])
+  }, [activeTab, loadUserRoutes, loadUserStats, loadTrustedDevices])
 
   // 3. Автоматическая синхронизация при возврате на страницу (разблокировка телефона, возврат во вкладку)
   useEffect(() => {
@@ -2603,6 +2633,40 @@ function App() {
     }
   }
 
+  // Финализация входа после проверки пароля (и 2FA при новом устройстве)
+  function completeLoginSuccess(loggedUser, message) {
+    setCurrentUser(loggedUser)
+    if (loggedUser.stats) {
+      setServerStats(loggedUser.stats)
+      try {
+        localStorage.setItem('veloquest_stats_' + loggedUser.id, JSON.stringify(loggedUser.stats))
+      } catch { }
+    }
+    setUsername(loggedUser.name)
+    setEditName(loggedUser.name)
+    setEditBikeModel(loggedUser.bikeModel || '')
+    localStorage.setItem('veloquest_user', JSON.stringify(loggedUser))
+    loadUserRoutes(loggedUser)
+    loadUserStats(loggedUser)
+    loadTrustedDevices(loggedUser)
+    setAuthSuccess(message)
+    setRegPassword('')
+
+    // Автомиграция маршрутов, сохранённых в гостевом режиме
+    try {
+      const guestRoutes = JSON.parse(localStorage.getItem('veloquest_saved_routes_guest') || '[]')
+      if (Array.isArray(guestRoutes) && guestRoutes.length > 0) {
+        for (const r of guestRoutes) {
+          const toSave = { ...r, userId: loggedUser.id }
+          apiSaveRoute(toSave).catch(() => { })
+        }
+        localStorage.removeItem('veloquest_saved_routes_guest')
+        loadUserRoutes(loggedUser)
+        loadUserStats(loggedUser)
+      }
+    } catch { }
+  }
+
   // Обработка входа существующего пользователя из базы данных SQLite
   async function handleLogin(e) {
     if (e && e.preventDefault) e.preventDefault()
@@ -2618,42 +2682,31 @@ function App() {
       return
     }
 
+    setLoginLoading(true)
     try {
-      const loggedUser = await apiLogin({
+      const loginRes = await apiLogin({
         email: regEmail.trim(),
         password: regPassword
       })
 
-      if (loggedUser) {
-        setCurrentUser(loggedUser)
-        if (loggedUser.stats) {
-          setServerStats(loggedUser.stats)
-          try {
-            localStorage.setItem('veloquest_stats_' + loggedUser.id, JSON.stringify(loggedUser.stats))
-          } catch { }
-        }
-        setUsername(loggedUser.name)
-        setEditName(loggedUser.name)
-        setEditBikeModel(loggedUser.bikeModel || '')
-        localStorage.setItem('veloquest_user', JSON.stringify(loggedUser))
-        loadUserRoutes(loggedUser)
-        loadUserStats(loggedUser)
-        setAuthSuccess(`С возвращением, ${loggedUser.name}! Все маршруты загружены из базы данных. 👋`)
-        setRegPassword('')
+      if (loginRes && loginRes.requires2FA) {
+        setTwoFactorChallenge({
+          challengeToken: loginRes.challengeToken,
+          email: loginRes.email || regEmail.trim(),
+          deviceName: loginRes.deviceName || 'Новое устройство'
+        })
+        setTwoFactorCode('')
+        setTwoFactorError('')
+        setTwoFactorInfo(loginRes.message || '')
+        return
+      }
 
-        // Автомиграция маршрутов, сохранённых в гостевом режиме
-        try {
-          const guestRoutes = JSON.parse(localStorage.getItem('veloquest_saved_routes_guest') || '[]')
-          if (Array.isArray(guestRoutes) && guestRoutes.length > 0) {
-            for (const r of guestRoutes) {
-              const toSave = { ...r, userId: loggedUser.id }
-              apiSaveRoute(toSave).catch(() => { })
-            }
-            localStorage.removeItem('veloquest_saved_routes_guest')
-            loadUserRoutes(loggedUser)
-            loadUserStats(loggedUser)
-          }
-        } catch { }
+      const loggedUser = loginRes?.user || loginRes
+      if (loggedUser && loggedUser.id) {
+        completeLoginSuccess(
+          loggedUser,
+          `С возвращением, ${loggedUser.name}! Все маршруты загружены из базы данных. 👋`
+        )
         return
       }
     } catch (loginErr) {
@@ -2663,13 +2716,80 @@ function App() {
       } else {
         setAuthError(errMsg)
       }
+    } finally {
+      setLoginLoading(false)
     }
+  }
+
+  // Подтверждение 2FA-кода при входе с нового устройства
+  async function handleConfirm2FA(e) {
+    if (e && e.preventDefault) e.preventDefault()
+    if (!twoFactorChallenge) return
+
+    setTwoFactorError('')
+    setTwoFactorInfo('')
+
+    const cleanCode = twoFactorCode.trim()
+    if (cleanCode.length < 6) {
+      setTwoFactorError('Введите 6-значный код из письма.')
+      return
+    }
+
+    setTwoFactorLoading(true)
+    try {
+      const loggedUser = await apiVerify2FA({
+        challengeToken: twoFactorChallenge.challengeToken,
+        code: cleanCode,
+        trustDevice: true
+      })
+
+      if (loggedUser) {
+        setTwoFactorChallenge(null)
+        setTwoFactorCode('')
+        setTwoFactorError('')
+        setTwoFactorInfo('')
+        completeLoginSuccess(
+          loggedUser,
+          `Устройство подтверждено! С возвращением, ${loggedUser.name}. 👋`
+        )
+      }
+    } catch (err) {
+      setTwoFactorError(err.message || 'Неверный код подтверждения')
+    } finally {
+      setTwoFactorLoading(false)
+    }
+  }
+
+  // Повторная отправка 2FA-кода на почту
+  async function handleResend2FA() {
+    if (!twoFactorChallenge) return
+    setTwoFactorError('')
+    setTwoFactorInfo('')
+    setTwoFactorLoading(true)
+    try {
+      const res = await apiResend2FA({ challengeToken: twoFactorChallenge.challengeToken })
+      setTwoFactorInfo(res.message || 'Новый код отправлен на вашу почту.')
+    } catch (err) {
+      setTwoFactorError(err.message || 'Не удалось отправить код повторно')
+    } finally {
+      setTwoFactorLoading(false)
+    }
+  }
+
+  // Удаление доверенного устройства из аккаунта
+  async function handleRevokeDevice(recordId) {
+    if (!currentUser || !currentUser.id) return
+    try {
+      await apiRevokeTrustedDevice(currentUser.id, recordId)
+      setTrustedDevices(prev => prev.filter(d => d.id !== recordId))
+    } catch { }
   }
 
   // Выход из профиля
   function handleLogout() {
     setCurrentUser(null)
     setServerStats(null)
+    setTrustedDevices([])
     setUsername('Велосипедист')
     setEditName('Велосипедист')
     setEditBikeModel('Горный MTB')
@@ -4412,6 +4532,46 @@ function App() {
                     >
                       <Save size={14} /> Сохранить изменения
                     </button>
+
+                    {/* Доверенные устройства 2FA */}
+                    <div className="trusted-devices-section">
+                      <div className="trusted-devices-header">
+                        <ShieldCheck size={15} color="#06b6d4" />
+                        <span>Доверенные устройства</span>
+                      </div>
+                      {trustedDevices.length === 0 ? (
+                        <p className="trusted-devices-empty">
+                          Нет сохранённых устройств. При входе с нового устройства потребуется код с почты.
+                        </p>
+                      ) : (
+                        <div className="trusted-devices-list">
+                          {trustedDevices.map(dev => (
+                            <div key={dev.id} className="trusted-device-row">
+                              <div className="trusted-device-info">
+                                <Smartphone size={15} color={dev.isCurrent ? '#10b981' : '#64748b'} />
+                                <div>
+                                  <div className="trusted-device-name">
+                                    {dev.deviceName}
+                                    {dev.isCurrent && <span className="trusted-current-badge">Это устройство</span>}
+                                  </div>
+                                  <small className="trusted-device-meta">
+                                    {dev.lastUsedAt ? new Date(dev.lastUsedAt).toLocaleDateString('ru-RU') : ''}
+                                  </small>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                className="trusted-device-revoke-btn"
+                                onClick={() => handleRevokeDevice(dev.id)}
+                                title="Удалить устройство из доверенных"
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               ) : (
@@ -4652,8 +4812,9 @@ function App() {
                           </div>
                         </div>
 
-                        <button type="submit" className="green-button auth-submit-btn">
-                          <LogIn size={15} /> Войти в аккаунт
+                        <button type="submit" className="green-button auth-submit-btn" disabled={loginLoading}>
+                          {loginLoading ? <Loader2 size={15} className="spin-icon" /> : <LogIn size={15} />}
+                          <span>{loginLoading ? 'Проверка...' : 'Войти в аккаунт'}</span>
                         </button>
 
                         <p className="auth-switch-note">
@@ -5221,6 +5382,92 @@ function App() {
                     type="button"
                     className="text-link-btn text-muted"
                     onClick={() => setVerifyModalOpen(false)}
+                  >
+                    Отмена
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Модальное окно 2FA при входе с нового устройства */}
+      {twoFactorChallenge && (
+        <div className="verify-modal-backdrop" onClick={() => setTwoFactorChallenge(null)}>
+          <div className="verify-modal-card" onClick={e => e.stopPropagation()}>
+            <div className="verify-modal-badge">
+              <ShieldCheck size={36} color="#06b6d4" />
+            </div>
+            <h3>Подтверждение входа</h3>
+            <p className="verify-modal-desc">
+              Вход с нового устройства. Мы отправили 6-значный код на почту:
+              <br />
+              <strong>{twoFactorChallenge.email}</strong>
+            </p>
+
+            <div className="twofa-device-pill">
+              <Smartphone size={14} color="#0284c7" />
+              <span>{twoFactorChallenge.deviceName}</span>
+            </div>
+
+            {twoFactorError && (
+              <div className="auth-alert error">
+                <AlertTriangle size={15} />
+                <span>{twoFactorError}</span>
+              </div>
+            )}
+
+            {twoFactorInfo && !twoFactorError && (
+              <div className="auth-alert success">
+                <Mail size={15} />
+                <span>{twoFactorInfo}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleConfirm2FA} className="verify-modal-form">
+              <div className="form-group" style={{ marginBottom: '14px' }}>
+                <label className="form-label" style={{ textAlign: 'center', display: 'block' }}>
+                  Код из письма:
+                </label>
+                <input
+                  type="text"
+                  maxLength={6}
+                  inputMode="numeric"
+                  className="form-input verify-digits-input"
+                  placeholder="______"
+                  value={twoFactorCode}
+                  onChange={e => setTwoFactorCode(e.target.value.replace(/\D/g, ''))}
+                  autoFocus
+                  required
+                />
+              </div>
+
+              <div className="verify-modal-actions">
+                <button
+                  type="submit"
+                  className="green-button"
+                  style={{ width: '100%', justifyContent: 'center', padding: '12px', fontSize: '14.5px', fontWeight: 800 }}
+                  disabled={twoFactorLoading || twoFactorCode.length < 6}
+                >
+                  {twoFactorLoading ? <Loader2 size={16} className="spin-icon" /> : <ShieldCheck size={16} />}
+                  <span>Подтвердить и войти</span>
+                </button>
+
+                <div className="verify-footer-links">
+                  <button
+                    type="button"
+                    className="text-link-btn"
+                    disabled={twoFactorLoading}
+                    onClick={handleResend2FA}
+                  >
+                    Отправить код ещё раз
+                  </button>
+                  <span className="dot-divider">·</span>
+                  <button
+                    type="button"
+                    className="text-link-btn text-muted"
+                    onClick={() => setTwoFactorChallenge(null)}
                   >
                     Отмена
                   </button>

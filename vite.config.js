@@ -13,12 +13,21 @@ import {
   resetRateLimit,
   SECURITY_HEADERS
 } from './security.js'
+import {
+  init2FATables,
+  normalizeDeviceId,
+  isDeviceTrusted,
+  trustUserDevice,
+  createOrReuseLogin2FAChallenge,
+  handleAuth2FARoutes
+} from './auth2fa.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DB_FILE = path.join(__dirname, 'veloquest.sqlite')
 
 // Инициализируем локальную базу данных SQLite на компьютере
 const db = new DatabaseSync(DB_FILE)
+init2FATables(db)
 
 db.exec(`
   CREATE TABLE IF NOT EXISTS users (
@@ -422,7 +431,7 @@ function veloquestDatabasePlugin() {
               return sendJson(res, 429, { error: 'Слишком много попыток сброса пароля. Подождите 15 минут.' })
             }
 
-            const { email, code, newPassword } = await parseJsonBody(req)
+            const { email, code, newPassword, deviceId, deviceName } = await parseJsonBody(req)
             if (!email || !code || !newPassword) {
               return sendJson(res, 400, { error: 'Email, код и новый пароль обязательны' })
             }
@@ -459,6 +468,15 @@ function veloquestDatabasePlugin() {
             db.prepare('DELETE FROM verification_codes WHERE email = ?').run(cleanEmail)
 
             const user = db.prepare('SELECT id, name, username, email, phone, bike_model, registered_at FROM users WHERE email = ?').get(cleanEmail)
+            if (!user) {
+              return sendJson(res, 404, { error: 'Пользователь не найден' })
+            }
+            trustUserDevice(db, {
+              userId: user.id,
+              deviceId: normalizeDeviceId(deviceId),
+              deviceName: sanitizeInput(deviceName, 80),
+              ip
+            })
 
             return sendJson(res, 200, {
               ok: true,
@@ -470,7 +488,8 @@ function veloquestDatabasePlugin() {
                 email: user.email,
                 phone: user.phone,
                 bikeModel: user.bike_model,
-                registeredAt: user.registered_at
+                registeredAt: user.registered_at,
+                stats: getUserStats(user.id)
               }
             })
           }
@@ -483,7 +502,7 @@ function veloquestDatabasePlugin() {
               return sendJson(res, 429, { error: 'Слишком много регистраций с вашего IP. Пожалуйста, попробуйте позже.' })
             }
 
-            const { name, username, email, password, phone, bikeModel, code } = await parseJsonBody(req)
+            const { name, username, email, password, phone, bikeModel, code, deviceId, deviceName } = await parseJsonBody(req)
 
             if (!email || !password) {
               return sendJson(res, 400, { error: 'Email и пароль обязательны' })
@@ -542,6 +561,13 @@ function veloquestDatabasePlugin() {
               VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             `).run(userId, cleanName, cleanUsername, cleanEmail, hashedPassword, cleanPhone, cleanBikeModel, registeredAt)
 
+            trustUserDevice(db, {
+              userId,
+              deviceId: normalizeDeviceId(deviceId),
+              deviceName: sanitizeInput(deviceName, 80),
+              ip
+            })
+
             const user = {
               id: userId,
               name: cleanName,
@@ -549,16 +575,17 @@ function veloquestDatabasePlugin() {
               email: cleanEmail,
               phone: cleanPhone,
               bikeModel: cleanBikeModel,
-              registeredAt
+              registeredAt,
+              stats: getUserStats(userId)
             }
 
             return sendJson(res, 201, { ok: true, user })
           }
 
-          // 4. Вход в аккаунт
+          // 4. Вход в аккаунт (с 2FA при входе с нового устройства)
           if (pathname === '/api/auth/login' && req.method === 'POST') {
             const ip = getClientIp(req)
-            const { email, password } = await parseJsonBody(req)
+            const { email, password, deviceId, deviceName } = await parseJsonBody(req)
             if (!email || !password) {
               return sendJson(res, 400, { error: 'Введите email и пароль' })
             }
@@ -590,6 +617,32 @@ function veloquestDatabasePlugin() {
               db.prepare('UPDATE users SET password = ? WHERE id = ?').run(hashPassword(password), user.id)
             }
 
+            const cleanDeviceId = normalizeDeviceId(deviceId)
+            const trusted = isDeviceTrusted(db, user.id, cleanDeviceId, ip)
+
+            if (!trusted) {
+              const challenge = await createOrReuseLogin2FAChallenge(db, {
+                user,
+                deviceId: cleanDeviceId,
+                deviceName,
+                ip,
+                sendEmailFn: sendVerificationEmail
+              })
+
+              if (!challenge.ok) {
+                return sendJson(res, challenge.errorStatus || 500, { error: challenge.error })
+              }
+
+              return sendJson(res, 200, {
+                ok: true,
+                requires2FA: true,
+                challengeToken: challenge.challengeToken,
+                email: challenge.email,
+                deviceName: challenge.deviceName,
+                message: challenge.message
+              })
+            }
+
             const safeUser = {
               id: user.id,
               name: user.name,
@@ -601,8 +654,32 @@ function veloquestDatabasePlugin() {
               stats: getUserStats(user.id)
             }
 
-            return sendJson(res, 200, { ok: true, user: safeUser })
+            return sendJson(res, 200, { ok: true, requires2FA: false, user: safeUser })
           }
+
+          // 4.1. 2FA проверка/повтор кода и доверенные устройства
+          const handled2FA = await handleAuth2FARoutes({
+            db,
+            pathname,
+            req,
+            res,
+            url,
+            parseBody: parseJsonBody,
+            sendJson,
+            getClientIp,
+            sendVerificationEmail,
+            buildSafeUser: u => ({
+              id: u.id,
+              name: u.name,
+              username: u.username || u.name.toLowerCase().replace(/[^a-zA-Z0-9]/g, ''),
+              email: u.email,
+              phone: u.phone,
+              bikeModel: u.bike_model,
+              registeredAt: u.registered_at,
+              stats: getUserStats(u.id)
+            })
+          })
+          if (handled2FA) return
 
           // 5. Обновление профиля
           if (pathname === '/api/auth/profile' && req.method === 'PUT') {

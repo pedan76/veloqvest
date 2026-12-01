@@ -13,12 +13,21 @@ import {
   resetRateLimit,
   SECURITY_HEADERS
 } from './security.js'
+import {
+  init2FATables,
+  normalizeDeviceId,
+  isDeviceTrusted,
+  trustUserDevice,
+  createOrReuseLogin2FAChallenge,
+  handleAuth2FARoutes
+} from './auth2fa.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DB_FILE = path.join(__dirname, 'veloquest.sqlite')
 
 // Инициализация базы данных SQLite
 const db = new DatabaseSync(DB_FILE)
+init2FATables(db)
 
 // Создание таблиц: пользователи, маршруты и проверочные коды
 db.exec(`
@@ -516,7 +525,7 @@ const server = http.createServer(async (req, res) => {
         return
       }
 
-      const { email, code, newPassword } = await parseBody(req)
+      const { email, code, newPassword, deviceId, deviceName } = await parseBody(req)
       if (!email || !code || !newPassword) {
         sendJson(res, 400, { error: 'Email, код и новый пароль обязательны' })
         return
@@ -560,6 +569,16 @@ const server = http.createServer(async (req, res) => {
       db.prepare('DELETE FROM verification_codes WHERE email = ?').run(cleanEmail)
 
       const user = db.prepare('SELECT id, name, username, email, phone, bike_model, registered_at FROM users WHERE email = ?').get(cleanEmail)
+      if (!user) {
+        sendJson(res, 404, { error: 'Пользователь не найден' })
+        return
+      }
+      trustUserDevice(db, {
+        userId: user.id,
+        deviceId: normalizeDeviceId(deviceId),
+        deviceName: sanitizeInput(deviceName, 80),
+        ip
+      })
 
       sendJson(res, 200, {
         ok: true,
@@ -571,7 +590,8 @@ const server = http.createServer(async (req, res) => {
           email: user.email,
           phone: user.phone,
           bikeModel: user.bike_model,
-          registeredAt: user.registered_at
+          registeredAt: user.registered_at,
+          stats: getUserStats(user.id)
         }
       })
       return
@@ -586,7 +606,7 @@ const server = http.createServer(async (req, res) => {
         return
       }
 
-      const { name, username, email, password, phone, bikeModel, code } = await parseBody(req)
+      const { name, username, email, password, phone, bikeModel, code, deviceId, deviceName } = await parseBody(req)
 
       if (!email || !password) {
         sendJson(res, 400, { error: 'Email и пароль обязательны' })
@@ -657,6 +677,13 @@ const server = http.createServer(async (req, res) => {
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `).run(userId, cleanName, cleanUsername, cleanEmail, hashedPassword, cleanPhone, cleanBikeModel, registeredAt)
 
+      trustUserDevice(db, {
+        userId,
+        deviceId: normalizeDeviceId(deviceId),
+        deviceName: sanitizeInput(deviceName, 80),
+        ip
+      })
+
       const user = {
         id: userId,
         name: cleanName,
@@ -664,17 +691,18 @@ const server = http.createServer(async (req, res) => {
         email: cleanEmail,
         phone: cleanPhone,
         bikeModel: cleanBikeModel,
-        registeredAt
+        registeredAt,
+        stats: getUserStats(userId)
       }
 
       sendJson(res, 201, { ok: true, user })
       return
     }
 
-    // 4. Вход в существующий аккаунт (защита от брутфорса + проверка хеша пароля)
+    // 4. Вход в существующий аккаунт (защита от брутфорса + 2FA при входе с нового устройства)
     if (pathname === '/api/auth/login' && req.method === 'POST') {
       const ip = getClientIp(req)
-      const { email, password } = await parseBody(req)
+      const { email, password, deviceId, deviceName } = await parseBody(req)
       if (!email || !password) {
         sendJson(res, 400, { error: 'Введите email и пароль' })
         return
@@ -706,12 +734,40 @@ const server = http.createServer(async (req, res) => {
         return
       }
 
-      // Сбрасываем счетчик неудач при успешном входе
+      // Сбрасываем счетчик неудач при верном пароле
       resetRateLimit(rateKey)
 
       // Автомиграция: если старый пароль был в открытом виде, сразу хешируем его
       if (!user.password.startsWith('scrypt:')) {
         db.prepare('UPDATE users SET password = ? WHERE id = ?').run(hashPassword(password), user.id)
+      }
+
+      const cleanDeviceId = normalizeDeviceId(deviceId)
+      const trusted = isDeviceTrusted(db, user.id, cleanDeviceId, ip)
+
+      if (!trusted) {
+        const challenge = await createOrReuseLogin2FAChallenge(db, {
+          user,
+          deviceId: cleanDeviceId,
+          deviceName,
+          ip,
+          sendEmailFn: sendVerificationEmail
+        })
+
+        if (!challenge.ok) {
+          sendJson(res, challenge.errorStatus || 500, { error: challenge.error })
+          return
+        }
+
+        sendJson(res, 200, {
+          ok: true,
+          requires2FA: true,
+          challengeToken: challenge.challengeToken,
+          email: challenge.email,
+          deviceName: challenge.deviceName,
+          message: challenge.message
+        })
+        return
       }
 
       const safeUser = {
@@ -725,9 +781,33 @@ const server = http.createServer(async (req, res) => {
         stats: getUserStats(user.id)
       }
 
-      sendJson(res, 200, { ok: true, user: safeUser })
+      sendJson(res, 200, { ok: true, requires2FA: false, user: safeUser })
       return
     }
+
+    // 4.1. 2FA проверка/повтор кода и доверенные устройства
+    const handled2FA = await handleAuth2FARoutes({
+      db,
+      pathname,
+      req,
+      res,
+      url,
+      parseBody,
+      sendJson,
+      getClientIp,
+      sendVerificationEmail,
+      buildSafeUser: u => ({
+        id: u.id,
+        name: u.name,
+        username: u.username || u.name.toLowerCase().replace(/[^a-zA-Z0-9]/g, ''),
+        email: u.email,
+        phone: u.phone,
+        bikeModel: u.bike_model,
+        registeredAt: u.registered_at,
+        stats: getUserStats(u.id)
+      })
+    })
+    if (handled2FA) return
 
     // 5. Обновление профиля аккаунта (с санитизацией)
     if (pathname === '/api/auth/profile' && req.method === 'PUT') {

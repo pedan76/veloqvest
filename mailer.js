@@ -102,13 +102,40 @@ function getTransporter() {
   return null
 }
 
-export async function sendVerificationEmail({ to, code, type }) {
+function escapeHtml(str) {
+  if (!str) return ''
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+}
+
+export async function sendVerificationEmail({ to, code, type, deviceName = '' }) {
   loadEnv()
 
   const isReset = type === 'reset'
+  const isLogin2FA = type === 'login_2fa'
+
   const subject = isReset
     ? `VeloQuest — Код для восстановления пароля: ${code}`
-    : `VeloQuest — Код подтверждения: ${code}`
+    : isLogin2FA
+      ? `VeloQuest — Код подтверждения входа: ${code}`
+      : `VeloQuest — Код подтверждения: ${code}`
+
+  const emailHeading = isReset
+    ? 'Восстановление доступа к аккаунту'
+    : isLogin2FA
+      ? 'Вход с нового устройства'
+      : 'Подтверждение регистрации'
+
+  const safeDeviceName = escapeHtml(deviceName)
+  const emailDescription = isReset
+    ? 'Вы запросили сброс пароля для вашего профиля в VeloQuest. Введите проверочный код ниже на сайте:'
+    : isLogin2FA
+      ? `Зафиксирован вход в ваш аккаунт VeloQuest с нового устройства${safeDeviceName ? ` (<strong>${safeDeviceName}</strong>)` : ''}. Введите этот 6-значный код для завершения входа:`
+      : 'Вы регистрируетесь в VeloQuest. Для подтверждения вашей почты введите проверочный код:'
 
   const html = `
     <!DOCTYPE html>
@@ -133,12 +160,10 @@ export async function sendVerificationEmail({ to, code, type }) {
         <!-- Тело письма -->
         <div style="padding: 36px 30px; text-align: center;">
           <h2 style="font-size: 20px; color: #0f172a; margin: 0 0 12px 0; font-weight: 800;">
-            ${isReset ? 'Восстановление доступа к аккаунту' : 'Подтверждение регистрации'}
+            ${emailHeading}
           </h2>
           <p style="font-size: 14.5px; color: #475569; line-height: 1.55; margin: 0 0 26px 0;">
-            ${isReset
-              ? 'Вы запросили сброс пароля для вашего профиля в VeloQuest. Введите проверочный код ниже на сайте:'
-              : 'Вы регистрируетесь в VeloQuest. Для подтверждения вашей почты введите проверочный код:'}
+            ${emailDescription}
           </p>
 
           <!-- Блок с крупным кодом -->

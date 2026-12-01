@@ -1,6 +1,49 @@
 // Клиент взаимодействия с локальной базой данных SQLite VeloQuest
 
 const API_BASE = '/api'
+const DEVICE_ID_STORAGE_KEY = 'veloquest_device_id'
+
+export function getOrCreateDeviceId() {
+  try {
+    let id = localStorage.getItem(DEVICE_ID_STORAGE_KEY)
+    if (id && /^[a-zA-Z0-9_-]{12,80}$/.test(id)) {
+      return id
+    }
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      id = 'dev_' + crypto.randomUUID().replace(/-/g, '')
+    } else {
+      id = 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 14)
+    }
+    localStorage.setItem(DEVICE_ID_STORAGE_KEY, id)
+    return id
+  } catch {
+    return ''
+  }
+}
+
+export function getDeviceName() {
+  try {
+    const ua = navigator.userAgent || ''
+    let os = 'Устройство'
+    if (/Android/i.test(ua)) os = 'Android'
+    else if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS'
+    else if (/Windows/i.test(ua)) os = 'Windows'
+    else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS'
+    else if (/Linux/i.test(ua)) os = 'Linux'
+
+    let browser = 'Браузер'
+    if (/Edg\//i.test(ua)) browser = 'Edge'
+    else if (/OPR\/|Opera/i.test(ua)) browser = 'Opera'
+    else if (/YaBrowser/i.test(ua)) browser = 'Яндекс Браузер'
+    else if (/Chrome\//i.test(ua) && !/Chromium/i.test(ua)) browser = 'Chrome'
+    else if (/Firefox\//i.test(ua)) browser = 'Firefox'
+    else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browser = 'Safari'
+
+    return `${os} · ${browser}`
+  } catch {
+    return 'Браузер'
+  }
+}
 
 export async function checkDbStatus() {
   try {
@@ -42,7 +85,13 @@ export async function apiResetPassword({ email, code, newPassword }) {
   const res = await fetch(`${API_BASE}/auth/reset-password`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, code, newPassword })
+    body: JSON.stringify({
+      email,
+      code,
+      newPassword,
+      deviceId: getOrCreateDeviceId(),
+      deviceName: getDeviceName()
+    })
   })
   const data = await res.json()
   if (!res.ok) {
@@ -55,7 +104,17 @@ export async function apiRegister({ name, username, email, password, phone, bike
   const res = await fetch(`${API_BASE}/auth/register`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, username, email, password, phone, bikeModel, code })
+    body: JSON.stringify({
+      name,
+      username,
+      email,
+      password,
+      phone,
+      bikeModel,
+      code,
+      deviceId: getOrCreateDeviceId(),
+      deviceName: getDeviceName()
+    })
   })
   const data = await res.json()
   if (!res.ok) {
@@ -68,13 +127,68 @@ export async function apiLogin({ email, password }) {
   const res = await fetch(`${API_BASE}/auth/login`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password })
+    body: JSON.stringify({
+      email,
+      password,
+      deviceId: getOrCreateDeviceId(),
+      deviceName: getDeviceName()
+    })
   })
   const data = await res.json()
   if (!res.ok) {
     throw new Error(data.error || 'Ошибка при входе')
   }
+  return data
+}
+
+export async function apiVerify2FA({ challengeToken, code, trustDevice = true }) {
+  const res = await fetch(`${API_BASE}/auth/verify-2fa`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ challengeToken, code, trustDevice })
+  })
+  const data = await res.json()
+  if (!res.ok) {
+    throw new Error(data.error || 'Ошибка подтверждения 2FA')
+  }
   return data.user
+}
+
+export async function apiResend2FA({ challengeToken }) {
+  const res = await fetch(`${API_BASE}/auth/resend-2fa`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ challengeToken })
+  })
+  const data = await res.json()
+  if (!res.ok) {
+    throw new Error(data.error || 'Ошибка повторной отправки кода')
+  }
+  return data
+}
+
+export async function apiGetTrustedDevices(userId) {
+  const deviceId = getOrCreateDeviceId()
+  const res = await fetch(
+    `${API_BASE}/auth/devices?userId=${encodeURIComponent(userId)}&deviceId=${encodeURIComponent(deviceId)}`
+  )
+  const data = await res.json()
+  if (!res.ok) {
+    throw new Error(data.error || 'Ошибка загрузки устройств')
+  }
+  return data.devices || []
+}
+
+export async function apiRevokeTrustedDevice(userId, recordId) {
+  const res = await fetch(
+    `${API_BASE}/auth/devices/${encodeURIComponent(recordId)}?userId=${encodeURIComponent(userId)}`,
+    { method: 'DELETE' }
+  )
+  const data = await res.json()
+  if (!res.ok) {
+    throw new Error(data.error || 'Ошибка отзыва устройства')
+  }
+  return data
 }
 
 export async function apiUpdateProfile({ userId, name, bikeModel, phone }) {
