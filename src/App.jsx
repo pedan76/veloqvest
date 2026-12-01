@@ -79,7 +79,6 @@ import {
   Minus,
   Maximize2,
   Minimize2,
-  ArrowLeftRight,
   Expand
 } from 'lucide-react'
 
@@ -2183,6 +2182,20 @@ function App() {
     }
   }, [tracking])
 
+  // Автоматически определяем местоположение при запуске, чтобы точка А всегда была готова
+  useEffect(() => {
+    if (!navigator.geolocation) return
+    navigator.geolocation.getCurrentPosition(
+      pos => {
+        const coords = [pos.coords.latitude, pos.coords.longitude]
+        setCurrentLocation(prev => prev || coords)
+        setStartPoint(prev => prev || coords)
+      },
+      () => { },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 10000 }
+    )
+  }, [])
+
   function locateMe(onSuccess = null) {
     if (!navigator.geolocation) {
       setLocationError('Браузер не поддерживает геолокацию.')
@@ -2200,6 +2213,7 @@ function App() {
         ]
 
         setCurrentLocation(coords)
+        setStartPoint(coords)
         setCenterTrigger(prev => prev + 1)
         setLocating(false)
         if (typeof onSuccess === 'function') {
@@ -2227,26 +2241,10 @@ function App() {
 
   function handleLocateMe() {
     if (currentLocation) {
+      setStartPoint(currentLocation)
       setCenterTrigger(prev => prev + 1)
     }
     locateMe()
-  }
-
-  function setStartCoordsClean(coords) {
-    setStartPoint(coords)
-    setMidPoint(null)
-    setFinishPoint(null)
-    setIsSelectingThirdPoint(false)
-    setRouteCoordinates([])
-    setRouteSteps([])
-  }
-
-  function swapRoutePoints() {
-    if (!startPoint || !finishPoint) return
-    const prevStart = startPoint
-    const prevFinish = finishPoint
-    setStartPoint(prevFinish)
-    setFinishPoint(prevStart)
   }
 
   function fitWholeRouteOnMap() {
@@ -2257,32 +2255,42 @@ function App() {
     } catch { }
   }
 
-  function choosePoint(coords) {
-    // 1. Если включен режим выбора 3-й точки (Финиш В):
+  function selectDestination(coords) {
+    // Если выбирается 3-я точка (Финиш В):
     if (isSelectingThirdPoint) {
       setFinishPoint(coords)
       setIsSelectingThirdPoint(false)
       return
     }
 
-    // 2. Если точки А нет, или маршрут уже был ранее полностью построен:
-    if (!startPoint || (startPoint && finishPoint)) {
-      setStartCoordsClean(coords)
-      return
-    }
-
-    // 3. Второй клик сразу прокладывает маршрут А → Б:
-    setFinishPoint(coords)
+    // Точка А всегда = текущее местоположение, точка Б = выбранное место прибытия
     setMidPoint(null)
+    setFinishPoint(coords)
+
+    if (currentLocation) {
+      setStartPoint(currentLocation)
+    } else if (navigator.geolocation) {
+      setLocating(true)
+      navigator.geolocation.getCurrentPosition(
+        pos => {
+          const gpsCoords = [pos.coords.latitude, pos.coords.longitude]
+          setCurrentLocation(gpsCoords)
+          setStartPoint(gpsCoords)
+          setLocating(false)
+        },
+        () => {
+          setLocating(false)
+          setStartPoint(prev => prev || BISHKEK)
+        },
+        { enableHighAccuracy: true, timeout: 6000, maximumAge: 5000 }
+      )
+    } else {
+      setStartPoint(BISHKEK)
+    }
   }
 
-  function useMyLocationAsStart() {
-    if (!currentLocation) {
-      locateMe(coords => setStartCoordsClean(coords))
-      return
-    }
-
-    setStartCoordsClean(currentLocation)
+  function choosePoint(coords) {
+    selectDestination(coords)
   }
 
   // Построение популярного маршрута от местоположения пользователя
@@ -2321,7 +2329,7 @@ function App() {
   }
 
   function clearRoute() {
-    setStartPoint(null)
+    setStartPoint(currentLocation || null)
     setMidPoint(null)
     setFinishPoint(null)
     setIsSelectingThirdPoint(false)
@@ -3431,36 +3439,15 @@ function App() {
                       type="button"
                       className="green-button locate-compact-btn"
                       style={{ flex: 1, margin: 0, padding: '8px 10px', fontSize: '12px', justifyContent: 'center' }}
-                      onClick={locateMe}
+                      onClick={handleLocateMe}
                       disabled={locating}
-                      title="Определить моё местоположение"
+                      title="Обновить моё местоположение (Точка А)"
                     >
                       <Locate size={14} />
-                      <span>{locating ? 'Ищем...' : 'Где я'}</span>
+                      <span>{locating ? 'Ищем...' : 'Моё место (А)'}</span>
                     </button>
 
-                    <button
-                      type="button"
-                      className="grey-button"
-                      style={{ flex: 1, margin: 0, padding: '8px 10px', fontSize: '12px' }}
-                      onClick={useMyLocationAsStart}
-                    >
-                      <Locate size={13} /> Моё место как А
-                    </button>
-
-                    {startPoint && finishPoint && (
-                      <button
-                        type="button"
-                        className="grey-button"
-                        style={{ margin: 0, padding: '8px 10px', fontSize: '12px' }}
-                        onClick={swapRoutePoints}
-                        title="Поменять местами старт А и финиш"
-                      >
-                        <ArrowLeftRight size={13} /> А ↔ Б
-                      </button>
-                    )}
-
-                    {(startPoint || finishPoint) && (
+                    {finishPoint && (
                       <button
                         type="button"
                         className="grey-button reset-pill-btn"
@@ -3606,20 +3593,11 @@ function App() {
                     </button>
                   </div>
 
-                  {/* Компактная подсказка сверху слева, когда выбрана только точка А */}
-                  {startPoint && !finishPoint && !isSelectingThirdPoint && (
+                  {/* Компактная подсказка сверху слева, пока не выбрана точка прибытия Б */}
+                  {!finishPoint && !isSelectingThirdPoint && (
                     <div className="map-picking-pill">
-                      <span className="picking-dot-a">А</span>
-                      <span>Выберите точку Б на карте</span>
-                      <button
-                        type="button"
-                        className="picking-pill-clear"
-                        onClick={clearRoute}
-                        title="Отменить выбор точки А"
-                        aria-label="Отменить точку А"
-                      >
-                        <X size={13} />
-                      </button>
+                      <span className="picking-dot-a">Б</span>
+                      <span>Нажмите на карту, куда поехать</span>
                     </div>
                   )}
 
@@ -3710,48 +3688,21 @@ function App() {
                                   type="button"
                                   style={{
                                     flex: 1,
-                                    padding: '5px 8px',
-                                    fontSize: '11px',
+                                    padding: '6px 10px',
+                                    fontSize: '11.5px',
                                     fontWeight: 700,
-                                    borderRadius: '6px',
+                                    borderRadius: '8px',
                                     border: 'none',
-                                    background: '#10b981',
+                                    background: '#0284c7',
                                     color: '#ffffff',
                                     cursor: 'pointer'
                                   }}
                                   onClick={() => {
-                                    setStartCoordsClean(place.position)
+                                    selectDestination(place.position)
                                     try { mainMapRef.current?.closePopup() } catch { }
                                   }}
                                 >
-                                  Старт А
-                                </button>
-                                <button
-                                  type="button"
-                                  style={{
-                                    flex: 1,
-                                    padding: '5px 8px',
-                                    fontSize: '11px',
-                                    fontWeight: 700,
-                                    borderRadius: '6px',
-                                    border: 'none',
-                                    background: '#ec4899',
-                                    color: '#ffffff',
-                                    cursor: 'pointer'
-                                  }}
-                                  onClick={() => {
-                                    if (isSelectingThirdPoint) {
-                                      setFinishPoint(place.position)
-                                      setIsSelectingThirdPoint(false)
-                                    } else if (!startPoint) {
-                                      setStartPoint(place.position)
-                                    } else {
-                                      setFinishPoint(place.position)
-                                    }
-                                    try { mainMapRef.current?.closePopup() } catch { }
-                                  }}
-                                >
-                                  {isSelectingThirdPoint ? 'Финиш В' : 'Финиш Б'}
+                                  {isSelectingThirdPoint ? 'Выбрать точкой В' : 'Поехать сюда (Б)'}
                                 </button>
                               </div>
                             </div>
@@ -3974,14 +3925,20 @@ function App() {
                       {isMapExpanded && finishPoint && !routeLoading && routeDistance > 0 && (
                         <div className="map-expanded-route-bar">
                           <div className="expanded-route-metrics">
-                            <span><strong>{routeDistance}</strong> км</span>
-                            <span className="dot-sep">·</span>
-                            <span><strong>{routeDuration}</strong> мин</span>
-                            {routeElevation && routeElevation.ascent > 0 && (
-                              <>
-                                <span className="dot-sep">·</span>
-                                <span className="text-ascent">+{routeElevation.ascent} м</span>
-                              </>
+                            <div className="expanded-metric-main">
+                              <span><strong>{routeDistance}</strong> км</span>
+                              <span className="dot-sep">·</span>
+                              <span><strong>{routeDuration}</strong> мин</span>
+                            </div>
+                            {routeElevation && (routeElevation.ascent > 0 || routeElevation.descent > 0) && (
+                              <div className="expanded-metric-elev">
+                                {routeElevation.ascent > 0 && (
+                                  <span className="text-ascent">▲+{routeElevation.ascent} м</span>
+                                )}
+                                {routeElevation.descent > 0 && (
+                                  <span className="text-descent">▼-{routeElevation.descent} м</span>
+                                )}
+                              </div>
                             )}
                           </div>
                           <button
