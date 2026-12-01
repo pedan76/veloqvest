@@ -76,7 +76,6 @@ import {
   AtSign,
   SunMedium,
   RotateCcw,
-  Smartphone,
   Minus,
   Maximize2,
   Minimize2,
@@ -119,8 +118,6 @@ import {
   apiLogin,
   apiVerify2FA,
   apiResend2FA,
-  apiGetTrustedDevices,
-  apiRevokeTrustedDevice,
   apiSendCode,
   apiVerifyCode,
   apiResetPassword,
@@ -626,29 +623,70 @@ function MapClick({ onPick }) {
   return null
 }
 
-function MapCenter({ position, trigger }) {
+function MapCenter({ position, trigger, followActive = false, hasRoute = false }) {
   const map = useMap()
+  const prevTriggerRef = useRef(trigger)
+  const didInitialCenterRef = useRef(false)
+  const userDraggedRef = useRef(false)
 
   useEffect(() => {
-    if (position) {
-      map.flyTo(position, 17, { duration: 1.2 })
+    const onDragStart = () => {
+      userDraggedRef.current = true
     }
-  }, [position, trigger, map])
+    map.on('dragstart', onDragStart)
+    return () => {
+      map.off('dragstart', onDragStart)
+    }
+  }, [map])
+
+  useEffect(() => {
+    if (!position) return
+
+    const triggerChanged = trigger !== prevTriggerRef.current
+    prevTriggerRef.current = trigger
+
+    if (triggerChanged && trigger > 0) {
+      userDraggedRef.current = false
+      didInitialCenterRef.current = true
+      map.flyTo(position, Math.max(map.getZoom(), 16), { duration: 0.9 })
+      return
+    }
+
+    if (!didInitialCenterRef.current) {
+      didInitialCenterRef.current = true
+      if (!hasRoute) {
+        map.setView(position, Math.max(map.getZoom(), 15), { animate: false })
+      }
+      return
+    }
+
+    if (followActive && !userDraggedRef.current) {
+      map.panTo(position, { animate: true, duration: 0.4 })
+    }
+  }, [position, trigger, followActive, hasRoute, map])
 
   return null
 }
 
 function MapRouteFit({ coordinates }) {
   const map = useMap()
+  const prevKeyRef = useRef('')
 
   useEffect(() => {
     if (coordinates && coordinates.length > 1) {
+      const first = coordinates[0]
+      const last = coordinates[coordinates.length - 1]
+      const routeKey = `${coordinates.length}:${first?.[0]},${first?.[1]}:${last?.[0]},${last?.[1]}`
+      if (routeKey === prevKeyRef.current) return
+      prevKeyRef.current = routeKey
       try {
         const bounds = L.latLngBounds(coordinates)
         map.fitBounds(bounds, { padding: [50, 50], maxZoom: 16 })
       } catch (e) {
         // ignore
       }
+    } else {
+      prevKeyRef.current = ''
     }
   }, [coordinates, map])
 
@@ -1532,8 +1570,8 @@ function App() {
   const [startPoint, setStartPoint] = useState(null)
   const [midPoint, setMidPoint] = useState(null)
   const [finishPoint, setFinishPoint] = useState(null)
-  const [pendingSecondPoint, setPendingSecondPoint] = useState(null)
   const [isSelectingThirdPoint, setIsSelectingThirdPoint] = useState(false)
+  const skipNextRecalcRef = useRef(false)
 
   // Умная безопасная веломаршрутизация (только велодорожки и тротуары)
   const [routeCoordinates, setRouteCoordinates] = useState([])
@@ -1655,7 +1693,6 @@ function App() {
   const [twoFactorLoading, setTwoFactorLoading] = useState(false)
   const [twoFactorError, setTwoFactorError] = useState('')
   const [twoFactorInfo, setTwoFactorInfo] = useState('')
-  const [trustedDevices, setTrustedDevices] = useState([])
 
   // Восстановление пароля через Gmail-код
   const [resetStep, setResetStep] = useState(1) // 1: ввод email, 2: ввод кода и нового пароля
@@ -1842,35 +1879,19 @@ function App() {
     } catch (e) { }
   }, [currentUser])
 
-  // Загрузка списка доверенных устройств аккаунта
-  const loadTrustedDevices = useCallback(async (userOverride = null) => {
-    const activeUser = userOverride || currentUser
-    if (!activeUser || !activeUser.id) {
-      setTrustedDevices([])
-      return
-    }
-    try {
-      const devices = await apiGetTrustedDevices(activeUser.id)
-      setTrustedDevices(devices)
-    } catch { }
-  }, [currentUser])
-
   // 1. Загрузка маршрутов и статистики при смене пользователя
   useEffect(() => {
     loadUserRoutes()
     loadUserStats()
-    loadTrustedDevices()
-  }, [loadUserRoutes, loadUserStats, loadTrustedDevices])
+  }, [loadUserRoutes, loadUserStats])
 
-  // 2. Автоматическая синхронизация при открытии вкладки "Маршруты" или "Профиль"
+  // 2. Автоматическая синхронизация при открытии вкладки "Маршруты"
   useEffect(() => {
     if (activeTab === 'Маршруты') {
       loadUserRoutes()
       loadUserStats()
-    } else if (activeTab === 'Профиль') {
-      loadTrustedDevices()
     }
-  }, [activeTab, loadUserRoutes, loadUserStats, loadTrustedDevices])
+  }, [activeTab, loadUserRoutes, loadUserStats])
 
   // 3. Автоматическая синхронизация при возврате на страницу (разблокировка телефона, возврат во вкладку)
   useEffect(() => {
@@ -1994,6 +2015,10 @@ function App() {
 
   // Автоматический расчёт умного веломаршрута (поддержка 2 или 3 точек)
   useEffect(() => {
+    if (skipNextRecalcRef.current) {
+      skipNextRecalcRef.current = false
+      return
+    }
     setIsRouteSaved(false)
     if (!startPoint || !finishPoint) {
       setRouteCoordinates([])
@@ -2201,13 +2226,14 @@ function App() {
   }
 
   function handleLocateMe() {
-    setCenterTrigger(prev => prev + 1)
+    if (currentLocation) {
+      setCenterTrigger(prev => prev + 1)
+    }
     locateMe()
   }
 
   function setStartCoordsClean(coords) {
     setStartPoint(coords)
-    setPendingSecondPoint(null)
     setMidPoint(null)
     setFinishPoint(null)
     setIsSelectingThirdPoint(false)
@@ -2245,17 +2271,9 @@ function App() {
       return
     }
 
-    // 3. Если точка А выбрана, но вторая точка ещё не зафиксирована:
-    if (startPoint && !pendingSecondPoint && !finishPoint) {
-      setPendingSecondPoint(coords)
-      return
-    }
-
-    // 4. Если повторный клик при ожидании выбора действия над 2 точками:
-    if (startPoint && pendingSecondPoint) {
-      setPendingSecondPoint(coords)
-      return
-    }
+    // 3. Второй клик сразу прокладывает маршрут А → Б:
+    setFinishPoint(coords)
+    setMidPoint(null)
   }
 
   function useMyLocationAsStart() {
@@ -2294,7 +2312,6 @@ function App() {
     }
 
     setStartPoint(start)
-    setPendingSecondPoint(null)
     setMidPoint(null)
     setFinishPoint(destinationCoords)
     setIsSelectingThirdPoint(false)
@@ -2305,7 +2322,6 @@ function App() {
 
   function clearRoute() {
     setStartPoint(null)
-    setPendingSecondPoint(null)
     setMidPoint(null)
     setFinishPoint(null)
     setIsSelectingThirdPoint(false)
@@ -2423,13 +2439,15 @@ function App() {
 
   function openSavedRoute(route) {
     if (!route) return
+    if (route.coordinates && route.coordinates.length > 1) {
+      skipNextRecalcRef.current = true
+    }
     setIsRouteSaved(true)
     setRouteLoading(false)
     setRouteError('')
     setStartPoint(route.start)
     setMidPoint(route.mid || null)
     setFinishPoint(route.finish)
-    setPendingSecondPoint(null)
     setIsSelectingThirdPoint(false)
     if (route.coordinates) setRouteCoordinates(route.coordinates)
     if (route.distance) setRouteDistance(route.distance)
@@ -2700,7 +2718,6 @@ function App() {
     localStorage.setItem('veloquest_user', JSON.stringify(loggedUser))
     loadUserRoutes(loggedUser)
     loadUserStats(loggedUser)
-    loadTrustedDevices(loggedUser)
     setAuthSuccess(message)
     setRegPassword('')
 
@@ -2828,20 +2845,10 @@ function App() {
     }
   }
 
-  // Удаление доверенного устройства из аккаунта
-  async function handleRevokeDevice(recordId) {
-    if (!currentUser || !currentUser.id) return
-    try {
-      await apiRevokeTrustedDevice(currentUser.id, recordId)
-      setTrustedDevices(prev => prev.filter(d => d.id !== recordId))
-    } catch { }
-  }
-
   // Выход из профиля
   function handleLogout() {
     setCurrentUser(null)
     setServerStats(null)
-    setTrustedDevices([])
     setUsername('Велосипедист')
     setEditName('Велосипедист')
     setEditBikeModel('Горный MTB')
@@ -3026,6 +3033,9 @@ function App() {
           }
           if (savedRide.isCockpitOpen) {
             setIsCockpitOpen(true)
+          }
+          if (savedRide.startPoint && savedRide.finishPoint && Array.isArray(savedRide.routeCoordinates) && savedRide.routeCoordinates.length > 1) {
+            skipNextRecalcRef.current = true
           }
           if (savedRide.startPoint) setStartPoint(savedRide.startPoint)
           if (savedRide.midPoint) setMidPoint(savedRide.midPoint)
@@ -3402,9 +3412,6 @@ function App() {
           {activeTab === 'Карта' && (
             <>
               <h1>Карта Бишкека</h1>
-              <p className="page-description">
-                Исследуй город, находи интересные места и планируй поездки.
-              </p>
 
               <div className="map-tools">
 
@@ -3453,7 +3460,7 @@ function App() {
                       </button>
                     )}
 
-                    {(startPoint || finishPoint || pendingSecondPoint) && (
+                    {(startPoint || finishPoint) && (
                       <button
                         type="button"
                         className="grey-button reset-pill-btn"
@@ -3600,10 +3607,10 @@ function App() {
                   </div>
 
                   {/* Компактная подсказка сверху слева, когда выбрана только точка А */}
-                  {startPoint && !pendingSecondPoint && !finishPoint && !isSelectingThirdPoint && (
+                  {startPoint && !finishPoint && !isSelectingThirdPoint && (
                     <div className="map-picking-pill">
                       <span className="picking-dot-a">А</span>
-                      <span>Нажмите на карту для выбора финиша</span>
+                      <span>Выберите точку Б на карте</span>
                       <button
                         type="button"
                         className="picking-pill-clear"
@@ -3613,47 +3620,6 @@ function App() {
                       >
                         <X size={13} />
                       </button>
-                    </div>
-                  )}
-
-                  {/* Плавающий блок выбора из 3 кнопок прямо на карте при выборе 2 точек */}
-                  {pendingSecondPoint && !finishPoint && (
-                    <div className="two-points-floating-panel">
-                      <div className="two-points-title">
-                        <span>🎯 Выбрано 2 точки на карте</span>
-                        <small>Выберите действие:</small>
-                      </div>
-                      <div className="two-points-actions">
-                        <button
-                          type="button"
-                          className="btn-action btn-build"
-                          onClick={() => {
-                            setFinishPoint(pendingSecondPoint)
-                            setPendingSecondPoint(null)
-                            setMidPoint(null)
-                          }}
-                        >
-                          <Route size={15} /> Проложить маршрут
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-action btn-add-third"
-                          onClick={() => {
-                            setMidPoint(pendingSecondPoint)
-                            setPendingSecondPoint(null)
-                            setIsSelectingThirdPoint(true)
-                          }}
-                        >
-                          <Plus size={15} /> Выбрать 3-ю точку
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-action btn-reset"
-                          onClick={clearRoute}
-                        >
-                          <Trash2 size={15} /> Сбросить
-                        </button>
-                      </div>
                     </div>
                   )}
 
@@ -3695,7 +3661,7 @@ function App() {
                     <MapController mapRef={mainMapRef} expanded={isMapExpanded} />
                     <MapClick onPick={choosePoint} />
 
-                    <MapCenter position={currentLocation} trigger={centerTrigger} />
+                    <MapCenter position={currentLocation} trigger={centerTrigger} hasRoute={Boolean(startPoint && finishPoint)} />
 
                     {places
                       .filter(place => filters[place.type])
@@ -3712,28 +3678,28 @@ function App() {
                                 <strong style={{ fontSize: '13px', lineHeight: 1.25, color: '#0f172a' }}>{place.name}</strong>
                               </div>
                               {place.type === 'danger' && (
-                                <div style={{ display: 'inline-block', background: '#fee2e2', color: '#b91c1c', fontSize: '10px', fontWeight: 800, padding: '2px 6px', borderRadius: '4px', marginBottom: '6px', letterSpacing: '0.3px' }}>
-                                  ⚠️ ЗОНА ПОВЫШЕННОЙ ОПАСНОСТИ
+                                <div style={{ display: 'inline-block', background: '#fee2e2', color: '#b91c1c', fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', marginBottom: '6px' }}>
+                                  Опасный участок
                                 </div>
                               )}
                               {place.type === 'park' && (
                                 <div style={{ display: 'inline-block', background: '#dcfce7', color: '#15803d', fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', marginBottom: '6px' }}>
-                                  🌳 ЗОНА ДЛЯ КАТАНИЯ
+                                  Парк
                                 </div>
                               )}
                               {place.type === 'bike' && (
                                 <div style={{ display: 'inline-block', background: '#fef3c7', color: '#b45309', fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', marginBottom: '6px' }}>
-                                  🚲 ВЕЛОСЕРВИС / ПИТ-СТОП
+                                  Велосервис
                                 </div>
                               )}
                               {place.type === 'flag' && (
                                 <div style={{ display: 'inline-block', background: '#fee2e2', color: '#dc2626', fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', marginBottom: '6px' }}>
-                                  🇰🇬 ДОСТОПРИМЕЧАТЕЛЬНОСТЬ
+                                  Ориентир
                                 </div>
                               )}
                               {place.type === 'place' && (
                                 <div style={{ display: 'inline-block', background: '#e0e7ff', color: '#4338ca', fontSize: '10px', fontWeight: 700, padding: '2px 6px', borderRadius: '4px', marginBottom: '6px' }}>
-                                  📍 ЛОКАЦИЯ
+                                  Локация
                                 </div>
                               )}
                               <div style={{ fontSize: '11px', color: '#475569', lineHeight: 1.45, marginBottom: '8px' }}>
@@ -3779,8 +3745,6 @@ function App() {
                                       setIsSelectingThirdPoint(false)
                                     } else if (!startPoint) {
                                       setStartPoint(place.position)
-                                    } else if (!finishPoint && !pendingSecondPoint) {
-                                      setPendingSecondPoint(place.position)
                                     } else {
                                       setFinishPoint(place.position)
                                     }
@@ -3801,9 +3765,7 @@ function App() {
                         icon={myLocationIcon}
                       >
                         <Popup>
-                          <strong>Ты здесь!</strong>
-                          <br />
-                          Твоё текущее местоположение
+                          <strong>Вы здесь</strong>
                         </Popup>
                       </Marker>
                     )}
@@ -3814,15 +3776,9 @@ function App() {
                       </Marker>
                     )}
 
-                    {pendingSecondPoint && (
-                      <Marker position={pendingSecondPoint} icon={midIcon}>
-                        <Popup><strong>Точка 2</strong> — Выбор действия</Popup>
-                      </Marker>
-                    )}
-
                     {midPoint && (
                       <Marker position={midPoint} icon={midIcon}>
-                        <Popup><strong>Точка Б</strong> — Промежуточная остановка</Popup>
+                        <Popup><strong>Точка Б</strong></Popup>
                       </Marker>
                     )}
 
@@ -3999,16 +3955,15 @@ function App() {
                   {/* Компактная легенда цветов маршрута (Подъём/Спуск/Равнина) */}
                   {routeCoordinates.length > 1 && (
                     <div className="route-elev-legend">
-                      <span className="legend-title">Цвета маршрута:</span>
                       <div className="legend-items">
                         <span className="legend-item climb">
-                          <span className="legend-color-dot climb" /> 🔺 Подъём
+                          <span className="legend-color-dot climb" /> Подъём
                         </span>
                         <span className="legend-item descent">
-                          <span className="legend-color-dot descent" /> 🔻 Спуск
+                          <span className="legend-color-dot descent" /> Спуск
                         </span>
                         <span className="legend-item flat">
-                          <span className="legend-color-dot flat" /> ➡️ Равнина
+                          <span className="legend-color-dot flat" /> Равнина
                         </span>
                       </div>
                     </div>
@@ -4320,9 +4275,6 @@ function App() {
               <div className="speedo-tab-header">
                 <div>
                   <h1>Велосипедный спидометр</h1>
-                  <p className="page-description">
-                    Точный GPS-спидометр, запись трека поездки и живая карта на весь экран.
-                  </p>
                 </div>
               </div>
 
@@ -4377,8 +4329,7 @@ function App() {
                 >
                   <Gauge size={24} color="#06b6d4" />
                   <div className="btn-text-col">
-                    <strong>Открыть спидометр и карту на весь экран</strong>
-                    <small>Живая карта под спидометром, подсказки манёвров слева и HUD</small>
+                    <strong>Открыть спидометр на весь экран</strong>
                   </div>
                   <ChevronRight size={20} className="btn-chevron" />
                 </button>
@@ -4431,17 +4382,7 @@ function App() {
               <div className="routes-tab-header">
                 <div>
                   <h1>Мои маршруты</h1>
-                  <p className="page-description">
-                    {currentUser
-                      ? `Маршруты аккаунта ${currentUser.name}. Данные сохранены.`
-                      : 'Сохраняй маршруты и открывай их снова.'}
-                  </p>
                 </div>
-                {currentUser && (
-                  <div className="db-badge-pill" title="Хранилище данных синхронизировано">
-                    <Database size={13} /> Хранилище активно
-                  </div>
-                )}
               </div>
 
               {savedRoutes.length === 0 && (
@@ -4535,11 +4476,6 @@ function App() {
               <div className="profile-page-header">
                 <div>
                   <h1>Мой профиль</h1>
-                  <p className="page-description">
-                    {currentUser
-                      ? 'Управление аккаунтом велосипедиста и статистика VeloQuest.'
-                      : 'Зарегистрируйся или войди, чтобы сохранять поездки и делиться маршрутами.'}
-                  </p>
                 </div>
                 {currentUser && (
                   <button className="logout-btn-header" onClick={handleLogout} title="Выйти из аккаунта">
@@ -4628,11 +4564,7 @@ function App() {
                         <span className="readonly-username-text">
                           @{currentUser?.username || (currentUser?.name ? currentUser.name.toLowerCase().replace(/[^a-zA-Z0-9]/g, '') : 'rider')}
                         </span>
-                        <span className="readonly-username-badge">Нельзя изменить</span>
                       </div>
-                      <small className="form-field-hint">
-                        Уникальный логин вашего профиля в VeloQuest
-                      </small>
                     </div>
 
                     {/* Отображаемое имя в профиле */}
@@ -4647,9 +4579,6 @@ function App() {
                         placeholder="Ваше имя"
                         maxLength={50}
                       />
-                      <small className="form-field-hint">
-                        Вы можете в любой момент изменить отображаемое имя
-                      </small>
                     </div>
 
                     <div className="form-group">
@@ -4677,9 +4606,6 @@ function App() {
                         </select>
                         <ChevronDown size={13} className="select-arrow-icon" />
                       </div>
-                      <small className="form-field-hint">
-                        Выберите категорию или популярный бренд вашего велосипеда
-                      </small>
                     </div>
 
                     <button
@@ -4689,46 +4615,6 @@ function App() {
                     >
                       <Save size={14} /> Сохранить изменения
                     </button>
-
-                    {/* Доверенные устройства 2FA */}
-                    <div className="trusted-devices-section">
-                      <div className="trusted-devices-header">
-                        <ShieldCheck size={15} color="#06b6d4" />
-                        <span>Доверенные устройства</span>
-                      </div>
-                      {trustedDevices.length === 0 ? (
-                        <p className="trusted-devices-empty">
-                          Нет сохранённых устройств. При входе с нового устройства потребуется код с почты.
-                        </p>
-                      ) : (
-                        <div className="trusted-devices-list">
-                          {trustedDevices.map(dev => (
-                            <div key={dev.id} className="trusted-device-row">
-                              <div className="trusted-device-info">
-                                <Smartphone size={15} color={dev.isCurrent ? '#10b981' : '#64748b'} />
-                                <div>
-                                  <div className="trusted-device-name">
-                                    {dev.deviceName}
-                                    {dev.isCurrent && <span className="trusted-current-badge">Это устройство</span>}
-                                  </div>
-                                  <small className="trusted-device-meta">
-                                    {dev.lastUsedAt ? new Date(dev.lastUsedAt).toLocaleDateString('ru-RU') : ''}
-                                  </small>
-                                </div>
-                              </div>
-                              <button
-                                type="button"
-                                className="trusted-device-revoke-btn"
-                                onClick={() => handleRevokeDevice(dev.id)}
-                                title="Удалить устройство из доверенных"
-                              >
-                                <Trash2 size={14} />
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-                    </div>
                   </div>
                 </div>
               ) : (
@@ -4811,15 +4697,12 @@ function App() {
                           <input
                             type="text"
                             className="form-input"
-                            placeholder="Например: Маконя, Alex, Азамат"
+                            placeholder="Например: Alex, Азамат"
                             value={regName}
                             onChange={e => setRegName(e.target.value)}
                             maxLength={50}
                             required
                           />
-                          <small className="form-field-hint">
-                            Ваше имя для отображения. Его можно изменить в любой момент.
-                          </small>
                         </div>
 
                         <div className="form-group">
@@ -4829,14 +4712,11 @@ function App() {
                           <input
                             type="email"
                             className="form-input"
-                            placeholder="bikeman@gmail.com"
+                            placeholder="name@mail.com"
                             value={regEmail}
                             onChange={e => setRegEmail(e.target.value)}
                             required
                           />
-                          <small className="form-field-hint">
-                            На эту почту придёт 6-значный код подтверждения
-                          </small>
                         </div>
 
                         <div className="form-group">
@@ -5054,7 +4934,7 @@ function App() {
                               <div style={{ textAlign: 'left' }}>
                                 <strong>Код отправлен на почту {resetEmail}</strong>
                                 <small style={{ display: 'block', color: '#64748b', marginTop: '2px' }}>
-                                  Откройте Gmail, найдите письмо от VeloQuest и введите 6-значный код ниже.
+                                  Откройте почту и введите 6-значный код ниже.
                                 </small>
                               </div>
                             </div>
@@ -5174,7 +5054,7 @@ function App() {
               <TileLayer
                 url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
               />
-              <MapCenter position={currentLocation} trigger={centerTrigger} />
+              <MapCenter position={currentLocation} trigger={centerTrigger} followActive={tracking} hasRoute={routeCoordinates.length > 1} />
 
               {/* Сеть официальных велодорожек Бишкека (зелёные) */}
               {BIKE_LANES.map(lane => (
@@ -5483,9 +5363,9 @@ function App() {
             <div className="email-sent-badge">
               <Mail size={16} color="#0284c7" />
               <div style={{ textAlign: 'left' }}>
-                <strong>Письмо отправлено на Gmail</strong>
+                <strong>Письмо отправлено на {regEmail}</strong>
                 <small style={{ display: 'block', color: '#64748b', marginTop: '2px' }}>
-                  Откройте почту <strong>{regEmail}</strong>, скопируйте 6-значный код и введите его ниже. Если письма нет во входящих, проверьте папку «Спам».
+                  Проверьте «Входящие» или папку «Спам».
                 </small>
               </div>
             </div>
@@ -5558,15 +5438,10 @@ function App() {
             </div>
             <h3>Подтверждение входа</h3>
             <p className="verify-modal-desc">
-              Вход с нового устройства. Мы отправили 6-значный код на почту:
+              Введите 6-значный код, отправленный на почту:
               <br />
               <strong>{twoFactorChallenge.email}</strong>
             </p>
-
-            <div className="twofa-device-pill">
-              <Smartphone size={14} color="#0284c7" />
-              <span>{twoFactorChallenge.deviceName}</span>
-            </div>
 
             {twoFactorError && (
               <div className="auth-alert error">
@@ -5642,20 +5517,8 @@ function App() {
             <div className="ride-saved-badge-icon">
               <Award size={38} color="#f59e0b" />
             </div>
-            <h3>🎉 Поездка завершена и сохранена!</h3>
-            <p className="ride-saved-subtitle">Маршрут поездки успешно сохранён в истории.</p>
-
-            {rideSavedModal.distance >= 2.0 ? (
-              <div className="ride-qualify-pill success">
-                <ShieldCheck size={16} color="#00e676" />
-                <span>Заезд засчитан в статистику: +{rideSavedModal.distance} км</span>
-              </div>
-            ) : (
-              <div className="ride-qualify-pill warning">
-                <AlertTriangle size={16} color="#f59e0b" />
-                <span>Поездка сохранена в истории. В официальный рейтинг зачисляются поездки от 2 км.</span>
-              </div>
-            )}
+            <h3>🎉 Поездка сохранена!</h3>
+            <p className="ride-saved-subtitle">Маршрут добавлен в раздел «Мои маршруты».</p>
 
             <div className="ride-saved-metrics-row">
               <div className="saved-metric-cell">

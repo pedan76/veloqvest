@@ -153,7 +153,7 @@ export async function sendVerificationEmail({ to, code, type, deviceName = '' })
             🚴 Velo<span style="color: #06b6d4;">Quest</span>
           </h1>
           <p style="color: #94a3b8; font-size: 13px; margin: 8px 0 0 0; letter-spacing: 0.3px;">
-            Безопасная велонавигация и сообщество Бишкека
+            Безопасная велонавигация Бишкека
           </p>
         </div>
 

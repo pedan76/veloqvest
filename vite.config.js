@@ -864,7 +864,7 @@ function veloquestDatabasePlugin() {
             } catch (e) { }
 
             if (userId && userId !== 'all') {
-              db.prepare('DELETE FROM routes WHERE id = ? OR (user_id = ? AND (id = ? OR id LIKE ?))').run(routeId, userId, routeId, `%${routeId}%`)
+              db.prepare('DELETE FROM routes WHERE id = ? AND user_id = ?').run(routeId, userId)
             } else {
               db.prepare('DELETE FROM routes WHERE id = ?').run(routeId)
             }
@@ -1021,7 +1021,7 @@ function veloquestDatabasePlugin() {
 
             const parsedMessages = rows.map(m => ({
               ...m,
-              payload: m.payload ? JSON.parse(m.payload) : null
+              payload: safeJsonParse(m.payload, null)
             }))
 
             return sendJson(res, 200, parsedMessages)
@@ -1065,7 +1065,7 @@ function veloquestDatabasePlugin() {
           next()
         } catch (err) {
           console.error('[VeloQuest DB Plugin Error]', err)
-          sendJson(res, 500, { error: err.message })
+          sendJson(res, 500, { error: 'Внутренняя ошибка сервера' })
         }
       })
     }
