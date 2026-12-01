@@ -3952,51 +3952,54 @@ function App() {
                     )}
                   </MapContainer>
 
-                  {/* Компактная легенда цветов маршрута (Подъём/Спуск/Равнина) */}
-                  {routeCoordinates.length > 1 && (
-                    <div className="route-elev-legend">
-                      <div className="legend-items">
-                        <span className="legend-item climb">
-                          <span className="legend-color-dot climb" /> Подъём
-                        </span>
-                        <span className="legend-item descent">
-                          <span className="legend-color-dot descent" /> Спуск
-                        </span>
-                        <span className="legend-item flat">
-                          <span className="legend-color-dot flat" /> Равнина
-                        </span>
-                      </div>
-                    </div>
-                  )}
+                  {/* Нижняя левая группа на карте: легенда цветов + панель маршрута в полноэкранном режиме */}
+                  {(routeCoordinates.length > 1 || (isMapExpanded && finishPoint && !routeLoading && routeDistance > 0)) && (
+                    <div className="map-bottom-overlay">
+                      {routeCoordinates.length > 1 && (
+                        <div className="route-elev-legend">
+                          <div className="legend-items">
+                            <span className="legend-item climb">
+                              <span className="legend-color-dot climb" /> Подъём
+                            </span>
+                            <span className="legend-item descent">
+                              <span className="legend-color-dot descent" /> Спуск
+                            </span>
+                            <span className="legend-item flat">
+                              <span className="legend-color-dot flat" /> Равнина
+                            </span>
+                          </div>
+                        </div>
+                      )}
 
-                  {/* Компактная панель маршрута при развёрнутой на весь экран карте */}
-                  {isMapExpanded && finishPoint && !routeLoading && routeDistance > 0 && (
-                    <div className="map-expanded-route-bar">
-                      <div className="expanded-route-metrics">
-                        <span><strong>{routeDistance}</strong> км</span>
-                        <span className="dot-sep">·</span>
-                        <span><strong>{routeDuration}</strong> мин</span>
-                        {routeElevation && routeElevation.ascent > 0 && (
-                          <>
+                      {isMapExpanded && finishPoint && !routeLoading && routeDistance > 0 && (
+                        <div className="map-expanded-route-bar">
+                          <div className="expanded-route-metrics">
+                            <span><strong>{routeDistance}</strong> км</span>
                             <span className="dot-sep">·</span>
-                            <span className="text-ascent">+{routeElevation.ascent} м</span>
-                          </>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        className="expanded-route-go-btn"
-                        onClick={() => {
-                          if (!isRouteSaved && startPoint && finishPoint) {
-                            saveRoute()
-                          }
-                          setIsMapExpanded(false)
-                          setIsCockpitOpen(true)
-                          if (!tracking) startTracking()
-                        }}
-                      >
-                        <Gauge size={14} /> В спидометр
-                      </button>
+                            <span><strong>{routeDuration}</strong> мин</span>
+                            {routeElevation && routeElevation.ascent > 0 && (
+                              <>
+                                <span className="dot-sep">·</span>
+                                <span className="text-ascent">+{routeElevation.ascent} м</span>
+                              </>
+                            )}
+                          </div>
+                          <button
+                            type="button"
+                            className="expanded-route-go-btn"
+                            onClick={() => {
+                              if (!isRouteSaved && startPoint && finishPoint) {
+                                saveRoute()
+                              }
+                              setIsMapExpanded(false)
+                              setIsCockpitOpen(true)
+                              if (!tracking) startTracking()
+                            }}
+                          >
+                            <Gauge size={14} /> В спидометр
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 

@@ -666,33 +666,46 @@ button {
   color: #ffffff;
 }
 
+/* Нижняя левая группа на карте (легенда + компактная панель маршрута в полноэкранном режиме) */
+.map-bottom-overlay {
+  position: absolute;
+  bottom: 16px;
+  left: 14px;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  max-width: calc(100% - 84px);
+  pointer-events: none;
+}
+
 /* Компактная панель маршрута в полноэкранном режиме карты */
 .map-expanded-route-bar {
-  position: absolute;
-  bottom: 18px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 1000;
+  position: static;
+  pointer-events: auto;
   background: rgba(15, 23, 42, 0.94);
   backdrop-filter: blur(10px);
   color: #ffffff;
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: var(--radius-pill);
-  padding: 8px 10px 8px 16px;
+  padding: 7px 9px 7px 14px;
   display: flex;
   align-items: center;
-  gap: 14px;
+  flex-wrap: wrap;
+  gap: 10px;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
-  max-width: calc(100vw - 140px);
+  max-width: 100%;
 }
 
 .expanded-route-metrics {
   display: flex;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 5px;
   font-size: 13px;
   font-weight: 600;
-  white-space: nowrap;
+  min-width: 0;
 }
 
 .expanded-route-metrics .dot-sep {
@@ -712,6 +725,7 @@ button {
   font-weight: 800;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
   transition: background 0.15s ease;
 }
 
@@ -3040,13 +3054,10 @@ button {
 /* ── ЛЕГЕНДА РЕЛЬЕФА НА КАРТЕ ────────────────────────── */
 
 .route-elev-legend {
-  position: absolute;
-  bottom: 24px;
-  left: 14px;
-  z-index: 500;
+  position: static;
   background: rgba(255, 255, 255, 0.95);
   backdrop-filter: blur(8px);
-  padding: 8px 12px;
+  padding: 7px 11px;
   border-radius: 10px;
   border: 1px solid rgba(226, 232, 240, 0.9);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.12);
@@ -3055,6 +3066,8 @@ button {
   gap: 5px;
   font-family: inherit;
   pointer-events: auto;
+  width: fit-content;
+  max-width: 100%;
 }
 
 .route-elev-legend.nav-legend {
@@ -5125,13 +5138,25 @@ button {
     max-width: calc(100% - 145px);
   }
 
-  .map-expanded-route-bar {
+  .map-bottom-overlay {
     bottom: 14px;
     left: 12px;
-    transform: none;
-    max-width: calc(100vw - 80px);
+    max-width: calc(100% - 72px);
+    gap: 6px;
+  }
+
+  .map-expanded-route-bar {
     padding: 6px 8px 6px 12px;
     gap: 8px;
+  }
+
+  .expanded-route-metrics {
+    font-size: 12px;
+  }
+
+  .expanded-route-go-btn {
+    padding: 6px 11px;
+    font-size: 12px;
   }
 
   .cockpit-locate-fab {
