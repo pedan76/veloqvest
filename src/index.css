@@ -2115,10 +2115,80 @@ button {
   box-shadow: var(--shadow-md);
 }
 
-.real-map .leaflet-container {
+.map-rotator-viewport {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.map-rotator-stage {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%) rotate(0deg);
+  transform-origin: center center;
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
+}
+
+.real-map .leaflet-container,
+.cockpit-map-wrap .leaflet-container {
   width: 100%;
   height: 100%;
   background: #e8ecef;
+}
+
+/* Маркеры и всплывающие окна остаются вертикальными при повороте карты */
+.map-pin,
+.leaflet-popup-content-wrapper {
+  transform: rotate(var(--map-counter-rotation, 0deg));
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.map-compass-btn.active {
+  background: #0284c7;
+  color: #ffffff;
+  border-color: #0284c7;
+}
+
+.cockpit-compass-btn {
+  pointer-events: auto;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(15, 23, 42, 0.85);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  color: #94a3b8;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  transition: all 0.2s ease;
+  flex-shrink: 0;
+}
+
+.cockpit-compass-btn.active {
+  background: rgba(2, 132, 199, 0.28);
+  border-color: #38bdf8;
+  color: #38bdf8;
+  box-shadow: 0 0 16px rgba(56, 189, 248, 0.3);
+}
+
+@media (max-width: 600px) and (orientation: portrait) {
+  .cockpit-compass-btn {
+    width: 38px;
+    height: 38px;
+  }
+}
+
+@media (orientation: landscape) and (max-height: 550px),
+(max-height: 500px) {
+  .cockpit-compass-btn {
+    width: 36px;
+    height: 36px;
+  }
 }
 
 .custom-marker {

@@ -655,13 +655,188 @@ const myLocationIcon = L.divIcon({
 })
 
 function MapClick({ onPick }) {
+  const map = useMap()
   useMapEvents({
     click(event) {
+      const container = map.getContainer()
+      const deg = Number(container?.parentElement?.dataset?.rotationDeg || 0)
+      if (Math.abs(deg % 360) >= 0.01 && event.originalEvent && container) {
+        const rect = container.getBoundingClientRect()
+        const cx = (rect.left + rect.right) / 2
+        const cy = (rect.top + rect.bottom) / 2
+        const dx = event.originalEvent.clientX - cx
+        const dy = event.originalEvent.clientY - cy
+        const rad = (-deg * Math.PI) / 180
+        const cos = Math.cos(rad)
+        const sin = Math.sin(rad)
+        const pt = new L.Point(
+          container.clientWidth / 2 + (dx * cos - dy * sin),
+          container.clientHeight / 2 + (dx * sin + dy * cos)
+        )
+        const latlng = map.containerPointToLatLng(pt)
+        onPick([latlng.lat, latlng.lng])
+        return
+      }
       onPick([event.latlng.lat, event.latlng.lng])
     }
   })
 
   return null
+}
+
+function calculateBearingDeg(from, to) {
+  if (!from || !to) return 0
+  const toRad = deg => (deg * Math.PI) / 180
+  const lat1 = toRad(from[0])
+  const lat2 = toRad(to[0])
+  const dLon = toRad(to[1] - from[1])
+  const y = Math.sin(dLon) * Math.cos(lat2)
+  const x = Math.cos(lat1) * Math.sin(lat2) - Math.sin(lat1) * Math.cos(lat2) * Math.cos(dLon)
+  return ((Math.atan2(y, x) * 180) / Math.PI + 360) % 360
+}
+
+function getRouteForwardBearing(routeCoordinates, currentLocation) {
+  if (!Array.isArray(routeCoordinates) || routeCoordinates.length < 2) return null
+
+  let startIdx = 0
+  let originPt = routeCoordinates[0]
+
+  if (currentLocation) {
+    let bestSegIdx = 0
+    let minDistKm = Infinity
+    for (let i = 0; i < routeCoordinates.length - 1; i++) {
+      const m = pointToSegmentMetricsKm(currentLocation, routeCoordinates[i], routeCoordinates[i + 1])
+      if (m.distKm < minDistKm) {
+        minDistKm = m.distKm
+        bestSegIdx = i
+      }
+    }
+    if (minDistKm <= 0.35) {
+      startIdx = bestSegIdx
+      originPt = routeCoordinates[bestSegIdx]
+    }
+  }
+
+  let accKm = 0
+  let targetPt = routeCoordinates[Math.min(startIdx + 1, routeCoordinates.length - 1)]
+  for (let i = startIdx; i < routeCoordinates.length - 1; i++) {
+    accKm += calculateDistance(routeCoordinates[i], routeCoordinates[i + 1])
+    targetPt = routeCoordinates[i + 1]
+    if (accKm >= 0.08) break
+  }
+
+  if (calculateDistance(originPt, targetPt) < 0.005 && routeCoordinates.length >= 2) {
+    return calculateBearingDeg(
+      routeCoordinates[routeCoordinates.length - 2],
+      routeCoordinates[routeCoordinates.length - 1]
+    )
+  }
+
+  return calculateBearingDeg(originPt, targetPt)
+}
+
+function MapRotationController({ stageSize }) {
+  const map = useMap()
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      try {
+        map.invalidateSize({ animate: false })
+      } catch { }
+    }, 30)
+    return () => clearTimeout(timer)
+  }, [stageSize, map])
+
+  useEffect(() => {
+    const container = map.getContainer()
+    const draggable = map.dragging && map.dragging._draggable
+    if (!draggable) return
+
+    const onPreDrag = () => {
+      const deg = Number(container?.parentElement?.dataset?.rotationDeg || 0)
+      if (Math.abs(deg % 360) < 0.01) return
+      const scaleX = draggable._parentScale?.x || 1
+      const scaleY = draggable._parentScale?.y || 1
+      const screenDx = (draggable._newPos.x - draggable._startPos.x) * scaleX
+      const screenDy = (draggable._newPos.y - draggable._startPos.y) * scaleY
+      const rad = (-deg * Math.PI) / 180
+      const cos = Math.cos(rad)
+      const sin = Math.sin(rad)
+      draggable._newPos.x = draggable._startPos.x + (screenDx * cos - screenDy * sin)
+      draggable._newPos.y = draggable._startPos.y + (screenDx * sin + screenDy * cos)
+    }
+
+    draggable.on('predrag', onPreDrag)
+    return () => {
+      draggable.off('predrag', onPreDrag)
+    }
+  }, [map])
+
+  return null
+}
+
+function RotatedMapViewport({ bearingDeg, className = '', children }) {
+  const viewportRef = useRef(null)
+  const stageRef = useRef(null)
+  const continuousAngleRef = useRef(0)
+  const [boxSize, setBoxSize] = useState({ width: 0, height: 0 })
+
+  useEffect(() => {
+    const el = viewportRef.current
+    if (!el) return
+    const updateSize = () => {
+      setBoxSize(prev =>
+        prev.width === el.clientWidth && prev.height === el.clientHeight
+          ? prev
+          : { width: el.clientWidth, height: el.clientHeight }
+      )
+    }
+    updateSize()
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(updateSize)
+      ro.observe(el)
+      return () => ro.disconnect()
+    }
+    window.addEventListener('resize', updateSize)
+    return () => window.removeEventListener('resize', updateSize)
+  }, [])
+
+  const isRotated = bearingDeg !== null && bearingDeg !== undefined
+  const stageSize = isRotated && boxSize.width > 0 && boxSize.height > 0
+    ? Math.ceil(Math.hypot(boxSize.width, boxSize.height)) + 24
+    : 0
+  const fitPad = stageSize > 0
+    ? Math.max(44, Math.round((stageSize - Math.min(boxSize.width, boxSize.height)) / 2) + 32)
+    : 50
+
+  useEffect(() => {
+    const targetCss = isRotated ? -bearingDeg : 0
+    const rawDiff = targetCss - continuousAngleRef.current
+    const delta = ((((rawDiff % 360) + 360) % 360) + 180) % 360 - 180
+    const nextAngle = continuousAngleRef.current + delta
+    continuousAngleRef.current = nextAngle
+
+    const stageEl = stageRef.current
+    if (stageEl) {
+      stageEl.dataset.rotationDeg = nextAngle.toFixed(1)
+      stageEl.style.transform = `translate(-50%, -50%) rotate(${nextAngle.toFixed(1)}deg)`
+      stageEl.style.setProperty('--map-counter-rotation', `${(-nextAngle).toFixed(1)}deg`)
+    }
+  }, [bearingDeg, isRotated])
+
+  const stageStyle = stageSize > 0
+    ? { width: `${stageSize}px`, height: `${stageSize}px` }
+    : { width: '100%', height: '100%' }
+
+  return (
+    <div ref={viewportRef} className={`map-rotator-viewport ${className}`}>
+      <div ref={stageRef} className="map-rotator-stage" style={stageStyle}>
+        {typeof children === 'function'
+          ? children({ stageSize, fitPad })
+          : children}
+      </div>
+    </div>
+  )
 }
 
 function MapCenter({ position, trigger, followActive = false, hasRoute = false }) {
@@ -710,7 +885,7 @@ function MapCenter({ position, trigger, followActive = false, hasRoute = false }
   return null
 }
 
-function MapRouteFit({ coordinates, suppressUntilRef }) {
+function MapRouteFit({ coordinates, suppressUntilRef, fitPad = 50 }) {
   const map = useMap()
   const prevKeyRef = useRef('')
 
@@ -726,14 +901,14 @@ function MapRouteFit({ coordinates, suppressUntilRef }) {
       }
       try {
         const bounds = L.latLngBounds(coordinates)
-        map.fitBounds(bounds, { padding: [50, 50], maxZoom: 16 })
+        map.fitBounds(bounds, { padding: [fitPad, fitPad], maxZoom: 16 })
       } catch (e) {
         // ignore
       }
     } else {
       prevKeyRef.current = ''
     }
-  }, [coordinates, map, suppressUntilRef])
+  }, [coordinates, map, suppressUntilRef, fitPad])
 
   return null
 }
@@ -1806,6 +1981,11 @@ function App() {
 
   // Умная безопасная веломаршрутизация (только велодорожки и тротуары)
   const [routeCoordinates, setRouteCoordinates] = useState([])
+  const [autoRotateMap, setAutoRotateMap] = useState(true)
+  const activeRouteBearing = useMemo(() => {
+    if (!autoRotateMap) return null
+    return getRouteForwardBearing(routeCoordinates, currentLocation)
+  }, [autoRotateMap, routeCoordinates, currentLocation])
   const [routeDistance, setRouteDistance] = useState(0)
   const [routeDuration, setRouteDuration] = useState(0)
   const [routeSteps, setRouteSteps] = useState([])
@@ -2495,8 +2675,13 @@ function App() {
   function fitWholeRouteOnMap() {
     if (!mainMapRef.current || routeCoordinates.length < 2) return
     try {
+      const mapEl = mainMapRef.current.getContainer()
+      const viewportEl = mapEl?.parentElement?.parentElement
+      const pad = viewportEl && mapEl && mapEl.clientWidth > viewportEl.clientWidth
+        ? Math.max(50, Math.round((mapEl.clientWidth - Math.min(viewportEl.clientWidth, viewportEl.clientHeight)) / 2) + 32)
+        : 50
       const bounds = L.latLngBounds(routeCoordinates)
-      mainMapRef.current.fitBounds(bounds, { padding: [50, 50], maxZoom: 16 })
+      mainMapRef.current.fitBounds(bounds, { padding: [pad, pad], maxZoom: 16 })
     } catch { }
   }
 
@@ -3998,21 +4183,24 @@ function App() {
                     </div>
                   )}
 
-                  <MapContainer
-                    center={BISHKEK}
-                    zoom={13}
-                    maxZoom={19}
-                    scrollWheelZoom={true}
-                    zoomControl={false}
-                    attributionControl={false}
-                  >
-                    <TileLayer
-                      url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                      maxZoom={19}
-                    />
+                  <RotatedMapViewport bearingDeg={activeRouteBearing}>
+                    {({ stageSize, fitPad }) => (
+                      <MapContainer
+                        center={BISHKEK}
+                        zoom={13}
+                        maxZoom={19}
+                        scrollWheelZoom={true}
+                        zoomControl={false}
+                        attributionControl={false}
+                      >
+                        <TileLayer
+                          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                          maxZoom={19}
+                        />
 
-                    <MapController mapRef={mainMapRef} expanded={isMapExpanded} />
-                    <MapClick onPick={choosePoint} />
+                        <MapController mapRef={mainMapRef} expanded={isMapExpanded} />
+                        <MapRotationController stageSize={stageSize} />
+                        <MapClick onPick={choosePoint} />
 
                     <MapCenter position={currentLocation} trigger={centerTrigger} hasRoute={Boolean(startPoint && finishPoint)} />
 
@@ -4262,7 +4450,7 @@ function App() {
                             </Tooltip>
                           </Marker>
                         )}
-                        <MapRouteFit coordinates={routeCoordinates} suppressUntilRef={suppressRouteFitUntilRef} />
+                        <MapRouteFit coordinates={routeCoordinates} suppressUntilRef={suppressRouteFitUntilRef} fitPad={fitPad} />
                       </>
                     ) : (
                       startPoint && finishPoint && (
@@ -4276,7 +4464,9 @@ function App() {
                         />
                       )
                     )}
-                  </MapContainer>
+                      </MapContainer>
+                    )}
+                  </RotatedMapViewport>
 
                   {/* Нижняя левая группа на карте: легенда цветов + панель маршрута в полноэкранном режиме */}
                   {(routeCoordinates.length > 1 || (isMapExpanded && finishPoint && !routeLoading && routeDistance > 0)) && (
@@ -4359,15 +4549,32 @@ function App() {
                     </div>
 
                     {routeCoordinates.length > 1 && (
-                      <button
-                        type="button"
-                        className="map-ctrl-btn map-fit-btn"
-                        onClick={fitWholeRouteOnMap}
-                        title="Показать весь маршрут"
-                        aria-label="Показать весь маршрут"
-                      >
-                        <Expand size={17} />
-                      </button>
+                      <>
+                        <button
+                          type="button"
+                          className={`map-ctrl-btn map-compass-btn ${autoRotateMap ? 'active' : ''}`}
+                          onClick={() => setAutoRotateMap(prev => !prev)}
+                          title={autoRotateMap ? 'Поворот по маршруту (нажми для север сверху)' : 'Север сверху (нажми для поворота по маршруту)'}
+                          aria-label="Переключить поворот карты по маршруту"
+                        >
+                          <Compass
+                            size={17}
+                            style={{
+                              transform: `rotate(${autoRotateMap && activeRouteBearing !== null ? -activeRouteBearing : 0}deg)`,
+                              transition: 'transform 0.45s ease'
+                            }}
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          className="map-ctrl-btn map-fit-btn"
+                          onClick={fitWholeRouteOnMap}
+                          title="Показать весь маршрут"
+                          aria-label="Показать весь маршрут"
+                        >
+                          <Expand size={17} />
+                        </button>
+                      </>
                     )}
 
                     <button
@@ -5378,20 +5585,23 @@ function App() {
         <div className="cockpit-overlay">
           {/* Карта под спидометром во весь экран */}
           <div className="cockpit-map-wrap">
-            <MapContainer
-              center={currentLocation || (routeCoordinates.length > 0 ? routeCoordinates[0] : BISHKEK)}
-              zoom={16}
-              maxZoom={19}
-              scrollWheelZoom={true}
-              zoomControl={false}
-              attributionControl={false}
-              className="cockpit-leaflet"
-            >
-              <TileLayer
-                url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                maxZoom={19}
-              />
-              <MapCenter position={currentLocation} trigger={centerTrigger} followActive={tracking} hasRoute={routeCoordinates.length > 1} />
+            <RotatedMapViewport bearingDeg={activeRouteBearing} className="cockpit-rotator-viewport">
+              {({ stageSize, fitPad }) => (
+                <MapContainer
+                  center={currentLocation || (routeCoordinates.length > 0 ? routeCoordinates[0] : BISHKEK)}
+                  zoom={16}
+                  maxZoom={19}
+                  scrollWheelZoom={true}
+                  zoomControl={false}
+                  attributionControl={false}
+                  className="cockpit-leaflet"
+                >
+                  <TileLayer
+                    url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                    maxZoom={19}
+                  />
+                  <MapRotationController stageSize={stageSize} />
+                  <MapCenter position={currentLocation} trigger={centerTrigger} followActive={tracking} hasRoute={routeCoordinates.length > 1} />
 
               {/* Сеть официальных велодорожек Бишкека (зелёные) */}
               {BIKE_LANES.map(lane => (
@@ -5466,7 +5676,7 @@ function App() {
                       <Popup>Точка В — финиш</Popup>
                     </Marker>
                   )}
-                  <MapRouteFit coordinates={routeCoordinates} suppressUntilRef={suppressRouteFitUntilRef} />
+                  <MapRouteFit coordinates={routeCoordinates} suppressUntilRef={suppressRouteFitUntilRef} fitPad={fitPad} />
                 </>
               )}
 
@@ -5505,7 +5715,9 @@ function App() {
                   </Popup>
                 </Marker>
               )}
-            </MapContainer>
+                </MapContainer>
+              )}
+            </RotatedMapViewport>
 
             {/* Плавающая кнопка центрирования на мне в спидометре */}
             <button
@@ -5545,6 +5757,23 @@ function App() {
                   <SunMedium size={18} />
                   <span className="cockpit-wake-text">{keepScreenAwake ? 'Экран вкл.' : 'Экран авто'}</span>
                 </button>
+                {routeCoordinates.length > 1 && (
+                  <button
+                    type="button"
+                    className={`cockpit-compass-btn ${autoRotateMap ? 'active' : ''}`}
+                    onClick={() => setAutoRotateMap(prev => !prev)}
+                    title={autoRotateMap ? 'Карта по направлению маршрута' : 'Север сверху'}
+                    aria-label="Переключить поворот карты по маршруту"
+                  >
+                    <Compass
+                      size={18}
+                      style={{
+                        transform: `rotate(${autoRotateMap && activeRouteBearing !== null ? -activeRouteBearing : 0}deg)`,
+                        transition: 'transform 0.45s ease'
+                      }}
+                    />
+                  </button>
+                )}
               </div>
 
               {/* Главный блок спидометра */}
