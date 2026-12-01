@@ -1600,25 +1600,46 @@ function App() {
   const mainMapRef = useRef(null)
 
   // Поисковик по точным адресам Бишкека (Точка А = местоположение, Точка Б = выбранный адрес)
+  const [searchOpen, setSearchOpen] = useState(false)
   const [addressQuery, setAddressQuery] = useState('')
   const [addressResults, setAddressResults] = useState([])
   const [addressSearching, setAddressSearching] = useState(false)
   const [addressDropdownOpen, setAddressDropdownOpen] = useState(false)
   const searchBoxRef = useRef(null)
+  const searchToggleRef = useRef(null)
+  const searchInputRef = useRef(null)
 
   useEffect(() => {
-    if (!isMapExpanded) return
+    if (!isMapExpanded && !searchOpen) return
     const onKeyDown = e => {
-      if (e.key === 'Escape') setIsMapExpanded(false)
+      if (e.key === 'Escape') {
+        if (searchOpen) {
+          setSearchOpen(false)
+          setAddressDropdownOpen(false)
+        } else if (isMapExpanded) {
+          setIsMapExpanded(false)
+        }
+      }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [isMapExpanded])
+  }, [isMapExpanded, searchOpen])
+
+  useEffect(() => {
+    if (searchOpen) {
+      setTimeout(() => {
+        try { searchInputRef.current?.focus() } catch { }
+      }, 40)
+    }
+  }, [searchOpen])
 
   useEffect(() => {
     const handleClickOutside = e => {
-      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target)) {
+      const insideBox = searchBoxRef.current && searchBoxRef.current.contains(e.target)
+      const onToggle = searchToggleRef.current && searchToggleRef.current.contains(e.target)
+      if (!insideBox && !onToggle) {
         setAddressDropdownOpen(false)
+        setSearchOpen(false)
       }
     }
     document.addEventListener('mousedown', handleClickOutside)
@@ -2390,6 +2411,7 @@ function App() {
     if (!item || !Array.isArray(item.coords)) return
     setAddressQuery(item.title)
     setAddressDropdownOpen(false)
+    setSearchOpen(false)
     setActiveTab('Карта')
     setIsCockpitOpen(false)
     selectDestination(item.coords)
@@ -3479,78 +3501,21 @@ function App() {
             </nav>
           </div>
 
-          <div className="topbar-search-wrap" ref={searchBoxRef}>
-            <form onSubmit={handleSearchSubmit} className="topbar-search-form">
-              <Search size={15} className="topbar-search-icon" />
-              <input
-                type="text"
-                className="topbar-search-input"
-                placeholder="Поиск адреса в Бишкеке..."
-                value={addressQuery}
-                onFocus={() => {
-                  if (addressResults.length > 0 || addressQuery.trim().length >= 2) {
-                    setAddressDropdownOpen(true)
-                  }
-                }}
-                onChange={e => {
-                  setAddressQuery(e.target.value)
-                  if (e.target.value.trim().length >= 2) {
-                    setAddressDropdownOpen(true)
-                  } else {
-                    setAddressDropdownOpen(false)
-                  }
-                }}
-              />
-              {addressSearching ? (
-                <Loader2 size={14} className="spin-icon topbar-search-spinner" />
-              ) : addressQuery ? (
-                <button
-                  type="button"
-                  className="topbar-search-clear"
-                  onClick={() => {
-                    setAddressQuery('')
-                    setAddressResults([])
-                    setAddressDropdownOpen(false)
-                  }}
-                  aria-label="Очистить поиск"
-                >
-                  <X size={13} />
-                </button>
-              ) : null}
-            </form>
-
-            {addressDropdownOpen && addressQuery.trim().length >= 2 && (
-              <div className="topbar-search-dropdown">
-                {addressSearching && addressResults.length === 0 ? (
-                  <div className="topbar-search-status">Поиск адресов в Бишкеке...</div>
-                ) : addressResults.length === 0 ? (
-                  <div className="topbar-search-status">Адрес в Бишкеке не найден</div>
-                ) : (
-                  addressResults.map(item => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      className="topbar-search-item"
-                      onClick={() => handleSelectSearchAddress(item)}
-                    >
-                      <MapPin size={15} className="topbar-search-pin" />
-                      <div className="topbar-search-item-text">
-                        <strong>{item.title}</strong>
-                        <small>{item.subtitle}</small>
-                      </div>
-                      <span className="topbar-search-go">Маршрут</span>
-                    </button>
-                  ))
-                )}
-              </div>
-            )}
-          </div>
-
           <div className="topbar-right">
             <div className="topbar-city">
               <MapPin size={14} />
               <span>Бишкек</span>
             </div>
+            <button
+              ref={searchToggleRef}
+              type="button"
+              className={`topbar-search-toggle-btn ${searchOpen ? 'active' : ''}`}
+              onClick={() => setSearchOpen(prev => !prev)}
+              title="Поиск адреса в Бишкеке"
+              aria-label="Поиск адреса в Бишкеке"
+            >
+              <Search size={15} />
+            </button>
             <button
               type="button"
               className={`topbar-wake-pill ${keepScreenAwake ? 'active' : ''}`}
@@ -3585,6 +3550,89 @@ function App() {
             </button>
           </div>
         </header>
+
+        {/* Выдвижной поисковик по точным адресам Бишкека */}
+        {searchOpen && (
+          <div className="topbar-search-popover" ref={searchBoxRef}>
+            <form onSubmit={handleSearchSubmit} className="topbar-search-form">
+              <Search size={16} className="topbar-search-icon" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                className="topbar-search-input"
+                placeholder="Введите адрес в Бишкеке (например: Чуй 150)..."
+                value={addressQuery}
+                onFocus={() => {
+                  if (addressResults.length > 0 || addressQuery.trim().length >= 2) {
+                    setAddressDropdownOpen(true)
+                  }
+                }}
+                onChange={e => {
+                  setAddressQuery(e.target.value)
+                  if (e.target.value.trim().length >= 2) {
+                    setAddressDropdownOpen(true)
+                  } else {
+                    setAddressDropdownOpen(false)
+                  }
+                }}
+              />
+              {addressSearching ? (
+                <Loader2 size={15} className="spin-icon topbar-search-spinner" />
+              ) : addressQuery ? (
+                <button
+                  type="button"
+                  className="topbar-search-clear"
+                  onClick={() => {
+                    setAddressQuery('')
+                    setAddressResults([])
+                    setAddressDropdownOpen(false)
+                    searchInputRef.current?.focus()
+                  }}
+                  aria-label="Очистить поиск"
+                >
+                  <X size={13} />
+                </button>
+              ) : null}
+              <button
+                type="button"
+                className="topbar-search-close-btn"
+                onClick={() => {
+                  setSearchOpen(false)
+                  setAddressDropdownOpen(false)
+                }}
+                aria-label="Закрыть поиск"
+              >
+                <X size={15} />
+              </button>
+            </form>
+
+            {addressDropdownOpen && addressQuery.trim().length >= 2 && (
+              <div className="topbar-search-dropdown">
+                {addressSearching && addressResults.length === 0 ? (
+                  <div className="topbar-search-status">Поиск адресов в Бишкеке...</div>
+                ) : addressResults.length === 0 ? (
+                  <div className="topbar-search-status">Адрес в Бишкеке не найден</div>
+                ) : (
+                  addressResults.map(item => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="topbar-search-item"
+                      onClick={() => handleSelectSearchAddress(item)}
+                    >
+                      <MapPin size={15} className="topbar-search-pin" />
+                      <div className="topbar-search-item-text">
+                        <strong>{item.title}</strong>
+                        <small>{item.subtitle}</small>
+                      </div>
+                      <span className="topbar-search-go">Маршрут</span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+        )}
 
         {menuOpen && (
           <div className="dropdown-nav" onClick={() => setMenuOpen(false)}>

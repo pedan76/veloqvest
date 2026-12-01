@@ -116,12 +116,12 @@ button {
 /* ── TOPBAR (MapMagic Header с навигацией) ─────────── */
 
 .topbar {
-  min-height: 60px;
-  padding: 6px 24px;
+  height: 60px;
+  padding: 0 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
+  gap: 12px;
   background: var(--header-bg);
   border-bottom: 1px solid var(--header-border);
   color: #ffffff;
@@ -131,12 +131,41 @@ button {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
 }
 
-/* ── ПОИСКОВИК ПО АДРЕСАМ БИШКЕКА В NAVBAR ── */
-.topbar-search-wrap {
-  position: relative;
-  flex: 1;
-  max-width: 340px;
-  min-width: 180px;
+/* ── КНОПКА И ВЫДВИЖНОЙ ПОИСКОВИК ПО АДРЕСАМ БИШКЕКА ── */
+.topbar-search-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 30px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #e2e8f0;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  flex-shrink: 0;
+}
+
+.topbar-search-toggle-btn:hover,
+.topbar-search-toggle-btn.active {
+  background: rgba(255, 199, 44, 0.18);
+  border-color: rgba(255, 199, 44, 0.55);
+  color: var(--yellow);
+}
+
+.topbar-search-popover {
+  position: fixed;
+  top: 66px;
+  right: 24px;
+  width: min(440px, calc(100vw - 24px));
+  z-index: 1350;
+  background: var(--header-bg);
+  border: 1px solid var(--header-border);
+  border-radius: 16px;
+  padding: 10px;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.45);
+  animation: fadeDown 0.18s ease;
 }
 
 .topbar-search-form {
@@ -144,14 +173,14 @@ button {
   align-items: center;
   gap: 8px;
   background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: var(--radius-pill);
-  padding: 6px 12px;
+  padding: 8px 12px;
   transition: all 0.18s ease;
 }
 
 .topbar-search-form:focus-within {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.15);
   border-color: var(--yellow);
   box-shadow: 0 0 0 3px rgba(255, 199, 44, 0.18);
 }
@@ -167,7 +196,7 @@ button {
   border: none;
   background: transparent;
   color: #ffffff;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
   outline: none;
 }
@@ -177,12 +206,13 @@ button {
   font-weight: 500;
 }
 
-.topbar-search-clear {
-  background: rgba(255, 255, 255, 0.16);
+.topbar-search-clear,
+.topbar-search-close-btn {
+  background: rgba(255, 255, 255, 0.14);
   border: none;
   color: #e5e7eb;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
   display: inline-flex;
   align-items: center;
@@ -192,7 +222,8 @@ button {
   transition: background 0.15s;
 }
 
-.topbar-search-clear:hover {
+.topbar-search-clear:hover,
+.topbar-search-close-btn:hover {
   background: rgba(255, 255, 255, 0.28);
   color: #ffffff;
 }
@@ -203,17 +234,12 @@ button {
 }
 
 .topbar-search-dropdown {
-  position: absolute;
-  top: calc(100% + 8px);
-  left: 0;
-  right: 0;
-  z-index: 1400;
+  margin-top: 8px;
   background: #ffffff;
   border: 1px solid #e2e8f0;
-  border-radius: 14px;
-  box-shadow: 0 16px 38px rgba(15, 23, 42, 0.28);
+  border-radius: 12px;
   overflow: hidden;
-  max-height: 320px;
+  max-height: 300px;
   overflow-y: auto;
 }
 
@@ -2454,19 +2480,6 @@ button {
 
 /* ── Планшет / Адаптив для хедера ≤ 860px ────────── */
 @media (max-width: 860px) {
-  .topbar {
-    flex-wrap: wrap;
-    height: auto;
-    padding: 8px 14px;
-    gap: 8px;
-  }
-
-  .topbar-search-wrap {
-    order: 3;
-    flex: 1 1 100%;
-    max-width: 100%;
-  }
-
   .topbar-nav {
     display: none;
   }
@@ -2508,8 +2521,15 @@ button {
   }
 
   .topbar {
-    height: auto;
-    padding: 8px 12px;
+    height: 52px;
+    padding: 0 12px;
+  }
+
+  .topbar-search-popover {
+    top: 56px;
+    left: 10px;
+    right: 10px;
+    width: auto;
   }
 
   .nav-map {
@@ -4535,6 +4555,11 @@ button {
   .turn-street-title {
     font-size: 13px;
   }
+
+  /* В вертикальной поездке скрываем список следующих поворотов, оставляем только ближайший */
+  .cockpit-upcoming-turns-box {
+    display: none !important;
+  }
 }
 
 /* ── ГОРИЗОНТАЛЬНЫЙ РЕЖИМ (ТЕЛЕФОН НА РУЛЕ ВЕЛОСИПЕДА / LANDSCAPE HUD) ── */
@@ -6100,8 +6125,31 @@ button {
    iPhone 13 / 14 / 15 / 16, Pro Max, Galaxy S23/S24, Pixel 7/8/9 */
 @media (max-width: 480px) {
   .topbar {
-    height: auto;
-    padding: 8px 12px;
+    height: 52px;
+    padding: 0 10px;
+    gap: 8px;
+  }
+
+  .topbar-right {
+    gap: 6px;
+  }
+
+  .topbar-user {
+    padding: 5px 10px;
+    max-width: 110px;
+  }
+
+  .topbar-user span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .topbar-search-popover {
+    top: 56px;
+    left: 10px;
+    right: 10px;
+    width: auto;
   }
 
   .topbar-brand {
@@ -6394,8 +6442,15 @@ button {
    Удобное отображение при горизонтальном креплении телефона на руль */
 @media (max-height: 500px) and (orientation: landscape) {
   .topbar {
-    height: auto;
-    padding: 6px 12px;
+    height: 44px;
+    padding: 0 12px;
+  }
+
+  .topbar-search-popover {
+    top: 48px;
+    left: 10px;
+    right: 10px;
+    width: auto;
   }
 
   .real-map {
