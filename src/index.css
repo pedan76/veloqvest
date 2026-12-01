@@ -116,18 +116,176 @@ button {
 /* ── TOPBAR (MapMagic Header с навигацией) ─────────── */
 
 .topbar {
-  height: 60px;
-  padding: 0 24px;
+  min-height: 60px;
+  padding: 6px 24px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 14px;
   background: var(--header-bg);
   border-bottom: 1px solid var(--header-border);
   color: #ffffff;
   position: sticky;
   top: 0;
-  z-index: 300;
+  z-index: 1200;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.18);
+}
+
+/* ── ПОИСКОВИК ПО АДРЕСАМ БИШКЕКА В NAVBAR ── */
+.topbar-search-wrap {
+  position: relative;
+  flex: 1;
+  max-width: 340px;
+  min-width: 180px;
+}
+
+.topbar-search-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: var(--radius-pill);
+  padding: 6px 12px;
+  transition: all 0.18s ease;
+}
+
+.topbar-search-form:focus-within {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: var(--yellow);
+  box-shadow: 0 0 0 3px rgba(255, 199, 44, 0.18);
+}
+
+.topbar-search-icon {
+  color: var(--yellow);
+  flex-shrink: 0;
+}
+
+.topbar-search-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 600;
+  outline: none;
+}
+
+.topbar-search-input::placeholder {
+  color: #9ca3af;
+  font-weight: 500;
+}
+
+.topbar-search-clear {
+  background: rgba(255, 255, 255, 0.16);
+  border: none;
+  color: #e5e7eb;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s;
+}
+
+.topbar-search-clear:hover {
+  background: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+}
+
+.topbar-search-spinner {
+  color: var(--yellow);
+  flex-shrink: 0;
+}
+
+.topbar-search-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  z-index: 1400;
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+  box-shadow: 0 16px 38px rgba(15, 23, 42, 0.28);
+  overflow: hidden;
+  max-height: 320px;
+  overflow-y: auto;
+}
+
+.topbar-search-status {
+  padding: 12px 14px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #64748b;
+  text-align: center;
+}
+
+.topbar-search-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border: none;
+  border-bottom: 1px solid #f1f5f9;
+  background: #ffffff;
+  color: #0f172a;
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.topbar-search-item:last-child {
+  border-bottom: none;
+}
+
+.topbar-search-item:hover {
+  background: #f0f9ff;
+}
+
+.topbar-search-pin {
+  color: #0284c7;
+  flex-shrink: 0;
+}
+
+.topbar-search-item-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.topbar-search-item-text strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f172a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar-search-item-text small {
+  font-size: 11px;
+  color: #64748b;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.topbar-search-go {
+  font-size: 11px;
+  font-weight: 800;
+  color: #0284c7;
+  background: #e0f2fe;
+  padding: 3px 8px;
+  border-radius: 9999px;
+  flex-shrink: 0;
 }
 
 .topbar-left {
@@ -296,10 +454,10 @@ button {
 /* ── DROPDOWN NAV ─────────────────────────────────── */
 
 .dropdown-nav {
-  position: absolute;
+  position: fixed;
   top: 58px;
   right: 20px;
-  z-index: 500;
+  z-index: 1250;
   background: var(--header-bg);
   border: 1px solid var(--header-border);
   border-radius: var(--radius-md);
@@ -1897,6 +2055,9 @@ button {
 /* ── MAP ──────────────────────────────────────────── */
 
 .real-map {
+  position: relative;
+  z-index: 1;
+  isolation: isolate;
   min-width: 0;
   height: 100%;
   border-radius: var(--radius-lg);
@@ -2293,6 +2454,19 @@ button {
 
 /* ── Планшет / Адаптив для хедера ≤ 860px ────────── */
 @media (max-width: 860px) {
+  .topbar {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 8px 14px;
+    gap: 8px;
+  }
+
+  .topbar-search-wrap {
+    order: 3;
+    flex: 1 1 100%;
+    max-width: 100%;
+  }
+
   .topbar-nav {
     display: none;
   }
@@ -2334,8 +2508,8 @@ button {
   }
 
   .topbar {
-    height: 52px;
-    padding: 0 14px;
+    height: auto;
+    padding: 8px 12px;
   }
 
   .nav-map {
@@ -5926,8 +6100,8 @@ button {
    iPhone 13 / 14 / 15 / 16, Pro Max, Galaxy S23/S24, Pixel 7/8/9 */
 @media (max-width: 480px) {
   .topbar {
-    height: 52px;
-    padding: 0 12px;
+    height: auto;
+    padding: 8px 12px;
   }
 
   .topbar-brand {
@@ -6220,7 +6394,8 @@ button {
    Удобное отображение при горизонтальном креплении телефона на руль */
 @media (max-height: 500px) and (orientation: landscape) {
   .topbar {
-    height: 44px;
+    height: auto;
+    padding: 6px 12px;
   }
 
   .real-map {

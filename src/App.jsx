@@ -130,6 +130,48 @@ import {
 
 const BISHKEK = [42.8746, 74.5698]
 
+async function fetchBishkekAddresses(query, signal) {
+  const cleanQ = String(query || '').trim()
+  if (cleanQ.length < 2) return []
+
+  const lower = cleanQ.toLowerCase()
+  const localMatches = places
+    .filter(p => p.name.toLowerCase().includes(lower))
+    .slice(0, 4)
+    .map(p => ({
+      id: `local_${p.id}`,
+      title: p.name,
+      subtitle: 'Бишкек',
+      coords: p.position
+    }))
+
+  let serverMatches = []
+  try {
+    const res = await fetch(`/api/geocode?q=${encodeURIComponent(cleanQ)}`, { signal })
+    if (res.ok) {
+      const data = await res.json()
+      if (Array.isArray(data.results)) {
+        serverMatches = data.results
+      }
+    }
+  } catch (err) {
+    if (err?.name === 'AbortError') throw err
+  }
+
+  const combined = [...serverMatches, ...localMatches]
+  const seen = new Set()
+  const deduped = []
+  for (const item of combined) {
+    const key = `${item.title.toLowerCase()}|${item.coords[0].toFixed(4)},${item.coords[1].toFixed(4)}`
+    if (!seen.has(key)) {
+      seen.add(key)
+      deduped.push(item)
+    }
+    if (deduped.length >= 8) break
+  }
+  return deduped
+}
+
 // Популярные маршруты для первой страницы
 const POPULAR_ROUTES = [
   {
@@ -1557,6 +1599,13 @@ function App() {
   const [isMapExpanded, setIsMapExpanded] = useState(false)
   const mainMapRef = useRef(null)
 
+  // Поисковик по точным адресам Бишкека (Точка А = местоположение, Точка Б = выбранный адрес)
+  const [addressQuery, setAddressQuery] = useState('')
+  const [addressResults, setAddressResults] = useState([])
+  const [addressSearching, setAddressSearching] = useState(false)
+  const [addressDropdownOpen, setAddressDropdownOpen] = useState(false)
+  const searchBoxRef = useRef(null)
+
   useEffect(() => {
     if (!isMapExpanded) return
     const onKeyDown = e => {
@@ -1565,6 +1614,50 @@ function App() {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [isMapExpanded])
+
+  useEffect(() => {
+    const handleClickOutside = e => {
+      if (searchBoxRef.current && !searchBoxRef.current.contains(e.target)) {
+        setAddressDropdownOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    return () => document.removeEventListener('mousedown', handleClickOutside)
+  }, [])
+
+  useEffect(() => {
+    const q = addressQuery.trim()
+    if (q.length < 2) {
+      setAddressResults([])
+      setAddressSearching(false)
+      return
+    }
+
+    const controller = new AbortController()
+    const timer = setTimeout(async () => {
+      setAddressSearching(true)
+      try {
+        const items = await fetchBishkekAddresses(q, controller.signal)
+        if (!controller.signal.aborted) {
+          setAddressResults(items)
+          setAddressDropdownOpen(true)
+        }
+      } catch (err) {
+        if (err?.name !== 'AbortError') {
+          setAddressResults([])
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setAddressSearching(false)
+        }
+      }
+    }, 300)
+
+    return () => {
+      controller.abort()
+      clearTimeout(timer)
+    }
+  }, [addressQuery])
 
   const [startPoint, setStartPoint] = useState(null)
   const [midPoint, setMidPoint] = useState(null)
@@ -2291,6 +2384,39 @@ function App() {
 
   function choosePoint(coords) {
     selectDestination(coords)
+  }
+
+  function handleSelectSearchAddress(item) {
+    if (!item || !Array.isArray(item.coords)) return
+    setAddressQuery(item.title)
+    setAddressDropdownOpen(false)
+    setActiveTab('Карта')
+    setIsCockpitOpen(false)
+    selectDestination(item.coords)
+  }
+
+  async function handleSearchSubmit(e) {
+    if (e && e.preventDefault) e.preventDefault()
+    const q = addressQuery.trim()
+    if (q.length < 2) return
+
+    if (addressResults.length > 0) {
+      handleSelectSearchAddress(addressResults[0])
+      return
+    }
+
+    setAddressSearching(true)
+    try {
+      const items = await fetchBishkekAddresses(q)
+      setAddressResults(items)
+      if (items.length > 0) {
+        handleSelectSearchAddress(items[0])
+      } else {
+        setAddressDropdownOpen(true)
+      }
+    } catch { } finally {
+      setAddressSearching(false)
+    }
   }
 
   // Построение популярного маршрута от местоположения пользователя
@@ -3353,6 +3479,73 @@ function App() {
             </nav>
           </div>
 
+          <div className="topbar-search-wrap" ref={searchBoxRef}>
+            <form onSubmit={handleSearchSubmit} className="topbar-search-form">
+              <Search size={15} className="topbar-search-icon" />
+              <input
+                type="text"
+                className="topbar-search-input"
+                placeholder="Поиск адреса в Бишкеке..."
+                value={addressQuery}
+                onFocus={() => {
+                  if (addressResults.length > 0 || addressQuery.trim().length >= 2) {
+                    setAddressDropdownOpen(true)
+                  }
+                }}
+                onChange={e => {
+                  setAddressQuery(e.target.value)
+                  if (e.target.value.trim().length >= 2) {
+                    setAddressDropdownOpen(true)
+                  } else {
+                    setAddressDropdownOpen(false)
+                  }
+                }}
+              />
+              {addressSearching ? (
+                <Loader2 size={14} className="spin-icon topbar-search-spinner" />
+              ) : addressQuery ? (
+                <button
+                  type="button"
+                  className="topbar-search-clear"
+                  onClick={() => {
+                    setAddressQuery('')
+                    setAddressResults([])
+                    setAddressDropdownOpen(false)
+                  }}
+                  aria-label="Очистить поиск"
+                >
+                  <X size={13} />
+                </button>
+              ) : null}
+            </form>
+
+            {addressDropdownOpen && addressQuery.trim().length >= 2 && (
+              <div className="topbar-search-dropdown">
+                {addressSearching && addressResults.length === 0 ? (
+                  <div className="topbar-search-status">Поиск адресов в Бишкеке...</div>
+                ) : addressResults.length === 0 ? (
+                  <div className="topbar-search-status">Адрес в Бишкеке не найден</div>
+                ) : (
+                  addressResults.map(item => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      className="topbar-search-item"
+                      onClick={() => handleSelectSearchAddress(item)}
+                    >
+                      <MapPin size={15} className="topbar-search-pin" />
+                      <div className="topbar-search-item-text">
+                        <strong>{item.title}</strong>
+                        <small>{item.subtitle}</small>
+                      </div>
+                      <span className="topbar-search-go">Маршрут</span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
+          </div>
+
           <div className="topbar-right">
             <div className="topbar-city">
               <MapPin size={14} />
@@ -3441,10 +3634,10 @@ function App() {
                       style={{ flex: 1, margin: 0, padding: '8px 10px', fontSize: '12px', justifyContent: 'center' }}
                       onClick={handleLocateMe}
                       disabled={locating}
-                      title="Обновить моё местоположение (Точка А)"
+                      title="Обновить моё местоположение"
                     >
                       <Locate size={14} />
-                      <span>{locating ? 'Ищем...' : 'Моё место (А)'}</span>
+                      <span>{locating ? 'Ищем...' : 'Моё местоположение'}</span>
                     </button>
 
                     {finishPoint && (
@@ -3597,7 +3790,7 @@ function App() {
                   {!finishPoint && !isSelectingThirdPoint && (
                     <div className="map-picking-pill">
                       <span className="picking-dot-a">Б</span>
-                      <span>Нажмите на карту, куда поехать</span>
+                      <span>Укажите точку назначения на карте</span>
                     </div>
                   )}
 
@@ -3606,7 +3799,7 @@ function App() {
                     <div className="picking-third-banner">
                       <MapPin size={16} />
                       <span style={{ fontSize: '12px', fontWeight: 700 }}>
-                        Кликните на карту, чтобы поставить точку В — финиш
+                        Укажите финальную точку В на карте
                       </span>
                       <button
                         type="button"
@@ -3702,7 +3895,7 @@ function App() {
                                     try { mainMapRef.current?.closePopup() } catch { }
                                   }}
                                 >
-                                  {isSelectingThirdPoint ? 'Выбрать точкой В' : 'Поехать сюда (Б)'}
+                                  {isSelectingThirdPoint ? 'Выбрать точкой В' : 'Поехать сюда'}
                                 </button>
                               </div>
                             </div>

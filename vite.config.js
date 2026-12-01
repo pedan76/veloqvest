@@ -21,6 +21,7 @@ import {
   createOrReuseLogin2FAChallenge,
   handleAuth2FARoutes
 } from './auth2fa.js'
+import { handleGeocodeRoute } from './geocode.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DB_FILE = path.join(__dirname, 'veloquest.sqlite')
@@ -314,6 +315,11 @@ function veloquestDatabasePlugin() {
             const usersCount = db.prepare('SELECT COUNT(*) as count FROM users').get().count
             const routesCount = db.prepare('SELECT COUNT(*) as count FROM routes').get().count
             return sendJson(res, 200, { ok: true, usersCount, routesCount, dbFile: DB_FILE })
+          }
+
+          // 1.1. Геокодинг адресов строго по городу Бишкек
+          if (await handleGeocodeRoute({ pathname, url, req, res, sendJson })) {
+            return
           }
 
           // 2. Отправка проверочного кода на Email
