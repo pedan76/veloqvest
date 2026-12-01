@@ -689,14 +689,15 @@ function MapCenter({ position, trigger, followActive = false, hasRoute = false }
     if (triggerChanged && trigger > 0) {
       userDraggedRef.current = false
       didInitialCenterRef.current = true
-      map.flyTo(position, Math.max(map.getZoom(), 16), { duration: 0.9 })
+      map.stop()
+      map.flyTo(position, Math.max(map.getZoom(), 18), { duration: 0.65, easeLinearity: 0.35 })
       return
     }
 
     if (!didInitialCenterRef.current) {
       didInitialCenterRef.current = true
       if (!hasRoute) {
-        map.setView(position, Math.max(map.getZoom(), 15), { animate: false })
+        map.setView(position, Math.max(map.getZoom(), 16), { animate: false })
       }
       return
     }
@@ -709,7 +710,7 @@ function MapCenter({ position, trigger, followActive = false, hasRoute = false }
   return null
 }
 
-function MapRouteFit({ coordinates }) {
+function MapRouteFit({ coordinates, suppressUntilRef }) {
   const map = useMap()
   const prevKeyRef = useRef('')
 
@@ -720,6 +721,9 @@ function MapRouteFit({ coordinates }) {
       const routeKey = `${coordinates.length}:${first?.[0]},${first?.[1]}:${last?.[0]},${last?.[1]}`
       if (routeKey === prevKeyRef.current) return
       prevKeyRef.current = routeKey
+      if (suppressUntilRef?.current && Date.now() < suppressUntilRef.current) {
+        return
+      }
       try {
         const bounds = L.latLngBounds(coordinates)
         map.fitBounds(bounds, { padding: [50, 50], maxZoom: 16 })
@@ -729,7 +733,7 @@ function MapRouteFit({ coordinates }) {
     } else {
       prevKeyRef.current = ''
     }
-  }, [coordinates, map])
+  }, [coordinates, map, suppressUntilRef])
 
   return null
 }
@@ -1709,6 +1713,7 @@ function App() {
   const [locationError, setLocationError] = useState('')
   const [locating, setLocating] = useState(false)
   const [centerTrigger, setCenterTrigger] = useState(0)
+  const suppressRouteFitUntilRef = useRef(0)
   const [isMapExpanded, setIsMapExpanded] = useState(false)
   const mainMapRef = useRef(null)
 
@@ -2423,7 +2428,7 @@ function App() {
     )
   }, [])
 
-  function locateMe(onSuccess = null) {
+  function locateMe(onSuccess = null, { centerMap = true } = {}) {
     if (!navigator.geolocation) {
       setLocationError('Браузер не поддерживает геолокацию.')
       return
@@ -2440,8 +2445,10 @@ function App() {
         ]
 
         setCurrentLocation(coords)
-        setStartPoint(coords)
-        setCenterTrigger(prev => prev + 1)
+        setStartPoint(prev => (!prev || calculateDistance(prev, coords) > 0.025 ? coords : prev))
+        if (centerMap) {
+          setCenterTrigger(prev => prev + 1)
+        }
         setLocating(false)
         if (typeof onSuccess === 'function') {
           onSuccess(coords)
@@ -2467,11 +2474,22 @@ function App() {
   }
 
   function handleLocateMe() {
+    suppressRouteFitUntilRef.current = Date.now() + 8000
     if (currentLocation) {
-      setStartPoint(currentLocation)
+      const prevLoc = currentLocation
+      setStartPoint(prev => (!prev || calculateDistance(prev, prevLoc) > 0.025 ? prevLoc : prev))
       setCenterTrigger(prev => prev + 1)
+      locateMe(
+        freshCoords => {
+          if (calculateDistance(prevLoc, freshCoords) > 0.05) {
+            setCenterTrigger(prev => prev + 1)
+          }
+        },
+        { centerMap: false }
+      )
+    } else {
+      locateMe(null, { centerMap: true })
     }
-    locateMe()
   }
 
   function fitWholeRouteOnMap() {
@@ -2491,6 +2509,7 @@ function App() {
     }
 
     // Точка А всегда = текущее местоположение, точка Б = выбранное место прибытия
+    suppressRouteFitUntilRef.current = 0
     setMidPoint(null)
     setFinishPoint(coords)
 
@@ -3982,12 +4001,14 @@ function App() {
                   <MapContainer
                     center={BISHKEK}
                     zoom={13}
+                    maxZoom={19}
                     scrollWheelZoom={true}
                     zoomControl={false}
                     attributionControl={false}
                   >
                     <TileLayer
                       url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                      maxZoom={19}
                     />
 
                     <MapController mapRef={mainMapRef} expanded={isMapExpanded} />
@@ -4241,7 +4262,7 @@ function App() {
                             </Tooltip>
                           </Marker>
                         )}
-                        <MapRouteFit coordinates={routeCoordinates} />
+                        <MapRouteFit coordinates={routeCoordinates} suppressUntilRef={suppressRouteFitUntilRef} />
                       </>
                     ) : (
                       startPoint && finishPoint && (
@@ -5360,6 +5381,7 @@ function App() {
             <MapContainer
               center={currentLocation || (routeCoordinates.length > 0 ? routeCoordinates[0] : BISHKEK)}
               zoom={16}
+              maxZoom={19}
               scrollWheelZoom={true}
               zoomControl={false}
               attributionControl={false}
@@ -5367,6 +5389,7 @@ function App() {
             >
               <TileLayer
                 url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
+                maxZoom={19}
               />
               <MapCenter position={currentLocation} trigger={centerTrigger} followActive={tracking} hasRoute={routeCoordinates.length > 1} />
 
@@ -5443,7 +5466,7 @@ function App() {
                       <Popup>Точка В — финиш</Popup>
                     </Marker>
                   )}
-                  <MapRouteFit coordinates={routeCoordinates} />
+                  <MapRouteFit coordinates={routeCoordinates} suppressUntilRef={suppressRouteFitUntilRef} />
                 </>
               )}
 
