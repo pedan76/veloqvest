@@ -897,11 +897,98 @@ function calculateDistance(a, b) {
   return R * 2 * Math.atan2(Math.sqrt(x), Math.sqrt(1 - x))
 }
 
+function toLocalKmXY(point, origin, cosLat) {
+  const ky = 111.32
+  const kx = 111.32 * cosLat
+  return [(point[1] - origin[1]) * kx, (point[0] - origin[0]) * ky]
+}
+
+function pointToSegmentMetricsKm(point, segA, segB) {
+  const cosLat = Math.cos(((segA[0] + segB[0]) * 0.5 * Math.PI) / 180)
+  const [px, py] = toLocalKmXY(point, segA, cosLat)
+  const [bx, by] = toLocalKmXY(segB, segA, cosLat)
+  const lenSq = bx * bx + by * by
+  if (lenSq < 1e-9) {
+    return { distKm: Math.hypot(px, py), t: 0 }
+  }
+  const tRaw = (px * bx + py * by) / lenSq
+  const tClamped = Math.max(0, Math.min(1, tRaw))
+  const projX = tClamped * bx
+  const projY = tClamped * by
+  return { distKm: Math.hypot(px - projX, py - projY), t: tRaw }
+}
+
+function segmentsIntersectKm(a, b, c, d, origin, cosLat) {
+  const [ax, ay] = toLocalKmXY(a, origin, cosLat)
+  const [bx, by] = toLocalKmXY(b, origin, cosLat)
+  const [cx, cy] = toLocalKmXY(c, origin, cosLat)
+  const [dx, dy] = toLocalKmXY(d, origin, cosLat)
+
+  const cross = (ux, uy, vx, vy) => ux * vy - uy * vx
+  const d1 = cross(dx - cx, dy - cy, ax - cx, ay - cy)
+  const d2 = cross(dx - cx, dy - cy, bx - cx, by - cy)
+  const d3 = cross(bx - ax, by - ay, cx - ax, cy - ay)
+  const d4 = cross(bx - ax, by - ay, dx - ax, dy - ay)
+  const eps = 1e-9
+
+  if (((d1 > eps && d2 < -eps) || (d1 < -eps && d2 > eps)) &&
+      ((d3 > eps && d4 < -eps) || (d3 < -eps && d4 > eps))) {
+    return true
+  }
+
+  const onSeg = (px, py, qx, qy, rx, ry) =>
+    Math.abs(cross(qx - px, qy - py, rx - px, ry - py)) <= eps &&
+    rx >= Math.min(px, qx) - eps && rx <= Math.max(px, qx) + eps &&
+    ry >= Math.min(py, qy) - eps && ry <= Math.max(py, qy) + eps
+
+  return onSeg(cx, cy, dx, dy, ax, ay) ||
+    onSeg(cx, cy, dx, dy, bx, by) ||
+    onSeg(ax, ay, bx, by, cx, cy) ||
+    onSeg(ax, ay, bx, by, dx, dy)
+}
+
 // Умный поиск опорных точек по сети велодорожек Бишкека
+// Использует велодорожки только когда маршрут проходит через них или рядом с ними без лишнего крюка
 function findBikeLaneWaypoints(start, finish) {
   if (!start || !finish) return { waypoints: [], usedLanes: [], bikeLaneDist: 0 }
   const directDist = calculateDistance(start, finish)
   if (directDist < 0.35) return { waypoints: [], usedLanes: [], bikeLaneDist: 0 }
+
+  const cosLat = Math.cos(((start[0] + finish[0]) * 0.5 * Math.PI) / 180)
+  const [, dLatKm] = toLocalKmXY(finish, start, cosLat)
+  const [dLonKm] = toLocalKmXY(finish, start, cosLat)
+  const manhattanDist = Math.abs(dLatKm) + Math.abs(dLonKm)
+  const gridRefDist = Math.max(directDist, manhattanDist)
+  const directGridBaseline = Math.max(directDist, manhattanDist * 0.88)
+
+  // Проверяем, пересекает ли прямой коридор А-Б велодорожки или проходит рядом с ними
+  let corridorIntersects = false
+  let minCorridorDist = Infinity
+  for (const lane of BIKE_LANES) {
+    const coords = lane.coordinates
+    for (let i = 0; i < coords.length - 1; i++) {
+      const p1 = coords[i]
+      const p2 = coords[i + 1]
+      if (!corridorIntersects && segmentsIntersectKm(start, finish, p1, p2, start, cosLat)) {
+        corridorIntersects = true
+        minCorridorDist = 0
+        break
+      }
+      const d = Math.min(
+        pointToSegmentMetricsKm(p1, start, finish).distKm,
+        pointToSegmentMetricsKm(p2, start, finish).distKm,
+        pointToSegmentMetricsKm(start, p1, p2).distKm,
+        pointToSegmentMetricsKm(finish, p1, p2).distKm
+      )
+      if (d < minCorridorDist) minCorridorDist = d
+    }
+    if (corridorIntersects) break
+  }
+
+  // Если весь маршрут далеко в стороне от велодорожек (> 650 м) и не пересекает их — не делаем крюк
+  if (!corridorIntersects && minCorridorDist > 0.65) {
+    return { waypoints: [], usedLanes: [], bikeLaneDist: 0 }
+  }
 
   const nodes = []
   const adj = []
@@ -914,9 +1001,9 @@ function findBikeLaneWaypoints(start, finish) {
       adj.push([])
       if (prevIdx !== null) {
         const d = calculateDistance(nodes[prevIdx].coord, pt)
-        // Коэффициент 0.20 дает максимальный приоритет безопасным велодорожкам
-        adj[prevIdx].push({ to: idx, weight: d * 0.2, d })
-        adj[idx].push({ to: prevIdx, weight: d * 0.2, d })
+        // Небольшой приоритет велодорожкам (0.72), только когда они действительно по пути
+        adj[prevIdx].push({ to: idx, weight: d * 0.72, d })
+        adj[idx].push({ to: prevIdx, weight: d * 0.72, d })
       }
       prevIdx = idx
     })
@@ -928,8 +1015,8 @@ function findBikeLaneWaypoints(start, finish) {
       if (nodes[i].laneId !== nodes[j].laneId) {
         const d = calculateDistance(nodes[i].coord, nodes[j].coord)
         if (d <= 0.18) {
-          adj[i].push({ to: j, weight: d * 0.25, d })
-          adj[j].push({ to: i, weight: d * 0.25, d })
+          adj[i].push({ to: j, weight: d * 0.85, d })
+          adj[j].push({ to: i, weight: d * 0.85, d })
         }
       }
     }
@@ -943,19 +1030,23 @@ function findBikeLaneWaypoints(start, finish) {
   nodes.push({ coord: finish, laneId: 'finish', laneName: 'Финиш — тротуар' })
   adj.push([])
 
-  // Прямое ребро с высоким штрафом 2.5 (автодороги опасны, направляем на велодорожки)
-  adj[S].push({ to: F, weight: directDist * 2.5, d: directDist })
+  // Прямой путь А -> Б по тротуарам без искусственного завышения цены
+  adj[S].push({ to: F, weight: directGridBaseline * 1.12, d: directDist })
 
-  // Подключение точек старта и финиша по безопасным пешеходным тротуарам
-  const maxSearchRadius = Math.max(2.0, directDist * 0.95)
+  // Подключение к велодорожкам только по направлению маршрута, без увода назад/в сторону
+  const maxApproachDist = corridorIntersects
+    ? Math.max(0.55, directDist * 0.85)
+    : Math.min(1.5, Math.max(0.45, directDist * 0.55))
+
   for (let i = 0; i < S; i++) {
+    const proj = pointToSegmentMetricsKm(nodes[i].coord, start, finish)
     const dS = calculateDistance(start, nodes[i].coord)
-    if (dS <= maxSearchRadius) {
-      adj[S].push({ to: i, weight: dS * 0.7, d: dS })
+    if (dS <= maxApproachDist && (proj.t >= -0.15 || dS <= 0.35)) {
+      adj[S].push({ to: i, weight: dS + 0.12, d: dS })
     }
     const dF = calculateDistance(nodes[i].coord, finish)
-    if (dF <= maxSearchRadius) {
-      adj[i].push({ to: F, weight: dF * 0.7, d: dF })
+    if (dF <= maxApproachDist && (proj.t <= 1.15 || dF <= 0.35)) {
+      adj[i].push({ to: F, weight: dF + 0.12, d: dF })
     }
   }
 
@@ -1001,14 +1092,36 @@ function findBikeLaneWaypoints(start, finish) {
     .map(idx => nodes[idx])
     .filter(p => p.laneId !== 'start' && p.laneId !== 'finish')
 
-  if (bikePoints.length === 0) {
+  // Минимум 2 точки на велодорожке, чтобы не заезжать ради одного перекрёстка
+  if (bikePoints.length < 2) {
     return { waypoints: [], usedLanes: [], bikeLaneDist: 0 }
   }
 
-  // Расчет километража на велодорожках
+  // Расчет километража на велодорожках и длины подходов
   let bikeLaneDist = 0
   for (let i = 0; i < bikePoints.length - 1; i++) {
     bikeLaneDist += calculateDistance(bikePoints[i].coord, bikePoints[i + 1].coord)
+  }
+
+  const approachDist = calculateDistance(start, bikePoints[0].coord)
+  const exitDist = calculateDistance(bikePoints[bikePoints.length - 1].coord, finish)
+  const totalGraphDist = approachDist + bikeLaneDist + exitDist
+
+  // Отсекаем случайные короткие касания (< 200 м) и чрезмерные крюки
+  if (bikeLaneDist < 0.2) {
+    return { waypoints: [], usedLanes: [], bikeLaneDist: 0 }
+  }
+
+  const maxAllowedDist = corridorIntersects
+    ? gridRefDist * 1.25 + 0.25
+    : gridRefDist * 1.18 + 0.15
+
+  if (totalGraphDist > maxAllowedDist) {
+    return { waypoints: [], usedLanes: [], bikeLaneDist: 0 }
+  }
+
+  if (!corridorIntersects && bikeLaneDist < (approachDist + exitDist) * 0.45) {
+    return { waypoints: [], usedLanes: [], bikeLaneDist: 0 }
   }
 
   const usedLanes = [...new Set(bikePoints.map(p => p.laneName))]
