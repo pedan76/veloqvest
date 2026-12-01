@@ -5500,163 +5500,168 @@ function App() {
             </button>
           </div>
 
-          {/* Плавающий спидометр и приборная панель сверху */}
-          <div className="cockpit-hud-topbar">
-            <div className="cockpit-topbar-left-actions">
-              <button
-                type="button"
-                className="cockpit-exit-btn"
-                onClick={() => setIsCockpitOpen(false)}
-                title="Закрыть окно спидометра"
-              >
-                <X size={20} />
-              </button>
-              <button
-                type="button"
-                className={`cockpit-wake-btn ${keepScreenAwake ? 'active' : ''}`}
-                onClick={() => setKeepScreenAwake(prev => !prev)}
-                title={keepScreenAwake ? 'Экран не гаснет' : 'Автоотключение экрана'}
-              >
-                <SunMedium size={18} />
-                <span className="cockpit-wake-text">{keepScreenAwake ? 'Экран вкл.' : 'Экран авто'}</span>
-              </button>
-            </div>
-
-            {/* Главный блок спидометра */}
-            <div className="cockpit-speedo-card">
-              <div className="cockpit-speed-val-wrap">
-                <span className="cockpit-speed-number">{speed}</span>
-                <span className="cockpit-speed-unit">км/ч</span>
+          {/* Контейнер HUD (спидометр + подсказки поворотов в едином потоке без наложений) */}
+          <div className="cockpit-hud-shell">
+            {/* Плавающий спидометр и приборная панель сверху */}
+            <div className="cockpit-hud-topbar">
+              <div className="cockpit-topbar-left-actions">
+                <button
+                  type="button"
+                  className="cockpit-exit-btn"
+                  onClick={() => setIsCockpitOpen(false)}
+                  title="Закрыть окно спидометра"
+                >
+                  <X size={20} />
+                </button>
+                <button
+                  type="button"
+                  className={`cockpit-wake-btn ${keepScreenAwake ? 'active' : ''}`}
+                  onClick={() => setKeepScreenAwake(prev => !prev)}
+                  title={keepScreenAwake ? 'Экран не гаснет' : 'Автоотключение экрана'}
+                >
+                  <SunMedium size={18} />
+                  <span className="cockpit-wake-text">{keepScreenAwake ? 'Экран вкл.' : 'Экран авто'}</span>
+                </button>
               </div>
 
-              <div className="cockpit-divider-v" />
+              {/* Главный блок спидометра */}
+              <div className="cockpit-speedo-card">
+                <div className="cockpit-speed-val-wrap">
+                  <span className="cockpit-speed-number">{speed}</span>
+                  <span className="cockpit-speed-unit">км/ч</span>
+                </div>
 
-              <div className="cockpit-meta-grid">
-                <div className="cockpit-meta-item">
-                  <span className="meta-item-label">ВРЕМЯ</span>
-                  <span className="meta-item-val">{formatRideTime(rideSeconds)}</span>
-                </div>
-                <div className="cockpit-meta-item">
-                  <span className="meta-item-label">ДИСТАНЦИЯ</span>
-                  <span className="meta-item-val">
-                    {rideDistanceKm > 0 ? `${rideDistanceKm.toFixed(2)} км` : routeDistance > 0 ? `${routeDistance} км` : '0.0 км'}
-                  </span>
-                </div>
-                <div className="cockpit-meta-item">
-                  <span className="meta-item-label">МАКС. СКОРОСТЬ</span>
-                  <span className="meta-item-val text-amber">{maxSpeed} км/ч</span>
-                </div>
-                {routeElevation && routeElevation.ascent > 0 && (
+                <div className="cockpit-divider-v" />
+
+                <div className={`cockpit-meta-grid ${routeElevation && routeElevation.ascent > 0 ? 'has-ascent' : ''}`}>
                   <div className="cockpit-meta-item">
-                    <span className="meta-item-label">ПОДЪЁМ</span>
-                    <span className="meta-item-val text-emerald">+{routeElevation.ascent} м</span>
+                    <span className="meta-item-label">ВРЕМЯ</span>
+                    <span className="meta-item-val">{formatRideTime(rideSeconds)}</span>
                   </div>
+                  <div className="cockpit-meta-item">
+                    <span className="meta-item-label">
+                      {(tracking || rideDistanceKm > 0) ? 'ПРОЕХАНО' : routeDistance > 0 ? 'МАРШРУТ' : 'ДИСТАНЦИЯ'}
+                    </span>
+                    <span className="meta-item-val">
+                      {rideDistanceKm > 0 ? `${rideDistanceKm.toFixed(2)} км` : routeDistance > 0 ? `${routeDistance} км` : '0.0 км'}
+                    </span>
+                  </div>
+                  <div className="cockpit-meta-item">
+                    <span className="meta-item-label">МАКС.</span>
+                    <span className="meta-item-val text-amber">{maxSpeed} км/ч</span>
+                  </div>
+                  {routeElevation && routeElevation.ascent > 0 && (
+                    <div className="cockpit-meta-item">
+                      <span className="meta-item-label">ПОДЪЁМ</span>
+                      <span className="meta-item-val text-emerald">+{routeElevation.ascent} м</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Кнопка Старт / Стоп поездки */}
+              <div className="cockpit-ride-toggle">
+                {!tracking ? (
+                  (rideSeconds > 0 || recordedTrack.length > 0) ? (
+                    <div className="cockpit-paused-actions">
+                      <button
+                        type="button"
+                        className="cockpit-btn-start"
+                        onClick={() => startTracking(true)}
+                        title="Продолжить запись поездки"
+                      >
+                        <Play size={18} />
+                        <span>ПРОДОЛЖИТЬ</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="cockpit-btn-reset"
+                        onClick={cancelActiveRide}
+                        title="Сбросить поездку и начать заново"
+                      >
+                        <RotateCcw size={16} />
+                        <span>СБРОС</span>
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className="cockpit-btn-start"
+                      onClick={() => startTracking(false)}
+                      title="Запустить поездку и замер скорости"
+                    >
+                      <Play size={18} />
+                      <span>СТАРТ</span>
+                    </button>
+                  )
+                ) : (
+                  <button
+                    type="button"
+                    className={`cockpit-btn-stop ${stopConfirming ? 'confirming-active' : ''}`}
+                    onClick={handleStopClick}
+                    title={stopConfirming ? 'Нажмите ещё раз для подтверждения остановки' : 'Остановить поездку'}
+                  >
+                    {stopConfirming ? (
+                      <>
+                        <AlertTriangle size={18} className="pulse-icon" />
+                        <span>ПОДТВЕРДИТЕ СТОП</span>
+                      </>
+                    ) : (
+                      <>
+                        <Square size={18} />
+                        <span>СТОП</span>
+                      </>
+                    )}
+                  </button>
                 )}
               </div>
             </div>
 
-            {/* Кнопка Старт / Стоп поездки */}
-            <div className="cockpit-ride-toggle">
-              {!tracking ? (
-                (rideSeconds > 0 || recordedTrack.length > 0) ? (
-                  <div className="cockpit-paused-actions">
-                    <button
-                      type="button"
-                      className="cockpit-btn-start"
-                      onClick={() => startTracking(true)}
-                      title="Продолжить запись поездки"
-                    >
-                      <Play size={18} />
-                      <span>ПРОДОЛЖИТЬ</span>
-                    </button>
-                    <button
-                      type="button"
-                      className="cockpit-btn-reset"
-                      onClick={cancelActiveRide}
-                      title="Сбросить поездку и начать заново"
-                    >
-                      <RotateCcw size={16} />
-                      <span>СБРОС</span>
-                    </button>
+            {/* НА КАРТЕ СЛЕВА — МЕТКИ О ПОВОРОТАХ */}
+            {routeSteps && routeSteps.length > 1 ? (
+              <div className="cockpit-left-turns-panel">
+                {/* Главный ближайший поворот */}
+                <div className="cockpit-next-turn-box">
+                  <div className="turn-arrow-circle">
+                    {renderStepIcon(routeSteps[1], 28)}
                   </div>
-                ) : (
-                  <button
-                    type="button"
-                    className="cockpit-btn-start"
-                    onClick={() => startTracking(false)}
-                    title="Запустить поездку и замер скорости"
-                  >
-                    <Play size={18} />
-                    <span>СТАРТ</span>
-                  </button>
-                )
-              ) : (
-                <button
-                  type="button"
-                  className={`cockpit-btn-stop ${stopConfirming ? 'confirming-active' : ''}`}
-                  onClick={handleStopClick}
-                  title={stopConfirming ? 'Нажмите ещё раз для подтверждения остановки' : 'Остановить поездку'}
-                >
-                  {stopConfirming ? (
-                    <>
-                      <AlertTriangle size={18} className="pulse-icon" />
-                      <span>ПОДТВЕРДИТЕ СТОП</span>
-                    </>
-                  ) : (
-                    <>
-                      <Square size={18} />
-                      <span>СТОП</span>
-                    </>
-                  )}
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* НА КАРТЕ СЛЕВА — МЕТКИ О ПОВОРОТАХ */}
-          {routeSteps && routeSteps.length > 1 ? (
-            <div className="cockpit-left-turns-panel">
-              {/* Главный ближайший поворот */}
-              <div className="cockpit-next-turn-box">
-                <div className="turn-arrow-circle">
-                  {renderStepIcon(routeSteps[1], 28)}
-                </div>
-                <div className="turn-text-info">
-                  <div className="turn-distance-badge">
-                    через {routeSteps[0].distance >= 1000 ? (routeSteps[0].distance / 1000).toFixed(1) + ' км' : Math.round(routeSteps[0].distance) + ' м'}
-                  </div>
-                  <div className="turn-street-title">
-                    {formatStepInstruction(routeSteps[1])}
-                  </div>
-                  {isBikeLaneStreet(routeSteps[1]?.name) && (
-                    <div className="turn-bikelane-pill">
-                      <Bike size={12} /> Велодорожка
+                  <div className="turn-text-info">
+                    <div className="turn-distance-badge">
+                      через {routeSteps[0].distance >= 1000 ? (routeSteps[0].distance / 1000).toFixed(1) + ' км' : Math.round(routeSteps[0].distance) + ' м'}
                     </div>
-                  )}
+                    <div className="turn-street-title">
+                      {formatStepInstruction(routeSteps[1])}
+                    </div>
+                    {isBikeLaneStreet(routeSteps[1]?.name) && (
+                      <div className="turn-bikelane-pill">
+                        <Bike size={12} /> Велодорожка
+                      </div>
+                    )}
+                  </div>
                 </div>
+
+                {/* Список следующих поворотов */}
+                {routeSteps.length > 2 && (
+                  <div className="cockpit-upcoming-turns-box">
+                    <div className="upcoming-header-label">Далее:</div>
+                    {routeSteps.slice(2, 5).map((step, uIdx) => (
+                      <div key={`u-step-${uIdx}`} className="upcoming-turn-row">
+                        <div className="upcoming-turn-icon">
+                          {renderStepIcon(step, 16)}
+                        </div>
+                        <div className="upcoming-turn-details">
+                          <span className="upcoming-turn-instruction">{formatStepInstruction(step)}</span>
+                          <span className="upcoming-turn-dist">
+                            {step.distance >= 1000 ? `${(step.distance / 1000).toFixed(1)} км` : `${Math.round(step.distance)} м`}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-
-              {/* Список следующих поворотов */}
-              {routeSteps.length > 2 && (
-                <div className="cockpit-upcoming-turns-box">
-                  <div className="upcoming-header-label">Далее:</div>
-                  {routeSteps.slice(2, 5).map((step, uIdx) => (
-                    <div key={`u-step-${uIdx}`} className="upcoming-turn-row">
-                      <div className="upcoming-turn-icon">
-                        {renderStepIcon(step, 16)}
-                      </div>
-                      <div className="upcoming-turn-details">
-                        <span className="upcoming-turn-instruction">{formatStepInstruction(step)}</span>
-                        <span className="upcoming-turn-dist">
-                          {step.distance >= 1000 ? `${(step.distance / 1000).toFixed(1)} км` : `${Math.round(step.distance)} м`}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          ) : null}
+            ) : null}
+          </div>
         </div>
       )}
 
