@@ -8,6 +8,7 @@ export const BISHKEK_BOUNDS = {
 }
 
 const geocodeCache = new Map()
+const routeCache = new Map()
 const CACHE_TTL_MS = 10 * 60 * 1000
 
 export function isInsideBishkek(lat, lon, addr = null) {
@@ -200,6 +201,72 @@ export async function searchBishkekAddressesServer(query) {
   return deduped
 }
 
+function parseCoordPair(raw) {
+  const parts = String(raw || '').split(',').map(Number)
+  if (parts.length !== 2 || !Number.isFinite(parts[0]) || !Number.isFinite(parts[1])) return null
+  return parts
+}
+
+async function fetchRouteWithTimeout(url, timeoutMs = 7000) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'VeloQuest-Bishkek/1.0',
+        Accept: 'application/json'
+      }
+    })
+    if (!res.ok) return null
+    const data = await res.json()
+    if (data.routes && data.routes[0]?.geometry?.coordinates?.length > 1) {
+      const route = data.routes[0]
+      return {
+        coords: route.geometry.coordinates.map(([lon, lat]) => [lat, lon]),
+        steps: route.legs ? route.legs.flatMap(l => l.steps || []) : [],
+        summary: route.legs ? route.legs.map(l => l.summary).filter(Boolean).join(', ') : ''
+      }
+    }
+    return null
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+export async function searchBikeRouteServer(fromCoord, toCoord, withSteps = false) {
+  const key = `${fromCoord[0].toFixed(5)},${fromCoord[1].toFixed(5)}|${toCoord[0].toFixed(5)},${toCoord[1].toFixed(5)}|${withSteps ? 1 : 0}`
+  const cached = routeCache.get(key)
+  if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
+    return cached.route
+  }
+
+  const coordsStr = `${fromCoord[1]},${fromCoord[0]};${toCoord[1]},${toCoord[0]}`
+  const query = `overview=full&geometries=geojson${withSteps ? '&steps=true' : ''}`
+  const endpoints = [
+    `https://routing.openstreetmap.de/routed-bike/route/v1/driving/${coordsStr}?${query}`,
+    `https://routing.openstreetmap.de/routed-foot/route/v1/driving/${coordsStr}?${query}`,
+    `https://router.project-osrm.org/route/v1/bicycle/${coordsStr}?${query}`
+  ]
+
+  let found = null
+  for (const endpoint of endpoints) {
+    found = await fetchRouteWithTimeout(endpoint, 7000)
+    if (found) break
+  }
+
+  if (found) {
+    if (routeCache.size >= 200) {
+      const oldestKey = routeCache.keys().next().value
+      if (oldestKey) routeCache.delete(oldestKey)
+    }
+    routeCache.set(key, { ts: Date.now(), route: found })
+  }
+  return found
+}
+
 export async function handleGeocodeRoute({ pathname, url, req, res, sendJson }) {
   if (pathname === '/api/geocode' && req.method === 'GET') {
     const q = url.searchParams.get('q') || ''
@@ -207,5 +274,23 @@ export async function handleGeocodeRoute({ pathname, url, req, res, sendJson }) 
     sendJson(res, 200, { ok: true, results })
     return true
   }
+
+  if (pathname === '/api/route' && req.method === 'GET') {
+    const fromCoord = parseCoordPair(url.searchParams.get('from'))
+    const toCoord = parseCoordPair(url.searchParams.get('to'))
+    const withSteps = url.searchParams.get('steps') === '1' || url.searchParams.get('steps') === 'true'
+    if (!fromCoord || !toCoord) {
+      sendJson(res, 400, { ok: false, error: 'Invalid coordinates' })
+      return true
+    }
+    const route = await searchBikeRouteServer(fromCoord, toCoord, withSteps)
+    if (!route) {
+      sendJson(res, 502, { ok: false, error: 'Routing providers unavailable' })
+      return true
+    }
+    sendJson(res, 200, { ok: true, ...route })
+    return true
+  }
+
   return false
 }

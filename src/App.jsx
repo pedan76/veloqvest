@@ -2979,28 +2979,49 @@ function App() {
     })
   }, [currentUser, savedRoutes.length])
 
-  // Запрос к надёжному велосипедному маршрутизатору OSM с резервом
-  async function fetchBikeOsrmRoute(coordsStr, withSteps = false) {
+  // Запрос с таймаутом через стандартный AbortController (совместимо со всеми браузерами)
+  async function fetchJsonWithTimeout(url, timeoutMs = 8000) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    try {
+      const res = await fetch(url, { signal: controller.signal })
+      if (!res.ok) return null
+      return await res.json()
+    } catch {
+      return null
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  // Запрос к серверному прокси /api/route и резервным велосипедным маршрутизаторам OSM
+  async function fetchBikeOsrmRoute(pFrom, pTo, withSteps = false) {
+    const proxyUrl = `/api/route?from=${pFrom[0]},${pFrom[1]}&to=${pTo[0]},${pTo[1]}&steps=${withSteps ? '1' : '0'}`
+    const proxyData = await fetchJsonWithTimeout(proxyUrl, 9000)
+    if (proxyData && proxyData.ok && Array.isArray(proxyData.coords) && proxyData.coords.length > 1) {
+      return {
+        coords: proxyData.coords,
+        steps: proxyData.steps || [],
+        summary: proxyData.summary || ''
+      }
+    }
+
+    const coordsStr = `${pFrom[1]},${pFrom[0]};${pTo[1]},${pTo[0]}`
     const query = `overview=full&geometries=geojson${withSteps ? '&steps=true' : ''}`
     const endpoints = [
       `https://routing.openstreetmap.de/routed-bike/route/v1/driving/${coordsStr}?${query}`,
+      `https://routing.openstreetmap.de/routed-foot/route/v1/driving/${coordsStr}?${query}`,
       `https://router.project-osrm.org/route/v1/bicycle/${coordsStr}?${query}`
     ]
     for (const url of endpoints) {
-      try {
-        const res = await fetch(url, { signal: AbortSignal.timeout(7000) })
-        if (!res.ok) continue
-        const data = await res.json()
-        if (data.routes && data.routes[0]?.geometry?.coordinates?.length > 1) {
-          const route = data.routes[0]
-          return {
-            coords: route.geometry.coordinates.map(([lon, lat]) => [lat, lon]),
-            steps: route.legs ? route.legs.flatMap(l => l.steps || []) : [],
-            summary: route.legs ? route.legs.map(l => l.summary).filter(Boolean).join(', ') : ''
-          }
+      const data = await fetchJsonWithTimeout(url, 8000)
+      if (data && data.routes && data.routes[0]?.geometry?.coordinates?.length > 1) {
+        const route = data.routes[0]
+        return {
+          coords: route.geometry.coordinates.map(([lon, lat]) => [lat, lon]),
+          steps: route.legs ? route.legs.flatMap(l => l.steps || []) : [],
+          summary: route.legs ? route.legs.map(l => l.summary).filter(Boolean).join(', ') : ''
         }
-      } catch {
-        // пробуем резервный сервер
       }
     }
     return null
@@ -3018,7 +3039,7 @@ function App() {
       let approachCoords = [pFrom]
       const distToEntry = calculateDistance(pFrom, entryPoint)
       if (distToEntry > 0.04) {
-        const appRoute = await fetchBikeOsrmRoute(`${pFrom[1]},${pFrom[0]};${entryPoint[1]},${entryPoint[0]}`, false)
+        const appRoute = await fetchBikeOsrmRoute(pFrom, entryPoint, false)
         approachCoords = appRoute ? appRoute.coords : [pFrom, entryPoint]
       }
 
@@ -3026,7 +3047,7 @@ function App() {
       let exitCoords = [pTo]
       const distFromExit = calculateDistance(exitPoint, pTo)
       if (distFromExit > 0.04) {
-        const exitRoute = await fetchBikeOsrmRoute(`${exitPoint[1]},${exitPoint[0]};${pTo[1]},${pTo[0]}`, false)
+        const exitRoute = await fetchBikeOsrmRoute(exitPoint, pTo, false)
         exitCoords = exitRoute ? exitRoute.coords : [exitPoint, pTo]
       }
 
@@ -3104,7 +3125,7 @@ function App() {
       }
     } else {
       // Маршрут по тротуарам и велопутям без крюка на велодорожки
-      const directRoute = await fetchBikeOsrmRoute(`${pFrom[1]},${pFrom[0]};${pTo[1]},${pTo[0]}`, true)
+      const directRoute = await fetchBikeOsrmRoute(pFrom, pTo, true)
       if (!directRoute) throw new Error('Маршрут не найден')
 
       return {
