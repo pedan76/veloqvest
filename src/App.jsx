@@ -3410,17 +3410,39 @@ function App() {
     }
   }, [tracking])
 
+  function requestGeolocationWithFallback(onSuccess, onError, { highTimeout = 10000, lowTimeout = 15000 } = {}) {
+    if (!navigator.geolocation) {
+      if (onError) onError({ code: 0, message: 'Geolocation unavailable' })
+      return
+    }
+
+    navigator.geolocation.getCurrentPosition(
+      onSuccess,
+      err => {
+        if (err?.code === 2 || err?.code === 3) {
+          navigator.geolocation.getCurrentPosition(
+            onSuccess,
+            onError || (() => {}),
+            { enableHighAccuracy: false, timeout: lowTimeout, maximumAge: 15000 }
+          )
+          return
+        }
+        if (onError) onError(err)
+      },
+      { enableHighAccuracy: true, timeout: highTimeout, maximumAge: 2000 }
+    )
+  }
+
   // Автоматически определяем местоположение при запуске, чтобы точка А всегда была готова
   useEffect(() => {
-    if (!navigator.geolocation) return
-    navigator.geolocation.getCurrentPosition(
+    requestGeolocationWithFallback(
       pos => {
         const coords = [pos.coords.latitude, pos.coords.longitude]
         setCurrentLocation(prev => prev || coords)
         setStartPoint(prev => prev || coords)
       },
-      () => { },
-      { enableHighAccuracy: true, timeout: 8000, maximumAge: 10000 }
+      null,
+      { highTimeout: 8000, lowTimeout: 12000 }
     )
   }, [])
 
@@ -3433,7 +3455,7 @@ function App() {
     setLocating(true)
     setLocationError('')
 
-    navigator.geolocation.getCurrentPosition(
+    requestGeolocationWithFallback(
       position => {
         const coords = [
           position.coords.latitude,
@@ -3445,6 +3467,7 @@ function App() {
         if (centerMap) {
           setCenterTrigger(prev => prev + 1)
         }
+        setLocationError('')
         setLocating(false)
         if (typeof onSuccess === 'function') {
           onSuccess(coords)
@@ -3461,11 +3484,7 @@ function App() {
           setLocationError('Время ожидания истекло. Попробуй ещё раз.')
         }
       },
-      {
-        enableHighAccuracy: true,
-        timeout: 20000,
-        maximumAge: 0
-      }
+      { highTimeout: 12000, lowTimeout: 15000 }
     )
   }
 
@@ -3515,7 +3534,7 @@ function App() {
       setStartPoint(currentLocation)
     } else if (navigator.geolocation) {
       setLocating(true)
-      navigator.geolocation.getCurrentPosition(
+      requestGeolocationWithFallback(
         pos => {
           const gpsCoords = [pos.coords.latitude, pos.coords.longitude]
           setCurrentLocation(gpsCoords)
@@ -3526,7 +3545,7 @@ function App() {
           setLocating(false)
           setStartPoint(prev => prev || BISHKEK)
         },
-        { enableHighAccuracy: true, timeout: 6000, maximumAge: 5000 }
+        { highTimeout: 6000, lowTimeout: 10000 }
       )
     } else {
       setStartPoint(BISHKEK)
@@ -3580,10 +3599,7 @@ function App() {
         setLocating(true)
         try {
           const pos = await new Promise((resolve, reject) => {
-            navigator.geolocation.getCurrentPosition(resolve, reject, {
-              enableHighAccuracy: true,
-              timeout: 6000
-            })
+            requestGeolocationWithFallback(resolve, reject, { highTimeout: 6000, lowTimeout: 10000 })
           })
           start = [pos.coords.latitude, pos.coords.longitude]
           setCurrentLocation(start)
@@ -4176,88 +4192,140 @@ function App() {
       watchIdRef.current = null
     }
 
-    // 1. При холодном старте сразу определяем текущее местоположение
+    // 1. При холодном старте сразу определяем текущее местоположение (с откатом на сетевую геолокацию)
     if (!isResume) {
-      navigator.geolocation.getCurrentPosition(
+      requestGeolocationWithFallback(
         pos => {
           const startCoords = [pos.coords.latitude, pos.coords.longitude]
+          setLocationError('')
           setCurrentLocation(startCoords)
-          setRecordedTrack([startCoords])
-          setPrevPos(startCoords)
-          setPrevTime(Date.now())
-          prevPosRef.current = startCoords
-          prevTimeRef.current = Date.now()
+          setRecordedTrack(track => (track.length === 0 ? [startCoords] : track))
+          if (!prevPosRef.current) {
+            setPrevPos(startCoords)
+            setPrevTime(Date.now())
+            prevPosRef.current = startCoords
+            prevTimeRef.current = Date.now()
+          }
         },
         err => {
-          console.warn('Ошибка начальной геолокации при старте:', err)
-        },
-        { enableHighAccuracy: true, timeout: 8000, maximumAge: 2000 }
-      )
-    }
-
-    // 2. Непрерывное отслеживание движения и отрисовка маршрута в реальном времени
-    try {
-      const id = navigator.geolocation.watchPosition(
-        pos => {
-          const coords = [pos.coords.latitude, pos.coords.longitude]
-          const now = Date.now()
-          setCurrentLocation(coords)
-
-          // Добавляем точку в маршрут движения (если сместились больше чем на 3 метра)
-          setRecordedTrack(track => {
-            if (track.length === 0) return [coords]
-            const last = track[track.length - 1]
-            const d = calculateDistance(last, coords)
-            if (d >= 0.003) {
-              return [...track, coords]
-            }
-            return track
-          })
-
-          if (pos.coords.speed !== null && pos.coords.speed !== undefined && pos.coords.speed >= 0) {
-            const kmh = Math.round(pos.coords.speed * 3.6)
-            setSpeed(kmh)
-            setMaxSpeed(prev => Math.max(prev, kmh))
-          }
-
-          const lastPos = prevPosRef.current
-          const lastTime = prevTimeRef.current
-
-          if (lastPos && lastTime) {
-            const dist = calculateDistance(lastPos, coords)
-            if (dist > 0.003) {
-              setRideDistanceKm(d => d + dist)
-            }
-            if (typeof pos.coords.heading === 'number' && !Number.isNaN(pos.coords.heading) && (pos.coords.speed || 0) >= 1.2) {
-              setGpsHeadingDeg(pos.coords.heading)
-            } else if (dist >= 0.008) {
-              setGpsHeadingDeg(calculateBearingDeg(lastPos, coords))
-            }
-            if (pos.coords.speed === null || pos.coords.speed === undefined) {
-              const dt = (now - lastTime) / 3600000
-              const kmh = dt > 0 ? Math.round(dist / dt) : 0
-              setSpeed(kmh)
-              setMaxSpeed(m => Math.max(m, kmh))
-            }
-          }
-          prevPosRef.current = coords
-          prevTimeRef.current = now
-          setPrevPos(coords)
-          setPrevTime(now)
-        },
-        err => {
-          console.warn('Ошибка watchPosition:', err)
           if (err?.code === 1) {
             setLocationError('Разреши браузеру доступ к геолокации для ведения по маршруту.')
           }
         },
-        { enableHighAccuracy: true, timeout: 15000, maximumAge: 1500 }
+        { highTimeout: 8000, lowTimeout: 12000 }
       )
-      watchIdRef.current = id
-      setWatchId(id)
-    } catch (e) {
-      console.warn('Ошибка запуска watchPosition:', e)
     }
+
+    // 2. Непрерывное отслеживание движения и отрисовка маршрута в реальном времени
+    const startWatch = highAccuracy => {
+      if (watchIdRef.current !== null) {
+        try {
+          navigator.geolocation.clearWatch(watchIdRef.current)
+        } catch { }
+        watchIdRef.current = null
+      }
+
+      try {
+        const id = navigator.geolocation.watchPosition(
+          pos => {
+            const coords = [pos.coords.latitude, pos.coords.longitude]
+            const accuracy = typeof pos.coords.accuracy === 'number' ? pos.coords.accuracy : 0
+            const now = Date.now()
+            const lastPos = prevPosRef.current
+            const lastTime = prevTimeRef.current
+
+            // Отсеиваем слишком грубые координаты, если уже есть валидная точка
+            if (lastPos && accuracy > 150) {
+              return
+            }
+
+            setLocationError('')
+            setCurrentLocation(coords)
+
+            const dist = lastPos ? calculateDistance(lastPos, coords) : 0
+            const dtHours = lastTime ? Math.max((now - lastTime) / 3600000, 0) : 0
+            const impliedKmh = dtHours > 0 ? dist / dtHours : 0
+            const isTeleportSpike = Boolean(
+              lastPos && (
+                (dtHours < 3 / 3600 && dist > 0.08) ||
+                (dtHours > 0 && impliedKmh > 75)
+              )
+            )
+
+            // Добавляем точку в трек только при реальном велосипедном перемещении (3 м .. 75 км/ч)
+            if (!isTeleportSpike) {
+              setRecordedTrack(track => {
+                if (track.length === 0) return [coords]
+                const last = track[track.length - 1]
+                const d = calculateDistance(last, coords)
+                if (d >= 0.003) {
+                  return [...track, coords]
+                }
+                return track
+              })
+            }
+
+            const hasSensorSpeed =
+              pos.coords.speed !== null &&
+              pos.coords.speed !== undefined &&
+              pos.coords.speed >= 0
+            const sensorKmh = hasSensorSpeed ? Math.round(pos.coords.speed * 3.6) : null
+
+            if (sensorKmh !== null && sensorKmh <= 75) {
+              setSpeed(sensorKmh)
+              setMaxSpeed(prev => Math.max(prev, sensorKmh))
+            }
+
+            if (lastPos && lastTime) {
+              if (!isTeleportSpike && dist > 0.003) {
+                setRideDistanceKm(d => d + dist)
+              }
+              if (
+                typeof pos.coords.heading === 'number' &&
+                !Number.isNaN(pos.coords.heading) &&
+                (pos.coords.speed || 0) >= 1.2
+              ) {
+                setGpsHeadingDeg(pos.coords.heading)
+              } else if (!isTeleportSpike && dist >= 0.008) {
+                setGpsHeadingDeg(calculateBearingDeg(lastPos, coords))
+              }
+
+              if (!hasSensorSpeed || (sensorKmh !== null && sensorKmh > 75)) {
+                const kmh = !isTeleportSpike && dtHours > 0 ? Math.min(Math.round(impliedKmh), 75) : 0
+                setSpeed(kmh)
+                if (kmh > 0) {
+                  setMaxSpeed(m => Math.max(m, kmh))
+                }
+              }
+            }
+
+            prevPosRef.current = coords
+            prevTimeRef.current = now
+            setPrevPos(coords)
+            setPrevTime(now)
+          },
+          err => {
+            if (highAccuracy && (err?.code === 2 || err?.code === 3)) {
+              startWatch(false)
+              return
+            }
+            console.warn('Ошибка watchPosition:', err)
+            if (err?.code === 1) {
+              setLocationError('Разреши браузеру доступ к геолокации для ведения по маршруту.')
+            }
+          },
+          highAccuracy
+            ? { enableHighAccuracy: true, timeout: 15000, maximumAge: 1500 }
+            : { enableHighAccuracy: false, timeout: 20000, maximumAge: 10000 }
+        )
+        watchIdRef.current = id
+        setWatchId(id)
+      } catch (e) {
+        console.warn('Ошибка запуска watchPosition:', e)
+      }
+    }
+
+    startWatch(true)
   }, [])
 
   // Сброс и отмена активной поездки
@@ -6619,7 +6687,11 @@ function App() {
                       {(tracking || rideDistanceKm > 0) ? 'ПРОЕХАНО' : routeDistance > 0 ? 'МАРШРУТ' : 'ДИСТАНЦИЯ'}
                     </span>
                     <span className="meta-item-val">
-                      {rideDistanceKm > 0 ? `${rideDistanceKm.toFixed(2)} км` : routeDistance > 0 ? `${routeDistance} км` : '0.0 км'}
+                      {(tracking || rideDistanceKm > 0)
+                        ? `${rideDistanceKm.toFixed(2)} км`
+                        : routeDistance > 0
+                          ? `${routeDistance} км`
+                          : '0.00 км'}
                     </span>
                   </div>
                   <div className="cockpit-meta-item">
