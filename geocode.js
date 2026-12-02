@@ -86,7 +86,7 @@ function normalizeHouseStr(raw) {
 function splitHouseParts(normHouse) {
   const clean = normalizeHouseStr(normHouse)
   if (!clean) return { full: '', base: '', sub: '' }
-  const m = clean.match(/^(\d+)(?:[\/\s-]*([а-яa-z0-9]+))?/iu)
+  const m = clean.match(/^(\d+)(?:[/\s-]*([а-яёa-z0-9]+))?/iu)
   if (!m) return { full: clean, base: clean, sub: '' }
   return {
     full: clean.replace(/\s+/g, '/'),
@@ -136,11 +136,12 @@ export function parseBishkekAddressQuery(rawQuery) {
     )
 
   if (!isPureNamedDistrictOrStreet) {
+    // Не используем ASCII \b — с кириллическими буквами дома (17а, 21б) работает только явная граница строки/символа
     const m = normalizedHousePrefix.match(
-      /^(.*?)[,\s]+(\d{1,4}(?:\s*\/\s*\d{1,3}[а-яa-z]?|\s+[а-яa-z]\b|[а-яa-z]{1,2}\b)?(?:\s*(?:блок|корп\.?|к|стр\.?)\s*[а-яa-z0-9]+)?)$/iu
+      /^(.*?)[,\s]+(\d{1,4}(?:\s*\/\s*\d{1,3}[а-яёa-z]?|\s+[а-яёa-z](?![а-яёa-z0-9])|[а-яёa-z]{1,2}(?![а-яёa-z0-9]))?(?:\s*(?:блок|корп\.?|к|стр\.?)\s*[а-яёa-z0-9]+)?)$/iu
     )
     if (m && m[1].trim().length >= 2) {
-      streetRaw = m[1].trim()
+      streetRaw = m[1].replace(/[,\s]+$/g, '').trim()
       house = m[2].replace(/\s*\/\s*/g, '/').trim()
     }
   }
@@ -148,6 +149,22 @@ export function parseBishkekAddressQuery(rawQuery) {
   const normalizedStreet = normalizeMicrodistrictName(streetRaw)
   const coreStreet = cleanStreetPrefix(normalizedStreet)
   const streetVariants = [normalizedStreet]
+  if (coreStreet && coreStreet.toLowerCase() !== normalizedStreet.toLowerCase()) {
+    streetVariants.push(coreStreet)
+  }
+
+  // Номерные улицы Бишкека ("8 Линия улица" <-> "8-я линия", "1 Линия" <-> "1-я линия")
+  const ordMatch = coreStreet.match(/^(\d{1,2})(?:-?[йя])?\s+(линия|марта|апреля|мая)$/iu)
+  if (ordMatch) {
+    const num = ordMatch[1]
+    const noun = ordMatch[2].toLowerCase()
+    const forms = noun === 'линия' ? [`${num}-я линия`, `${num} линия`] : [`${num} ${noun}`]
+    for (const f of forms) {
+      if (!streetVariants.some(v => v.toLowerCase() === f.toLowerCase())) {
+        streetVariants.push(f)
+      }
+    }
+  }
 
   for (const alias of BISHKEK_STREET_ALIASES) {
     if (alias.match.test(normalizedStreet) || alias.match.test(coreStreet)) {
@@ -162,7 +179,8 @@ export function parseBishkekAddressQuery(rawQuery) {
   const tokens = cleanStreetPrefix(streetVariants.join(' '))
     .toLowerCase()
     .split(/\s+/)
-    .filter(t => t.length >= 2)
+    .map(t => t.replace(/-?(?:я|й|е|го)$/iu, ''))
+    .filter(t => t.length >= 2 || /^\d+$/.test(t))
 
   return {
     raw: cleaned,
@@ -170,7 +188,7 @@ export function parseBishkekAddressQuery(rawQuery) {
     coreStreet,
     house,
     houseParts: splitHouseParts(house),
-    streetVariants: streetVariants.slice(0, 3),
+    streetVariants: streetVariants.slice(0, 4),
     streetTokens: [...new Set(tokens)]
   }
 }
@@ -378,56 +396,6 @@ async function queryPhoton(qStr, timeoutMs = 3500) {
   return data.features.map(formatPhotonResult).filter(Boolean)
 }
 
-async function queryOverpassByHouse(parsed, timeoutMs = 3200) {
-  if (!parsed.house || parsed.streetTokens.length === 0) return []
-  const primaryToken = parsed.streetTokens.find(t => !['микрорайон', 'улица', 'проспект', 'бульвар'].includes(t))
-  if (!primaryToken || primaryToken.length < 3) return []
-
-  const esc = s => s.replace(/[.*+?^${}()|[\]\\"]/g, '\\$&')
-  const hParts = parsed.houseParts
-  const houseRegex = hParts.sub
-    ? `^${esc(hParts.base)}[\\\\/\\\\s-]*${esc(hParts.sub)}$`
-    : `^${esc(hParts.base)}$`
-  const streetRegex = esc(primaryToken)
-
-  const ql = `[out:json][timeout:3];(nwr["addr:housenumber"~"${houseRegex}",i]["addr:street"~"${streetRegex}",i](42.78,74.49,42.93,74.69);nwr["addr:housenumber"~"${houseRegex}",i]["addr:place"~"${streetRegex}",i](42.78,74.49,42.93,74.69););out center 8;`
-
-  const data = await fetchJsonAbort(
-    `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(ql)}`,
-    { Accept: 'application/json' },
-    timeoutMs
-  )
-  if (!data || !Array.isArray(data.elements)) return []
-
-  return data.elements
-    .map((el, i) => {
-      const tags = el.tags || {}
-      const lat = Number(el.lat ?? el.center?.lat)
-      const lon = Number(el.lon ?? el.center?.lon)
-      if (!isInsideBishkek(lat, lon)) return null
-      const road = tags['addr:street'] || tags['addr:place'] || parsed.street
-      const house = tags['addr:housenumber'] || parsed.house
-      const name = tags.name || ''
-      const title = name ? `${road}, ${house} · ${name}` : `${road}, ${house}`
-      return {
-        id: `ovp_${el.id || i}`,
-        title,
-        subtitle: buildSubtitle({ isBuilding: true, house, road: title, district: '', city: 'Бишкек' }),
-        coords: [lat, lon],
-        _meta: {
-          road,
-          house,
-          city: tags['addr:city'] || 'Бишкек',
-          district: '',
-          osmType: tags.building || 'building',
-          isBuilding: true,
-          displayName: `${title} Бишкек`
-        }
-      }
-    })
-    .filter(Boolean)
-}
-
 function approxKm(c1, c2) {
   const dLat = (c1[0] - c2[0]) * 111.32
   const dLon = (c1[1] - c2[1]) * 81.6
@@ -471,18 +439,42 @@ function scoreAddressCandidate(cand, parsed, nearCoord = null) {
     score += 40
   }
 
-  // 3. Совпадение улицы / микрорайона
-  const candRoadLower = `${meta.road || ''} ${cand.title}`.toLowerCase()
+  // 3. Совпадение улицы / микрорайона (проверяем только название улицы без номера дома, чтобы дом 8 не путался с "8 Линия")
+  const rawRoadOnly = meta.road || String(cand.title || '').replace(/[,·].*$/, '')
+  const candRoadClean = cleanStreetPrefix(rawRoadOnly)
+    .toLowerCase()
+    .replace(/(^|\s)(\d+)-(?:я|й|е|го)(?=\s|$)/giu, '$1$2')
+  const candRoadTokens = candRoadClean.split(/\s+/).filter(Boolean)
   let tokenHits = 0
+  let numericStreetMiss = false
   for (const tok of parsed.streetTokens) {
-    if (candRoadLower.includes(tok)) tokenHits += 1
+    if (/^\d+$/.test(tok)) {
+      if (candRoadTokens.includes(tok)) {
+        score += 240
+        tokenHits += 1
+      } else {
+        numericStreetMiss = true
+      }
+    } else if (candRoadClean.includes(tok)) {
+      tokenHits += 1
+    } else if (tok.length >= 6 && candRoadClean.includes(tok.slice(0, -2))) {
+      // Например, "киевская" -> основа "киев" ("улица Киев", "Киев көчөсү")
+      tokenHits += 0.8
+    }
+  }
+  if (parsed.streetTokens.length > 0 && tokenHits === 0) {
+    score -= 950
   }
   score += tokenHits * 160
-  if (parsed.coreStreet && candRoadLower.includes(parsed.coreStreet.toLowerCase())) {
+  if (numericStreetMiss) score -= 240
+  if (parsed.coreStreet && candRoadClean.includes(parsed.coreStreet.toLowerCase())) {
     score += 140
   }
 
-  // 4. Тип объекта (реальное здание приоритетнее остановки/дороги)
+  // 4. Тип объекта и штраф за совершенно другой номер дома
+  if (parsed.house && candHouse.full && candHouse.base !== parsed.houseParts.base) {
+    score -= 220
+  }
   if (meta.isBuilding) score += 70
   if (meta.osmType === 'bus_stop' || meta.osmType === 'construction') score -= 120
 
@@ -513,14 +505,20 @@ export async function searchBishkekAddressesServer(query, nearCoord = null) {
   tasks.push(queryNominatimFree(primaryStreetQuery.toLowerCase().includes('бишкек') ? primaryStreetQuery : `${primaryStreetQuery}, Бишкек`))
   tasks.push(queryPhoton(`${primaryStreetQuery}, Бишкек`))
 
-  // 2. Если есть номер дома — добавляем структурированный запрос Nominatim и альтернативные названия улиц (Советская -> Байтик Баатыра и т.д.)
-  if (parsed.house) {
-    tasks.push(queryNominatimStructured(parsed.streetVariants[0], parsed.house))
+  // 2. Альтернативные варианты названий улиц и поиск по базовому номеру (17а -> 17)
+  if (parsed.house && parsed.houseParts.sub && parsed.houseParts.base) {
+    const baseStreetCandidates = [...new Set([parsed.coreStreet || parsed.street, ...parsed.streetVariants])]
+    for (const sVar of baseStreetCandidates.slice(0, 3)) {
+      tasks.push(queryPhoton(`${sVar} ${parsed.houseParts.base}, Бишкек`))
+    }
   }
   for (let i = 1; i < parsed.streetVariants.length; i++) {
     const variantQuery = parsed.house ? `${parsed.streetVariants[i]} ${parsed.house}` : parsed.streetVariants[i]
-    tasks.push(queryNominatimFree(`${variantQuery}, Бишкек`))
     tasks.push(queryPhoton(`${variantQuery}, Бишкек`))
+    // В Nominatim отправляем только официальный alias ("Байтик Баатыра", "8-я линия" и т.п.), без дубликатов
+    if (parsed.streetVariants[i].toLowerCase() !== parsed.coreStreet.toLowerCase()) {
+      tasks.push(queryNominatimFree(`${variantQuery}, Бишкек`))
+    }
   }
 
   const settled = await Promise.allSettled(tasks)
@@ -531,26 +529,31 @@ export async function searchBishkekAddressesServer(query, nearCoord = null) {
     }
   }
 
-  // 3. Fallback в Overpass API по тегам addr:housenumber + addr:street, если точный дом не найден
+  // 3. Точный структурированный дозапрос в Nominatim, только если основной поиск не нашёл точный дом на нужной улице
   if (parsed.house) {
-    const hasExactHouse = rawCandidates.some(c => {
+    const hasExactStreetAndHouse = rawCandidates.some(c => {
       const ch = splitHouseParts(c._meta?.house)
-      return ch.base && ch.base === parsed.houseParts.base
+      const roadText = cleanStreetPrefix(c._meta?.road || c.title).toLowerCase()
+      const streetOk = parsed.streetTokens.some(t => roadText.includes(t))
+      return streetOk && ch.base === parsed.houseParts.base
     })
-    if (!hasExactHouse) {
-      const ovp = await queryOverpassByHouse(parsed).catch(() => [])
-      rawCandidates.push(...ovp)
+    if (!hasExactStreetAndHouse) {
+      const structRes = await queryNominatimStructured(parsed.streetVariants[parsed.streetVariants.length - 1], parsed.house)
+      rawCandidates.push(...structRes)
     }
   }
 
   // Сортируем по точности совпадения дома, улицы и принадлежности Бишкеку
-  const scored = rawCandidates
+  const scoredAll = rawCandidates
     .map(cand => ({ cand, score: scoreAddressCandidate(cand, parsed, nearCoord) }))
     .sort((a, b) => b.score - a.score)
 
+  const hasStrongMatch = scoredAll.some(x => x.score >= 200)
+  const filteredScored = hasStrongMatch ? scoredAll.filter(x => x.score >= 0) : scoredAll
+
   // Дедупликация близких точек (~40 м) с одинаковым домом
   const deduped = []
-  for (const { cand } of scored) {
+  for (const { cand } of filteredScored) {
     const ch = splitHouseParts(cand._meta?.house).full
     const isDup = deduped.some(existing => {
       const eh = splitHouseParts(existing._meta?.house).full
