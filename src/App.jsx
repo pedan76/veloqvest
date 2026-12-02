@@ -1346,6 +1346,112 @@ function getRouteForwardBearing(routeCoordinates, currentLocation) {
   return calculateBearingDeg(originPt, targetPt)
 }
 
+const ROUTE_TILE_SUBDOMAINS = ['a', 'b', 'c']
+const ROUTE_TILE_IMAGE_CACHE = new Map()
+const MAX_CACHED_ROUTE_TILES = 500
+
+function latLonToTileXY(lat, lon, zoom) {
+  const scale = 1 << zoom
+  const clampedLat = Math.max(-85.0511, Math.min(85.0511, lat))
+  const latRad = (clampedLat * Math.PI) / 180
+  const x = Math.floor(((lon + 180) / 360) * scale)
+  const y = Math.floor(
+    ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * scale
+  )
+  return [
+    Math.max(0, Math.min(scale - 1, x)),
+    Math.max(0, Math.min(scale - 1, y))
+  ]
+}
+
+function getOsmTileUrl(z, x, y) {
+  const sub = ROUTE_TILE_SUBDOMAINS[Math.abs(x + y) % ROUTE_TILE_SUBDOMAINS.length]
+  return `https://${sub}.tile.openstreetmap.org/${z}/${x}/${y}.png`
+}
+
+function buildRouteTileQueue(coords, anchorPos = null, maxNewTiles = 120) {
+  if (!Array.isArray(coords) || coords.length < 2) return []
+
+  let anchorIdx = 0
+  if (Array.isArray(anchorPos) && anchorPos.length === 2) {
+    let minD = Infinity
+    for (let i = 0; i < coords.length; i++) {
+      const d = calculateDistance(anchorPos, coords[i])
+      if (d < minD) {
+        minD = d
+        anchorIdx = i
+      }
+    }
+  }
+
+  const cumDistKm = new Array(coords.length).fill(0)
+  for (let i = 1; i < coords.length; i++) {
+    cumDistKm[i] = cumDistKm[i - 1] + calculateDistance(coords[i - 1], coords[i])
+  }
+  const anchorKm = cumDistKm[anchorIdx]
+
+  const sampleAhead = (fromIdx, toIdx, minStepKm, limitKm) => {
+    const picked = []
+    let lastKm = -Infinity
+    for (let i = fromIdx; i <= toIdx; i++) {
+      const aheadKm = cumDistKm[i] - anchorKm
+      if (aheadKm > limitKm) break
+      if (cumDistKm[i] - lastKm >= minStepKm || i === fromIdx || i === toIdx) {
+        picked.push(coords[i])
+        lastKm = cumDistKm[i]
+      }
+    }
+    return picked
+  }
+
+  const seenKeys = new Set()
+  const queue = []
+
+  const addAroundPoint = (pt, zoom, radius) => {
+    if (!pt || queue.length >= maxNewTiles) return
+    const [cx, cy] = latLonToTileXY(pt[0], pt[1], zoom)
+    const scale = 1 << zoom
+    for (let r = 0; r <= radius; r++) {
+      for (let dx = -r; dx <= r; dx++) {
+        for (let dy = -r; dy <= r; dy++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue
+          const x = cx + dx
+          const y = cy + dy
+          if (x < 0 || x >= scale || y < 0 || y >= scale) continue
+          const key = `${zoom}/${x}/${y}`
+          if (seenKeys.has(key) || ROUTE_TILE_IMAGE_CACHE.has(key)) continue
+          seenKeys.add(key)
+          queue.push({ key, url: getOsmTileUrl(zoom, x, y) })
+          if (queue.length >= maxNewTiles) return
+        }
+      }
+    }
+  }
+
+  // 1. Ближайший участок впереди велосипедиста (крупный навигационный зум 17 и 18)
+  const immediatePts = sampleAhead(anchorIdx, coords.length - 1, 0.16, 2.5)
+  addAroundPoint(coords[anchorIdx], 18, 1)
+  immediatePts.forEach(pt => addAroundPoint(pt, 18, 0))
+  immediatePts.forEach(pt => addAroundPoint(pt, 17, 1))
+
+  // 2. Коридор впереди на 8 км с буфером под поворот карты (зум 16)
+  const corridorPts = sampleAhead(anchorIdx, coords.length - 1, 0.24, 8.0)
+  corridorPts.forEach(pt => addAroundPoint(pt, 16, 1))
+
+  // 3. Обзорный коридор вдоль всего маршрута и финиш (зумы 15 и 14)
+  const overviewStep = Math.max(0.65, cumDistKm[coords.length - 1] / 55)
+  const fullRoutePts = sampleAhead(0, coords.length - 1, overviewStep, Infinity)
+  fullRoutePts.forEach(pt => addAroundPoint(pt, 15, 0))
+  fullRoutePts.forEach((pt, idx) => {
+    if (idx % 2 === 0 || idx === fullRoutePts.length - 1) {
+      addAroundPoint(pt, 14, 1)
+    }
+  })
+  addAroundPoint(coords[coords.length - 1], 17, 1)
+
+  return queue
+}
+
 function getActiveNavigationTurn(routeCoordinates, routeSteps, currentLocation) {
   if (!Array.isArray(routeSteps) || routeSteps.length === 0) return null
 
@@ -2828,8 +2934,10 @@ function App() {
       }
     }
 
-    // 2. Fallback: расчет по локальным поездкам
-    const validRides = (savedRoutes || []).filter(r => (Number(r.distance) || 0) >= 0.1)
+    // 2. Fallback: расчет исключительно по реальным записанным поездкам (без запланированных маршрутов)
+    const validRides = (savedRoutes || []).filter(
+      r => String(r.id).startsWith('ride_') && (Number(r.distance) || 0) >= 0.03
+    )
     const totalKm = validRides.reduce((sum, r) => sum + (Number(r.distance) || 0), 0)
     const ridesCount = validRides.length
     const totalMinutes = validRides.reduce((sum, r) => sum + (Number(r.time) || 0), 0)
@@ -3390,11 +3498,93 @@ function App() {
   const [stopConfirming, setStopConfirming] = useState(false)
   const [rideSavedModal, setRideSavedModal] = useState(null)
   const [restoredRideToast, setRestoredRideToast] = useState(false)
+  const [routeTilesStatus, setRouteTilesStatus] = useState({ total: 0, loaded: 0, ready: false })
   const stopTimeoutRef = useRef(null)
   const prevTimeRef = useRef(null)
   const prevPosRef = useRef(null)
   const watchIdRef = useRef(null)
   const restoredSessionRef = useRef(false)
+  const lastTilePreloadPosRef = useRef(null)
+  const lastTilePreloadRouteKeyRef = useRef('')
+
+  // Предзагрузка OSM-тайлов вдоль построенного маршрута (чтобы карта не тормозила при езде и повороте)
+  useEffect(() => {
+    if (!Array.isArray(routeCoordinates) || routeCoordinates.length < 2) {
+      lastTilePreloadPosRef.current = null
+      lastTilePreloadRouteKeyRef.current = ''
+      setRouteTilesStatus({ total: 0, loaded: 0, ready: false })
+      return
+    }
+
+    const firstPt = routeCoordinates[0]
+    const lastPt = routeCoordinates[routeCoordinates.length - 1]
+    const routeKey = `${routeCoordinates.length}:${firstPt?.[0]},${firstPt?.[1]}:${lastPt?.[0]},${lastPt?.[1]}`
+    const routeChanged = routeKey !== lastTilePreloadRouteKeyRef.current
+
+    const anchorPos = currentLocation || firstPt
+    if (!routeChanged && lastTilePreloadPosRef.current && anchorPos) {
+      const movedKm = calculateDistance(lastTilePreloadPosRef.current, anchorPos)
+      if (movedKm < 0.22) return
+    }
+    lastTilePreloadRouteKeyRef.current = routeKey
+    lastTilePreloadPosRef.current = anchorPos
+
+    const queue = buildRouteTileQueue(routeCoordinates, anchorPos, tracking ? 90 : 120)
+    if (queue.length === 0) {
+      setRouteTilesStatus(prev => ({
+        total: Math.max(prev.total, 1),
+        loaded: Math.max(prev.total, 1),
+        ready: true
+      }))
+      return
+    }
+
+    let cancelled = false
+    let nextIdx = 0
+    let doneCount = 0
+    const waveTotal = queue.length
+    setRouteTilesStatus({ total: waveTotal, loaded: 0, ready: false })
+
+    const workers = Array.from({ length: Math.min(4, waveTotal) }, async () => {
+      while (!cancelled) {
+        const idx = nextIdx++
+        if (idx >= waveTotal) break
+        const item = queue[idx]
+        await new Promise(resolve => {
+          const img = new Image()
+          img.referrerPolicy = 'strict-origin-when-cross-origin'
+          img.decoding = 'async'
+          const finish = ok => {
+            if (ok) {
+              if (ROUTE_TILE_IMAGE_CACHE.size >= MAX_CACHED_ROUTE_TILES) {
+                const oldestKey = ROUTE_TILE_IMAGE_CACHE.keys().next().value
+                if (oldestKey) ROUTE_TILE_IMAGE_CACHE.delete(oldestKey)
+              }
+              ROUTE_TILE_IMAGE_CACHE.set(item.key, img)
+            }
+            doneCount += 1
+            if (!cancelled) {
+              setRouteTilesStatus({
+                total: waveTotal,
+                loaded: doneCount,
+                ready: doneCount >= waveTotal
+              })
+            }
+            resolve()
+          }
+          img.onload = () => finish(true)
+          img.onerror = () => finish(false)
+          img.src = item.url
+        })
+      }
+    })
+
+    Promise.all(workers).catch(() => {})
+
+    return () => {
+      cancelled = true
+    }
+  }, [routeCoordinates, currentLocation, tracking, isCockpitOpen])
 
   // Таймер времени текущей поездки
   useEffect(() => {
@@ -4570,17 +4760,16 @@ function App() {
     } catch { }
 
     const trackPoints = recordedTrack
+    // В статистику и историю идёт ТОЛЬКО реально пройденное по GPS расстояние
     const totalDist = rideDistanceKm > 0
       ? parseFloat(rideDistanceKm.toFixed(2))
-      : trackPoints.length > 1
-        ? parseFloat(calculateDistance(trackPoints[0], trackPoints[trackPoints.length - 1]).toFixed(2))
-        : 0
+      : 0
 
     const totalMinutes = Math.max(1, Math.round(rideSeconds / 60))
     const nowTimeStr = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
     const nowDateStr = new Date().toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })
 
-    if (trackPoints.length >= 2 || totalDist > 0) {
+    if (totalDist >= 0.03 && trackPoints.length >= 2) {
       const startP = trackPoints[0] || currentLocation || BISHKEK
       const finishP = trackPoints[trackPoints.length - 1] || currentLocation || BISHKEK
 
@@ -4639,6 +4828,16 @@ function App() {
         seconds: rideSeconds,
         maxSpeed: maxSpeed
       })
+    } else {
+      // Если движения не было (< 30 м), не засоряем статистику и сбрасываем счётчик поездки
+      setRideSeconds(0)
+      setRideDistanceKm(0)
+      setMaxSpeed(0)
+      setPrevPos(null)
+      setPrevTime(null)
+      prevPosRef.current = null
+      prevTimeRef.current = null
+      setRecordedTrack([])
     }
   }
 
@@ -4970,6 +5169,14 @@ function App() {
                         )}
                       </div>
 
+                      {routeCoordinates.length > 1 && routeTilesStatus.total > 0 && (
+                        <p style={{ fontSize: '12px', fontWeight: 600, color: routeTilesStatus.ready ? '#059669' : '#0284c7', margin: '0 0 8px 0' }}>
+                          {routeTilesStatus.ready
+                            ? '🗺️ Карта по маршруту прогружена'
+                            : `🗺️ Прогрузка карты вдоль маршрута: ${Math.min(100, Math.round((routeTilesStatus.loaded / routeTilesStatus.total) * 100))}%`}
+                        </p>
+                      )}
+
                       {routeError && (
                         <p className="route-error-text">{routeError}</p>
                       )}
@@ -4979,9 +5186,6 @@ function App() {
                         className="green-button cockpit-launch-btn"
                         style={{ background: 'linear-gradient(135deg, #06b6d4 0%, #0284c7 100%)', color: '#ffffff', fontWeight: 800, padding: '12px 16px', fontSize: '14.5px' }}
                         onClick={() => {
-                          if (!isRouteSaved && startPoint && finishPoint) {
-                            saveRoute()
-                          }
                           setIsCockpitOpen(true)
                           if (!tracking) startTracking()
                         }}
@@ -5086,6 +5290,10 @@ function App() {
                         <TileLayer
                           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                           maxZoom={19}
+                          keepBuffer={8}
+                          updateWhenIdle={false}
+                          updateWhenZooming={false}
+                          updateInterval={120}
                         />
 
                         <MapController mapRef={mainMapRef} expanded={isMapExpanded} />
@@ -5400,9 +5608,6 @@ function App() {
                             type="button"
                             className="expanded-route-go-btn"
                             onClick={() => {
-                              if (!isRouteSaved && startPoint && finishPoint) {
-                                saveRoute()
-                              }
                               setIsMapExpanded(false)
                               setIsCockpitOpen(true)
                               if (!tracking) startTracking()
@@ -5736,9 +5941,15 @@ function App() {
                     <span className="speedo-stat-val">{formatRideTime(rideSeconds)}</span>
                   </div>
                   <div className="speedo-stat-box">
-                    <span className="speedo-stat-label">ДИСТАНЦИЯ</span>
+                    <span className="speedo-stat-label">
+                      {(tracking || rideDistanceKm > 0) ? 'ПРОЕХАНО' : routeDistance > 0 ? 'МАРШРУТ' : 'ДИСТАНЦИЯ'}
+                    </span>
                     <span className="speedo-stat-val">
-                      {rideDistanceKm > 0 ? `${rideDistanceKm.toFixed(2)} км` : routeDistance > 0 ? `${routeDistance} км` : '0.0 км'}
+                      {(tracking || rideDistanceKm > 0)
+                        ? `${rideDistanceKm.toFixed(2)} км`
+                        : routeDistance > 0
+                          ? `${routeDistance} км`
+                          : '0.00 км'}
                     </span>
                   </div>
                   <div className="speedo-stat-box">
@@ -6490,6 +6701,10 @@ function App() {
                   <TileLayer
                     url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
                     maxZoom={19}
+                    keepBuffer={8}
+                    updateWhenIdle={false}
+                    updateWhenZooming={false}
+                    updateInterval={120}
                   />
                   <MapRotationController stageSize={stageSize} />
                   <MapCenter position={currentLocation} trigger={centerTrigger} followActive={tracking} hasRoute={routeCoordinates.length > 1} />
