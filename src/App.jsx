@@ -1345,15 +1345,33 @@ function getRouteForwardBearing(routeCoordinates, currentLocation) {
   return calculateBearingDeg(originPt, targetPt)
 }
 
+function fitMapToRouteBounds(map, coordinates, fitPad = 50, animate = true) {
+  if (!map || !Array.isArray(coordinates) || coordinates.length < 2) return
+  try {
+    map.invalidateSize({ animate: false, pan: false })
+    const mapSize = map.getSize()
+    const minDim = Math.min(mapSize.x || 320, mapSize.y || 320)
+    const safePad = Math.max(24, Math.min(fitPad, Math.floor(minDim * 0.25)))
+    const bounds = L.latLngBounds(coordinates)
+    if (!bounds.isValid()) return
+    const rawZoom = map.getBoundsZoom(bounds, false, L.point(safePad * 2, safePad * 2))
+    const safeZoom = Number.isFinite(rawZoom) ? Math.max(11, Math.min(16, rawZoom)) : 14
+    map.setView(bounds.getCenter(), safeZoom, { animate })
+  } catch { }
+}
+
 function MapRotationController({ stageSize }) {
   const map = useMap()
 
   useEffect(() => {
+    try {
+      map.invalidateSize({ animate: false, pan: false })
+    } catch { }
     const timer = setTimeout(() => {
       try {
-        map.invalidateSize({ animate: false })
+        map.invalidateSize({ animate: false, pan: false })
       } catch { }
-    }, 30)
+    }, 60)
     return () => clearTimeout(timer)
   }, [stageSize, map])
 
@@ -1498,6 +1516,11 @@ function MapCenter({ position, trigger, followActive = false, hasRoute = false }
 function MapRouteFit({ coordinates, suppressUntilRef, fitPad = 50 }) {
   const map = useMap()
   const prevKeyRef = useRef('')
+  const fitPadRef = useRef(fitPad)
+
+  useEffect(() => {
+    fitPadRef.current = fitPad
+  }, [fitPad])
 
   useEffect(() => {
     if (coordinates && coordinates.length > 1) {
@@ -1509,16 +1532,11 @@ function MapRouteFit({ coordinates, suppressUntilRef, fitPad = 50 }) {
       if (suppressUntilRef?.current && Date.now() < suppressUntilRef.current) {
         return
       }
-      try {
-        const bounds = L.latLngBounds(coordinates)
-        map.fitBounds(bounds, { padding: [fitPad, fitPad], maxZoom: 16 })
-      } catch (e) {
-        // ignore
-      }
+      fitMapToRouteBounds(map, coordinates, fitPadRef.current, true)
     } else {
       prevKeyRef.current = ''
     }
-  }, [coordinates, map, suppressUntilRef, fitPad])
+  }, [coordinates, map, suppressUntilRef])
 
   return null
 }
@@ -2961,6 +2979,33 @@ function App() {
     })
   }, [currentUser, savedRoutes.length])
 
+  // Запрос к надёжному велосипедному маршрутизатору OSM с резервом
+  async function fetchBikeOsrmRoute(coordsStr, withSteps = false) {
+    const query = `overview=full&geometries=geojson${withSteps ? '&steps=true' : ''}`
+    const endpoints = [
+      `https://routing.openstreetmap.de/routed-bike/route/v1/driving/${coordsStr}?${query}`,
+      `https://router.project-osrm.org/route/v1/bicycle/${coordsStr}?${query}`
+    ]
+    for (const url of endpoints) {
+      try {
+        const res = await fetch(url, { signal: AbortSignal.timeout(7000) })
+        if (!res.ok) continue
+        const data = await res.json()
+        if (data.routes && data.routes[0]?.geometry?.coordinates?.length > 1) {
+          const route = data.routes[0]
+          return {
+            coords: route.geometry.coordinates.map(([lon, lat]) => [lat, lon]),
+            steps: route.legs ? route.legs.flatMap(l => l.steps || []) : [],
+            summary: route.legs ? route.legs.map(l => l.summary).filter(Boolean).join(', ') : ''
+          }
+        }
+      } catch {
+        // пробуем резервный сервер
+      }
+    }
+    return null
+  }
+
   // Вспомогательная функция расчета одного участка маршрута (по велодорожкам или тротуарам)
   async function calculateLeg(pFrom, pTo) {
     const bikeResult = findBikeLaneWaypoints(pFrom, pTo)
@@ -2969,40 +3014,20 @@ function App() {
       const entryPoint = bikeResult.bikePoints[0].coord
       const exitPoint = bikeResult.bikePoints[bikeResult.bikePoints.length - 1].coord
 
-      // 1. Подъезд от старта к началу велодорожки (по тротуару)
+      // 1. Подъезд от старта к началу велодорожки (по тротуару/велопути)
       let approachCoords = [pFrom]
       const distToEntry = calculateDistance(pFrom, entryPoint)
       if (distToEntry > 0.04) {
-        try {
-          const appUrl = `https://router.project-osrm.org/route/v1/bicycle/${pFrom[1]},${pFrom[0]};${entryPoint[1]},${entryPoint[0]}?overview=full&geometries=geojson`
-          const res = await fetch(appUrl)
-          if (res.ok) {
-            const data = await res.json()
-            if (data.routes && data.routes[0]) {
-              approachCoords = data.routes[0].geometry.coordinates.map(([lon, lat]) => [lat, lon])
-            }
-          }
-        } catch (e) {
-          approachCoords = [pFrom, entryPoint]
-        }
+        const appRoute = await fetchBikeOsrmRoute(`${pFrom[1]},${pFrom[0]};${entryPoint[1]},${entryPoint[0]}`, false)
+        approachCoords = appRoute ? appRoute.coords : [pFrom, entryPoint]
       }
 
-      // 2. Съезд от конца велодорожки к финишу (по тротуару)
+      // 2. Съезд от конца велодорожки к финишу (по тротуару/велопути)
       let exitCoords = [pTo]
       const distFromExit = calculateDistance(exitPoint, pTo)
       if (distFromExit > 0.04) {
-        try {
-          const exitUrl = `https://router.project-osrm.org/route/v1/bicycle/${exitPoint[1]},${exitPoint[0]};${pTo[1]},${pTo[0]}?overview=full&geometries=geojson`
-          const res = await fetch(exitUrl)
-          if (res.ok) {
-            const data = await res.json()
-            if (data.routes && data.routes[0]) {
-              exitCoords = data.routes[0].geometry.coordinates.map(([lon, lat]) => [lat, lon])
-            }
-          }
-        } catch (e) {
-          exitCoords = [exitPoint, pTo]
-        }
+        const exitRoute = await fetchBikeOsrmRoute(`${exitPoint[1]},${exitPoint[0]};${pTo[1]},${pTo[0]}`, false)
+        exitCoords = exitRoute ? exitRoute.coords : [exitPoint, pTo]
       }
 
       // 3. Точные координаты велодорожек (убираем петли/перехлёсты подъезда и съезда)
@@ -3078,24 +3103,16 @@ function App() {
         summary: activeUsedLanes.join(' → ')
       }
     } else {
-      // Маршрут по тротуарам через OSRM
-      const url = `https://router.project-osrm.org/route/v1/bicycle/${pFrom[1]},${pFrom[0]};${pTo[1]},${pTo[0]}?overview=full&geometries=geojson&steps=true`
-      const res = await fetch(url)
-      if (!res.ok) throw new Error('Ошибка OSRM')
-      const data = await res.json()
-      if (!data.routes || data.routes.length === 0) throw new Error('Маршрут не найден')
-
-      const route = data.routes[0]
-      const coords = route.geometry.coordinates.map(([lon, lat]) => [lat, lon])
-      const steps = route.legs ? route.legs.flatMap(l => l.steps || []) : []
-      const summary = route.legs ? route.legs.map(l => l.summary).filter(Boolean).join(', ') : ''
+      // Маршрут по тротуарам и велопутям без крюка на велодорожки
+      const directRoute = await fetchBikeOsrmRoute(`${pFrom[1]},${pFrom[0]};${pTo[1]},${pTo[0]}`, true)
+      if (!directRoute) throw new Error('Маршрут не найден')
 
       return {
-        coords,
-        steps,
+        coords: directRoute.coords,
+        steps: directRoute.steps,
         usedLanes: [],
         bikeLaneDist: 0,
-        summary
+        summary: directRoute.summary
       }
     }
   }
@@ -3350,15 +3367,12 @@ function App() {
 
   function fitWholeRouteOnMap() {
     if (!mainMapRef.current || routeCoordinates.length < 2) return
-    try {
-      const mapEl = mainMapRef.current.getContainer()
-      const viewportEl = mapEl?.parentElement?.parentElement
-      const pad = viewportEl && mapEl && mapEl.clientWidth > viewportEl.clientWidth
-        ? Math.max(50, Math.round((mapEl.clientWidth - Math.min(viewportEl.clientWidth, viewportEl.clientHeight)) / 2) + 32)
-        : 50
-      const bounds = L.latLngBounds(routeCoordinates)
-      mainMapRef.current.fitBounds(bounds, { padding: [pad, pad], maxZoom: 16 })
-    } catch { }
+    const mapEl = mainMapRef.current.getContainer()
+    const viewportEl = mapEl?.parentElement?.parentElement
+    const pad = viewportEl && mapEl && mapEl.clientWidth > viewportEl.clientWidth
+      ? Math.max(50, Math.round((mapEl.clientWidth - Math.min(viewportEl.clientWidth, viewportEl.clientHeight)) * 0.45) + 28)
+      : 50
+    fitMapToRouteBounds(mainMapRef.current, routeCoordinates, pad, true)
   }
 
   function selectDestination(coords) {
@@ -4864,6 +4878,7 @@ function App() {
                       <MapContainer
                         center={BISHKEK}
                         zoom={13}
+                        minZoom={10}
                         maxZoom={19}
                         scrollWheelZoom={true}
                         zoomControl={false}
@@ -6266,6 +6281,7 @@ function App() {
                 <MapContainer
                   center={currentLocation || (routeCoordinates.length > 0 ? routeCoordinates[0] : BISHKEK)}
                   zoom={16}
+                  minZoom={10}
                   maxZoom={19}
                   scrollWheelZoom={true}
                   zoomControl={false}
