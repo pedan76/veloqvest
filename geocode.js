@@ -1,4 +1,5 @@
 // Геокодинг адресов строго по городу Бишкек (через сервер с кэшированием и User-Agent)
+import { fetchBestBikeRoute } from './src/routeProviders.js'
 
 export const BISHKEK_BOUNDS = {
   minLat: 42.74,
@@ -207,35 +208,6 @@ function parseCoordPair(raw) {
   return parts
 }
 
-async function fetchRouteWithTimeout(url, timeoutMs = 7000) {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-  try {
-    const res = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        'User-Agent': 'VeloQuest-Bishkek/1.0',
-        Accept: 'application/json'
-      }
-    })
-    if (!res.ok) return null
-    const data = await res.json()
-    if (data.routes && data.routes[0]?.geometry?.coordinates?.length > 1) {
-      const route = data.routes[0]
-      return {
-        coords: route.geometry.coordinates.map(([lon, lat]) => [lat, lon]),
-        steps: route.legs ? route.legs.flatMap(l => l.steps || []) : [],
-        summary: route.legs ? route.legs.map(l => l.summary).filter(Boolean).join(', ') : ''
-      }
-    }
-    return null
-  } catch {
-    return null
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
 export async function searchBikeRouteServer(fromCoord, toCoord, withSteps = false) {
   const key = `${fromCoord[0].toFixed(5)},${fromCoord[1].toFixed(5)}|${toCoord[0].toFixed(5)},${toCoord[1].toFixed(5)}|${withSteps ? 1 : 0}`
   const cached = routeCache.get(key)
@@ -243,19 +215,7 @@ export async function searchBikeRouteServer(fromCoord, toCoord, withSteps = fals
     return cached.route
   }
 
-  const coordsStr = `${fromCoord[1]},${fromCoord[0]};${toCoord[1]},${toCoord[0]}`
-  const query = `overview=full&geometries=geojson${withSteps ? '&steps=true' : ''}`
-  const endpoints = [
-    `https://routing.openstreetmap.de/routed-bike/route/v1/driving/${coordsStr}?${query}`,
-    `https://routing.openstreetmap.de/routed-foot/route/v1/driving/${coordsStr}?${query}`,
-    `https://router.project-osrm.org/route/v1/bicycle/${coordsStr}?${query}`
-  ]
-
-  let found = null
-  for (const endpoint of endpoints) {
-    found = await fetchRouteWithTimeout(endpoint, 4500)
-    if (found) break
-  }
+  const found = await fetchBestBikeRoute(fromCoord, toCoord, withSteps, 6000)
 
   if (found) {
     if (routeCache.size >= 200) {

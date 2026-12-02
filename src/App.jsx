@@ -127,6 +127,7 @@ import {
   apiDeleteRoute,
   checkDbStatus
 } from './api'
+import { fetchBestBikeRoute } from './routeProviders'
 
 const BISHKEK = [42.8746, 74.5698]
 
@@ -3114,10 +3115,10 @@ function App() {
     }
   }
 
-  // Запрос к серверному прокси /api/route и резервным велосипедным маршрутизаторам OSM
+  // Запрос к серверному прокси /api/route и параллельному мульти-роутеру OSM (Valhalla + FOSSGIS + BRouter + OSRM)
   async function fetchBikeOsrmRoute(pFrom, pTo, withSteps = false) {
     const proxyUrl = `/api/route?from=${pFrom[0]},${pFrom[1]}&to=${pTo[0]},${pTo[1]}&steps=${withSteps ? '1' : '0'}`
-    const proxyData = await fetchJsonWithTimeout(proxyUrl, 14000)
+    const proxyData = await fetchJsonWithTimeout(proxyUrl, 5500)
     if (proxyData && proxyData.ok && Array.isArray(proxyData.coords) && proxyData.coords.length > 1) {
       return {
         coords: proxyData.coords,
@@ -3126,25 +3127,7 @@ function App() {
       }
     }
 
-    const coordsStr = `${pFrom[1]},${pFrom[0]};${pTo[1]},${pTo[0]}`
-    const query = `overview=full&geometries=geojson${withSteps ? '&steps=true' : ''}`
-    const endpoints = [
-      `https://routing.openstreetmap.de/routed-bike/route/v1/driving/${coordsStr}?${query}`,
-      `https://routing.openstreetmap.de/routed-foot/route/v1/driving/${coordsStr}?${query}`,
-      `https://router.project-osrm.org/route/v1/bicycle/${coordsStr}?${query}`
-    ]
-    for (const url of endpoints) {
-      const data = await fetchJsonWithTimeout(url, 6000)
-      if (data && data.routes && data.routes[0]?.geometry?.coordinates?.length > 1) {
-        const route = data.routes[0]
-        return {
-          coords: route.geometry.coordinates.map(([lon, lat]) => [lat, lon]),
-          steps: route.legs ? route.legs.flatMap(l => l.steps || []) : [],
-          summary: route.legs ? route.legs.map(l => l.summary).filter(Boolean).join(', ') : ''
-        }
-      }
-    }
-    return null
+    return await fetchBestBikeRoute(pFrom, pTo, withSteps, 7000)
   }
 
   // Вспомогательная функция расчета одного участка маршрута (по велодорожкам или тротуарам)
