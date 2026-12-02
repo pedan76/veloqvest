@@ -253,7 +253,7 @@ export async function searchBikeRouteServer(fromCoord, toCoord, withSteps = fals
 
   let found = null
   for (const endpoint of endpoints) {
-    found = await fetchRouteWithTimeout(endpoint, 7000)
+    found = await fetchRouteWithTimeout(endpoint, 4500)
     if (found) break
   }
 

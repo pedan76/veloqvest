@@ -2997,7 +2997,7 @@ function App() {
   // Запрос к серверному прокси /api/route и резервным велосипедным маршрутизаторам OSM
   async function fetchBikeOsrmRoute(pFrom, pTo, withSteps = false) {
     const proxyUrl = `/api/route?from=${pFrom[0]},${pFrom[1]}&to=${pTo[0]},${pTo[1]}&steps=${withSteps ? '1' : '0'}`
-    const proxyData = await fetchJsonWithTimeout(proxyUrl, 9000)
+    const proxyData = await fetchJsonWithTimeout(proxyUrl, 14000)
     if (proxyData && proxyData.ok && Array.isArray(proxyData.coords) && proxyData.coords.length > 1) {
       return {
         coords: proxyData.coords,
@@ -3014,7 +3014,7 @@ function App() {
       `https://router.project-osrm.org/route/v1/bicycle/${coordsStr}?${query}`
     ]
     for (const url of endpoints) {
-      const data = await fetchJsonWithTimeout(url, 8000)
+      const data = await fetchJsonWithTimeout(url, 6000)
       if (data && data.routes && data.routes[0]?.geometry?.coordinates?.length > 1) {
         const route = data.routes[0]
         return {
