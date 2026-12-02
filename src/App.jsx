@@ -1345,6 +1345,96 @@ function getRouteForwardBearing(routeCoordinates, currentLocation) {
   return calculateBearingDeg(originPt, targetPt)
 }
 
+function getActiveNavigationTurn(routeCoordinates, routeSteps, currentLocation) {
+  if (!Array.isArray(routeSteps) || routeSteps.length === 0) return null
+
+  if (routeSteps.length === 1) {
+    return {
+      nextStep: routeSteps[0],
+      distMeters: Math.round(routeSteps[0].distance || 0),
+      upcomingSteps: [],
+      arrived: routeSteps[0]?.maneuver?.type === 'arrive'
+    }
+  }
+
+  if (!currentLocation || !Array.isArray(routeCoordinates) || routeCoordinates.length < 2) {
+    return {
+      nextStep: routeSteps[1],
+      distMeters: Math.round(routeSteps[0].distance || 0),
+      upcomingSteps: routeSteps.slice(2, 5),
+      arrived: false
+    }
+  }
+
+  // Находим ближайшую точку велосипедиста на маршруте
+  let riderIdx = 0
+  let minRiderDistKm = Infinity
+  for (let i = 0; i < routeCoordinates.length; i++) {
+    const d = calculateDistance(currentLocation, routeCoordinates[i])
+    if (d < minRiderDistKm) {
+      minRiderDistKm = d
+      riderIdx = i
+    }
+  }
+
+  // Сопоставляем каждый шаг с индексом на линии маршрута (строго по возрастанию)
+  let searchFrom = 0
+  const stepIndices = routeSteps.map((step, sIdx) => {
+    const loc = step?.maneuver?.location
+    if (!loc || loc.length < 2) {
+      return sIdx === routeSteps.length - 1 ? routeCoordinates.length - 1 : searchFrom
+    }
+    const coord = [loc[1], loc[0]]
+    let bestIdx = searchFrom
+    let bestD = Infinity
+    for (let i = searchFrom; i < routeCoordinates.length; i++) {
+      const d = calculateDistance(coord, routeCoordinates[i])
+      if (d < bestD) {
+        bestD = d
+        bestIdx = i
+      }
+    }
+    searchFrom = bestIdx
+    return bestIdx
+  })
+
+  // Ищем ближайший предстоящий поворот впереди по маршруту (переключаем за ~25 м)
+  let nextIdx = routeSteps.length - 1
+  for (let k = 1; k < routeSteps.length; k++) {
+    const loc = routeSteps[k]?.maneuver?.location
+    const stepCoord = loc && loc.length >= 2 ? [loc[1], loc[0]] : routeCoordinates[stepIndices[k]]
+    const directKm = stepCoord ? calculateDistance(currentLocation, stepCoord) : Infinity
+    if (stepIndices[k] > riderIdx && directKm > 0.025) {
+      nextIdx = k
+      break
+    }
+    if (k === routeSteps.length - 1) {
+      nextIdx = k
+    }
+  }
+
+  const targetRouteIdx = stepIndices[nextIdx]
+  let alongKm = 0
+  if (targetRouteIdx > riderIdx) {
+    for (let i = riderIdx; i < targetRouteIdx; i++) {
+      alongKm += calculateDistance(routeCoordinates[i], routeCoordinates[i + 1])
+    }
+    alongKm += minRiderDistKm
+  } else {
+    const loc = routeSteps[nextIdx]?.maneuver?.location
+    const stepCoord = loc && loc.length >= 2 ? [loc[1], loc[0]] : routeCoordinates[routeCoordinates.length - 1]
+    alongKm = calculateDistance(currentLocation, stepCoord)
+  }
+
+  const distMeters = Math.max(0, Math.round(alongKm * 1000))
+  return {
+    nextStep: routeSteps[nextIdx],
+    distMeters,
+    upcomingSteps: routeSteps.slice(nextIdx + 1, nextIdx + 4),
+    arrived: nextIdx === routeSteps.length - 1 && distMeters <= 25
+  }
+}
+
 function fitMapToRouteBounds(map, coordinates, fitPad = 50, animate = true) {
   if (!map || !Array.isArray(coordinates) || coordinates.length < 2) return
   try {
@@ -1470,6 +1560,7 @@ function RotatedMapViewport({ bearingDeg, className = '', children }) {
 function MapCenter({ position, trigger, followActive = false, hasRoute = false }) {
   const map = useMap()
   const prevTriggerRef = useRef(trigger)
+  const prevFollowRef = useRef(followActive)
   const didInitialCenterRef = useRef(false)
   const userDraggedRef = useRef(false)
 
@@ -1484,6 +1575,9 @@ function MapCenter({ position, trigger, followActive = false, hasRoute = false }
   }, [map])
 
   useEffect(() => {
+    const followJustStarted = followActive && !prevFollowRef.current
+    prevFollowRef.current = followActive
+
     if (!position) return
 
     const triggerChanged = trigger !== prevTriggerRef.current
@@ -1497,23 +1591,36 @@ function MapCenter({ position, trigger, followActive = false, hasRoute = false }
       return
     }
 
+    if (followJustStarted) {
+      userDraggedRef.current = false
+      didInitialCenterRef.current = true
+      map.stop()
+      map.flyTo(position, Math.max(map.getZoom(), 17), { duration: 0.65, easeLinearity: 0.35 })
+      return
+    }
+
     if (!didInitialCenterRef.current) {
       didInitialCenterRef.current = true
-      if (!hasRoute) {
-        map.setView(position, Math.max(map.getZoom(), 16), { animate: false })
+      if (!hasRoute || followActive) {
+        map.setView(position, Math.max(map.getZoom(), followActive ? 17 : 16), { animate: false })
       }
       return
     }
 
     if (followActive && !userDraggedRef.current) {
-      map.panTo(position, { animate: true, duration: 0.4 })
+      const targetZoom = map.getZoom() < 16 ? 17 : map.getZoom()
+      if (targetZoom !== map.getZoom()) {
+        map.setView(position, targetZoom, { animate: true })
+      } else {
+        map.panTo(position, { animate: true, duration: 0.4 })
+      }
     }
   }, [position, trigger, followActive, hasRoute, map])
 
   return null
 }
 
-function MapRouteFit({ coordinates, suppressUntilRef, fitPad = 50 }) {
+function MapRouteFit({ coordinates, suppressUntilRef, fitPad = 50, disabled = false }) {
   const map = useMap()
   const prevKeyRef = useRef('')
   const fitPadRef = useRef(fitPad)
@@ -1523,6 +1630,7 @@ function MapRouteFit({ coordinates, suppressUntilRef, fitPad = 50 }) {
   }, [fitPad])
 
   useEffect(() => {
+    if (disabled) return
     if (coordinates && coordinates.length > 1) {
       const first = coordinates[0]
       const last = coordinates[coordinates.length - 1]
@@ -1536,7 +1644,7 @@ function MapRouteFit({ coordinates, suppressUntilRef, fitPad = 50 }) {
     } else {
       prevKeyRef.current = ''
     }
-  }, [coordinates, map, suppressUntilRef])
+  }, [coordinates, map, suppressUntilRef, disabled])
 
   return null
 }
@@ -2002,7 +2110,7 @@ function buildBikeRouteSteps(start, finish, bikePoints) {
       instruction: `Старт: движение по тротуару к велодорожке ${entry.laneName}`,
       name: entry.laneName,
       distance: distToEntry,
-      maneuver: { type: 'depart', modifier: 'straight' },
+      maneuver: { type: 'depart', modifier: 'straight', location: [start[1], start[0]] },
       isBike: false
     })
   }
@@ -2011,12 +2119,13 @@ function buildBikeRouteSteps(start, finish, bikePoints) {
     instruction: `Выезд на велодорожку ${entry.laneName}`,
     name: entry.laneName,
     distance: 25,
-    maneuver: { type: 'turn', modifier: 'slight right' },
+    maneuver: { type: 'turn', modifier: 'slight right', location: [entry.coord[1], entry.coord[0]] },
     isBike: true
   })
 
   let curLane = entry.laneId
   let curLaneName = entry.laneName
+  let curStartCoord = entry.coord
   let curDist = 0
 
   for (let i = 0; i < bikePoints.length - 1; i++) {
@@ -2027,19 +2136,21 @@ function buildBikeRouteSteps(start, finish, bikePoints) {
           instruction: `Движение прямо по велодорожке ${curLaneName}`,
           name: curLaneName,
           distance: curDist,
-          maneuver: { type: 'continue', modifier: 'straight' },
+          maneuver: { type: 'continue', modifier: 'straight', location: [curStartCoord[1], curStartCoord[0]] },
           isBike: true
         })
       }
+      const turnCoord = bikePoints[i + 1].coord
       steps.push({
         instruction: `Поворот на велодорожку ${bikePoints[i + 1].laneName}`,
         name: bikePoints[i + 1].laneName,
         distance: d,
-        maneuver: { type: 'turn', modifier: 'right' },
+        maneuver: { type: 'turn', modifier: 'right', location: [turnCoord[1], turnCoord[0]] },
         isBike: true
       })
       curLane = bikePoints[i + 1].laneId
       curLaneName = bikePoints[i + 1].laneName
+      curStartCoord = turnCoord
       curDist = 0
     } else {
       curDist += d
@@ -2051,7 +2162,7 @@ function buildBikeRouteSteps(start, finish, bikePoints) {
       instruction: `Движение прямо по велодорожке ${curLaneName}`,
       name: curLaneName,
       distance: curDist,
-      maneuver: { type: 'continue', modifier: 'straight' },
+      maneuver: { type: 'continue', modifier: 'straight', location: [curStartCoord[1], curStartCoord[0]] },
       isBike: true
     })
   }
@@ -2062,7 +2173,7 @@ function buildBikeRouteSteps(start, finish, bikePoints) {
       instruction: 'Съезд с велодорожки на безопасный тротуар',
       name: 'тротуар',
       distance: distFromExit,
-      maneuver: { type: 'turn', modifier: 'slight right' },
+      maneuver: { type: 'turn', modifier: 'slight right', location: [exit.coord[1], exit.coord[0]] },
       isBike: false
     })
   }
@@ -2071,7 +2182,7 @@ function buildBikeRouteSteps(start, finish, bikePoints) {
     instruction: 'Прибытие в пункт назначения',
     name: 'финиш',
     distance: 0,
-    maneuver: { type: 'arrive', modifier: '' },
+    maneuver: { type: 'arrive', modifier: '', location: [finish[1], finish[0]] },
     isBike: false
   })
 
@@ -2627,13 +2738,22 @@ function App() {
   // Умная безопасная веломаршрутизация (только велодорожки и тротуары)
   const [routeCoordinates, setRouteCoordinates] = useState([])
   const [autoRotateMap, setAutoRotateMap] = useState(true)
+  const [gpsHeadingDeg, setGpsHeadingDeg] = useState(null)
+  const [tracking, setTracking] = useState(false)
+  const [routeSteps, setRouteSteps] = useState([])
   const activeRouteBearing = useMemo(() => {
     if (!autoRotateMap) return null
-    return getRouteForwardBearing(routeCoordinates, currentLocation)
-  }, [autoRotateMap, routeCoordinates, currentLocation])
+    const routeHeading = getRouteForwardBearing(routeCoordinates, currentLocation)
+    if (routeHeading !== null) return routeHeading
+    if (tracking && gpsHeadingDeg !== null) return gpsHeadingDeg
+    return null
+  }, [autoRotateMap, routeCoordinates, currentLocation, tracking, gpsHeadingDeg])
+  const activeNavTurn = useMemo(
+    () => getActiveNavigationTurn(routeCoordinates, routeSteps, currentLocation),
+    [routeCoordinates, routeSteps, currentLocation]
+  )
   const [routeDistance, setRouteDistance] = useState(0)
   const [routeDuration, setRouteDuration] = useState(0)
-  const [routeSteps, setRouteSteps] = useState([])
   const [routeSummary, setRouteSummary] = useState('')
   const [routeLoading, setRouteLoading] = useState(false)
   const [routeError, setRouteError] = useState('')
@@ -3278,7 +3398,6 @@ function App() {
   const [menuOpen, setMenuOpen] = useState(false)
   const [speed, setSpeed] = useState(0)
   const [maxSpeed, setMaxSpeed] = useState(0)
-  const [tracking, setTracking] = useState(false)
   const [watchId, setWatchId] = useState(null)
   const [prevPos, setPrevPos] = useState(null)
   const [prevTime, setPrevTime] = useState(null)
@@ -4126,6 +4245,11 @@ function App() {
             if (dist > 0.003) {
               setRideDistanceKm(d => d + dist)
             }
+            if (typeof pos.coords.heading === 'number' && !Number.isNaN(pos.coords.heading) && (pos.coords.speed || 0) >= 1.2) {
+              setGpsHeadingDeg(pos.coords.heading)
+            } else if (dist >= 0.008) {
+              setGpsHeadingDeg(calculateBearingDeg(lastPos, coords))
+            }
             if (pos.coords.speed === null || pos.coords.speed === undefined) {
               const dt = (now - lastTime) / 3600000
               const kmh = dt > 0 ? Math.round(dist / dt) : 0
@@ -4140,6 +4264,9 @@ function App() {
         },
         err => {
           console.warn('Ошибка watchPosition:', err)
+          if (err?.code === 1) {
+            setLocationError('Разреши браузеру доступ к геолокации для ведения по маршруту.')
+          }
         },
         { enableHighAccuracy: true, timeout: 15000, maximumAge: 1500 }
       )
@@ -4160,6 +4287,7 @@ function App() {
     }
     setWatchId(null)
     setTracking(false)
+    setGpsHeadingDeg(null)
     setSpeed(0)
     setMaxSpeed(0)
     setRideSeconds(0)
@@ -6389,7 +6517,7 @@ function App() {
                           <Popup>Точка В — финиш</Popup>
                         </Marker>
                       )}
-                      <MapRouteFit coordinates={routeCoordinates} suppressUntilRef={suppressRouteFitUntilRef} fitPad={fitPad} />
+                      <MapRouteFit coordinates={routeCoordinates} suppressUntilRef={suppressRouteFitUntilRef} fitPad={fitPad} disabled={tracking} />
                     </>
                   )}
 
@@ -6582,22 +6710,24 @@ function App() {
               </div>
             </div>
 
-            {/* НА КАРТЕ СЛЕВА — МЕТКИ О ПОВОРОТАХ */}
-            {routeSteps && routeSteps.length > 1 ? (
+            {/* НА КАРТЕ СЛЕВА — ЖИВЫЕ ПОДСКАЗКИ ПОВОРОТОВ */}
+            {activeNavTurn && activeNavTurn.nextStep ? (
               <div className="cockpit-left-turns-panel">
                 {/* Главный ближайший поворот */}
                 <div className="cockpit-next-turn-box">
                   <div className="turn-arrow-circle">
-                    {renderStepIcon(routeSteps[1], 28)}
+                    {renderStepIcon(activeNavTurn.nextStep, 28)}
                   </div>
                   <div className="turn-text-info">
                     <div className="turn-distance-badge">
-                      через {routeSteps[0].distance >= 1000 ? (routeSteps[0].distance / 1000).toFixed(1) + ' км' : Math.round(routeSteps[0].distance) + ' м'}
+                      {activeNavTurn.arrived
+                        ? 'Вы прибыли'
+                        : `через ${activeNavTurn.distMeters >= 1000 ? (activeNavTurn.distMeters / 1000).toFixed(1) + ' км' : activeNavTurn.distMeters + ' м'}`}
                     </div>
                     <div className="turn-street-title">
-                      {formatStepInstruction(routeSteps[1])}
+                      {formatStepInstruction(activeNavTurn.nextStep)}
                     </div>
-                    {isBikeLaneStreet(routeSteps[1]?.name) && (
+                    {isBikeLaneStreet(activeNavTurn.nextStep?.name) && (
                       <div className="turn-bikelane-pill">
                         <Bike size={12} /> Велодорожка
                       </div>
@@ -6606,10 +6736,10 @@ function App() {
                 </div>
 
                 {/* Список следующих поворотов */}
-                {routeSteps.length > 2 && (
+                {activeNavTurn.upcomingSteps.length > 0 && (
                   <div className="cockpit-upcoming-turns-box">
                     <div className="upcoming-header-label">Далее:</div>
-                    {routeSteps.slice(2, 5).map((step, uIdx) => (
+                    {activeNavTurn.upcomingSteps.map((step, uIdx) => (
                       <div key={`u-step-${uIdx}`} className="upcoming-turn-row">
                         <div className="upcoming-turn-icon">
                           {renderStepIcon(step, 16)}
