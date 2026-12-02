@@ -131,14 +131,14 @@ import { fetchBestBikeRoute } from './routeProviders'
 
 const BISHKEK = [42.8746, 74.5698]
 
-async function fetchBishkekAddresses(query, signal) {
+async function fetchBishkekAddresses(query, signal, nearCoord = null) {
   const cleanQ = String(query || '').trim()
   if (cleanQ.length < 2) return []
 
   const lower = cleanQ.toLowerCase()
   const localMatches = places
     .filter(p => p.name.toLowerCase().includes(lower))
-    .slice(0, 4)
+    .slice(0, /\d/.test(cleanQ) ? 2 : 4)
     .map(p => ({
       id: `local_${p.id}`,
       title: p.name,
@@ -148,7 +148,10 @@ async function fetchBishkekAddresses(query, signal) {
 
   let serverMatches = []
   try {
-    const res = await fetch(`/api/geocode?q=${encodeURIComponent(cleanQ)}`, { signal })
+    const nearParam = Array.isArray(nearCoord) && nearCoord.length === 2
+      ? `&near=${encodeURIComponent(`${nearCoord[0].toFixed(4)},${nearCoord[1].toFixed(4)}`)}`
+      : ''
+    const res = await fetch(`/api/geocode?q=${encodeURIComponent(cleanQ)}${nearParam}`, { signal })
     if (res.ok) {
       const data = await res.json()
       if (Array.isArray(data.results)) {
@@ -2802,6 +2805,11 @@ function App() {
     return () => document.removeEventListener('mousedown', handleClickOutside)
   }, [])
 
+  const currentLocationRef = useRef(null)
+  useEffect(() => {
+    currentLocationRef.current = currentLocation
+  }, [currentLocation])
+
   useEffect(() => {
     const q = addressQuery.trim()
     if (q.length < 2) {
@@ -2814,7 +2822,7 @@ function App() {
     const timer = setTimeout(async () => {
       setAddressSearching(true)
       try {
-        const items = await fetchBishkekAddresses(q, controller.signal)
+        const items = await fetchBishkekAddresses(q, controller.signal, currentLocationRef.current)
         if (!controller.signal.aborted) {
           setAddressResults(items)
           setAddressDropdownOpen(true)
@@ -3767,7 +3775,7 @@ function App() {
 
     setAddressSearching(true)
     try {
-      const items = await fetchBishkekAddresses(q)
+      const items = await fetchBishkekAddresses(q, undefined, currentLocationRef.current)
       setAddressResults(items)
       if (items.length > 0) {
         handleSelectSearchAddress(items[0])
@@ -4965,7 +4973,7 @@ function App() {
                 ref={searchInputRef}
                 type="text"
                 className="topbar-search-input"
-                placeholder="Введите адрес в Бишкеке (например: Чуй 150)..."
+                placeholder="Поиск улицы или дома (напр.: Чуй 155, 7 мкр 14)..."
                 value={addressQuery}
                 onFocus={() => {
                   if (addressResults.length > 0 || addressQuery.trim().length >= 2) {

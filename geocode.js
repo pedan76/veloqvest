@@ -1,4 +1,4 @@
-// Геокодинг адресов строго по городу Бишкек (через сервер с кэшированием и User-Agent)
+// Геокодинг адресов строго по городу Бишкек (с поддержкой точного поиска по номерам домов, дробям, корпусам и микрорайонам)
 import { fetchBestBikeRoute } from './src/routeProviders.js'
 
 export const BISHKEK_BOUNDS = {
@@ -8,9 +8,56 @@ export const BISHKEK_BOUNDS = {
   maxLon: 74.74
 }
 
+const BISHKEK_CITY_CENTER = [42.86, 74.59]
 const geocodeCache = new Map()
 const routeCache = new Map()
 const CACHE_TTL_MS = 10 * 60 * 1000
+
+const OUTER_VILLAGES = [
+  'новопавловка',
+  'пригородное',
+  'маевка',
+  'лебединовка',
+  'аламудун',
+  'сокулук',
+  'ленинское',
+  'мраморное',
+  'военно-антоновка',
+  'гэс-5',
+  'кант'
+]
+
+const BISHKEK_STREET_ALIASES = [
+  { match: /(советск|советской)/iu, targets: ['улица Байтик Баатыра', 'улица Жусупа Абдрахманова'] },
+  { match: /(белинск|мира)/iu, targets: ['проспект Чингиза Айтматова', 'проспект Манаса'] },
+  { match: /дзержинск/iu, targets: ['бульвар Эркиндик'] },
+  { match: /правд/iu, targets: ['улица Ибраимова'] },
+  { match: /(карла\s+маркса|маркса)/iu, targets: ['улица Юнусалиева'] },
+  { match: /южн[а-я]*\s+магистрал/iu, targets: ['проспект Аалы Токомбаева', 'проспект Абсамата Масалиева'] },
+  { match: /(алма-?атинск|алматинк)/iu, targets: ['улица 7 Апреля', 'улица Шабдан Баатыра'] },
+  { match: /молод[а-я]*\s+гвард/iu, targets: ['бульвар Молодой Гвардии'] },
+  { match: /\bчуй\b/iu, targets: ['проспект Чуй'] },
+  { match: /\bманас[а]?\b/iu, targets: ['проспект Манаса'] },
+  { match: /айтматов[а]?/iu, targets: ['проспект Чингиза Айтматова'] },
+  { match: /токомбаев[а]?/iu, targets: ['проспект Аалы Токомбаева'] },
+  { match: /жибек[\s-]+жолу/iu, targets: ['проспект Жибек Жолу'] },
+  { match: /абдрахманов[а]?/iu, targets: ['улица Жусупа Абдрахманова'] },
+  { match: /байтик[\s-]+баатыр[а]?/iu, targets: ['улица Байтик Баатыра'] },
+  { match: /\bбаха\b/iu, targets: ['улица Баха', 'улица Дооронбека Садырбаева'] }
+]
+
+const MICRODISTRICT_ALIASES = [
+  { match: /^(\d{1,2})(?:-?[йя])?\s*(?:мкр-?н?|м-н|микрорайон)?$/iu, format: m => `${m[1]} микрорайон` },
+  { match: /^(?:мкр-?н?|м-н|микрорайон)\s*(\d{1,2})(?:-?[йя])?$/iu, format: m => `${m[1]} микрорайон` },
+  { match: /^(?:(?:мкр-?н?|м-н|микрорайон)\s*)?асанбай$/iu, format: () => 'Асанбай микрорайон' },
+  { match: /^(?:(?:мкр-?н?|м-н|микрорайон)\s*)?джал[\s-]*(\d{1,2})$/iu, format: m => `Джал-${m[1]} микрорайон` },
+  { match: /^(?:(?:мкр-?н?|м-н|микрорайон)\s*)?джал$/iu, format: () => 'микрорайон Джал' },
+  { match: /^(?:(?:мкр-?н?|м-н|микрорайон)\s*)?восток[\s-]*(\d+)$/iu, format: m => `Восток-${m[1]} микрорайон` },
+  { match: /^(?:(?:мкр-?н?|м-н|микрорайон)\s*)?аламедин[\s-]*(\d+)$/iu, format: m => `Аламедин-${m[1]} микрорайон` },
+  { match: /^(?:(?:мкр-?н?|м-н|микрорайон)\s*)?кок[\s-]*жар$/iu, format: () => 'Кок-Жар микрорайон' },
+  { match: /^(?:(?:мкр-?н?|м-н|микрорайон)\s*)?тунгуч$/iu, format: () => 'Тунгуч микрорайон' },
+  { match: /^(?:(?:мкр-?н?|м-н|микрорайон)\s*)?улан(?:[\s-]*(\d))?$/iu, format: m => (m[1] ? `Улан-${m[1]} микрорайон` : 'микрорайон Улан') }
+]
 
 export function isInsideBishkek(lat, lon, addr = null) {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return false
@@ -26,39 +73,183 @@ export function isInsideBishkek(lat, lon, addr = null) {
   return true
 }
 
+function normalizeHouseStr(raw) {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/№/g, '')
+    .replace(/\b(?:дом|д\.?|корп\.?|корпус|к\.?|стр\.?|строение)\b/giu, ' ')
+    .replace(/\s*\/\s*/g, '/')
+    .replace(/[\s,]+/g, ' ')
+    .trim()
+}
+
+function splitHouseParts(normHouse) {
+  const clean = normalizeHouseStr(normHouse)
+  if (!clean) return { full: '', base: '', sub: '' }
+  const m = clean.match(/^(\d+)(?:[\/\s-]*([а-яa-z0-9]+))?/iu)
+  if (!m) return { full: clean, base: clean, sub: '' }
+  return {
+    full: clean.replace(/\s+/g, '/'),
+    base: m[1],
+    sub: (m[2] || '').toLowerCase()
+  }
+}
+
+function cleanStreetPrefix(raw) {
+  return String(raw || '')
+    .replace(/,\s*(?:г\.?|город)?\s*(?:бишкек|bishkek)\b/giu, '')
+    .replace(/\b(?:ул\.?|улица|пр\.?|пр-т|проспект|бул\.?|бульвар|пер\.?|переулок|көчөсү|проспекти)\b/giu, ' ')
+    .replace(/[,]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+function normalizeMicrodistrictName(rawStreet) {
+  const s = rawStreet.trim()
+  for (const rule of MICRODISTRICT_ALIASES) {
+    const m = s.match(rule.match)
+    if (m) return rule.format(m)
+  }
+  return s.replace(/\b(?:мкр-?н?|м-н)\b/giu, 'микрорайон').replace(/\s+/g, ' ').trim()
+}
+
+export function parseBishkekAddressQuery(rawQuery) {
+  const cleaned = String(rawQuery || '')
+    .replace(/,\s*(?:г\.?|город)?\s*(?:бишкек|bishkek)\b/giu, '')
+    .replace(/\b(?:кв\.?|квартира|подъезд|этаж|офис)\s*\d*\b/giu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  const normalizedHousePrefix = cleaned
+    .replace(/[,\s]+(?:дом|д\.?)\s*№?\s*/giu, ' ')
+    .replace(/№\s*/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  let streetRaw = normalizedHousePrefix
+  let house = ''
+
+  // Не отрываем число от "7 микрорайон", "Восток-5", "Джал 23", "7 Апреля" без номера дома
+  const isPureNamedDistrictOrStreet =
+    /^(?:\d{1,2}\s*(?:мкр-?н?|м-н|микрорайон|апреля)|(?:мкр-?н?|м-н|микрорайон)\s*\d{1,2}|(?:(?:мкр-?н?|м-н|микрорайон)\s*)?(?:джал|восток|аламедин|улан)[\s-]*\d{1,2})$/iu.test(
+      normalizedHousePrefix
+    )
+
+  if (!isPureNamedDistrictOrStreet) {
+    const m = normalizedHousePrefix.match(
+      /^(.*?)[,\s]+(\d{1,4}(?:\s*\/\s*\d{1,3}[а-яa-z]?|\s+[а-яa-z]\b|[а-яa-z]{1,2}\b)?(?:\s*(?:блок|корп\.?|к|стр\.?)\s*[а-яa-z0-9]+)?)$/iu
+    )
+    if (m && m[1].trim().length >= 2) {
+      streetRaw = m[1].trim()
+      house = m[2].replace(/\s*\/\s*/g, '/').trim()
+    }
+  }
+
+  const normalizedStreet = normalizeMicrodistrictName(streetRaw)
+  const coreStreet = cleanStreetPrefix(normalizedStreet)
+  const streetVariants = [normalizedStreet]
+
+  for (const alias of BISHKEK_STREET_ALIASES) {
+    if (alias.match.test(normalizedStreet) || alias.match.test(coreStreet)) {
+      for (const target of alias.targets) {
+        if (!streetVariants.some(v => v.toLowerCase() === target.toLowerCase())) {
+          streetVariants.push(target)
+        }
+      }
+    }
+  }
+
+  const tokens = cleanStreetPrefix(streetVariants.join(' '))
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(t => t.length >= 2)
+
+  return {
+    raw: cleaned,
+    street: normalizedStreet,
+    coreStreet,
+    house,
+    houseParts: splitHouseParts(house),
+    streetVariants: streetVariants.slice(0, 3),
+    streetTokens: [...new Set(tokens)]
+  }
+}
+
+async function fetchJsonAbort(url, headers = {}, timeoutMs = 3800) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetch(url, { headers, signal: controller.signal })
+    if (!res.ok) return null
+    return await res.json()
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function buildSubtitle({ isBuilding, house, road, district, city }) {
+  const parts = []
+  if (house) parts.push('Точный дом')
+  else if (isBuilding) parts.push('Здание')
+  if (district && !road.toLowerCase().includes(district.toLowerCase())) {
+    parts.push(district)
+  }
+  const cleanCity = city && city.toLowerCase().includes('бишкек') ? 'Бишкек' : city || 'Бишкек'
+  parts.push(cleanCity)
+  return parts.join(' · ')
+}
+
 function formatNominatimResult(item) {
   const addr = item.address || {}
-  const road = addr.road || addr.pedestrian || addr.footway || addr.path || addr.residential || addr.neighbourhood || ''
+  const areaRoad = addr.quarter || addr.suburb || addr.neighbourhood || addr.residential || ''
+  const road =
+    addr.road ||
+    addr.pedestrian ||
+    addr.footway ||
+    addr.path ||
+    addr.residential ||
+    addr.neighbourhood ||
+    areaRoad ||
+    ''
   const house = addr.house_number || ''
   const name = item.name && item.name !== road ? item.name : ''
+  const district = addr.suburb || addr.quarter || addr.city_district || ''
+  const cityRaw = addr.city || addr.town || addr.village || ''
 
   let title = ''
   if (name && road && house) {
-    title = `${name} · ${road}, ${house}`
+    title = `${road}, ${house} · ${name}`
   } else if (road && house) {
     title = `${road}, ${house}`
   } else if (name && road) {
     title = `${name} · ${road}`
   } else if (name) {
-    title = name
+    title = house ? `${name}, ${house}` : name
   } else if (road) {
     title = road
   } else {
     title = String(item.display_name || '').split(',').slice(0, 2).join(', ').trim()
   }
 
-  const areaParts = []
-  const district = addr.suburb || addr.quarter || addr.city_district || ''
-  if (district && !title.toLowerCase().includes(district.toLowerCase())) {
-    areaParts.push(district)
-  }
-  areaParts.push('Бишкек')
+  const osmType = String(item.type || item.addresstype || item.class || '').toLowerCase()
+  const isBuilding = Boolean(house || ['building', 'house', 'apartments', 'commercial', 'shop', 'office', 'yes'].includes(osmType))
 
   return {
     id: `osm_${item.place_id}`,
     title,
-    subtitle: areaParts.join(' · '),
-    coords: [parseFloat(item.lat), parseFloat(item.lon)]
+    subtitle: buildSubtitle({ isBuilding, house, road: title, district, city: cityRaw }),
+    coords: [parseFloat(item.lat), parseFloat(item.lon)],
+    _meta: {
+      road,
+      house,
+      city: cityRaw,
+      district,
+      osmType,
+      isBuilding,
+      displayName: String(item.display_name || '')
+    }
   }
 }
 
@@ -68,25 +259,25 @@ function formatPhotonResult(feature, idx) {
   const lon = Number(coords[0])
   const lat = Number(coords[1])
 
-  const city = String(props.city || props.county || '').toLowerCase()
-  if (city && !city.includes('бишкек') && !city.includes('bishkek')) {
+  const city = String(props.city || props.county || '').trim()
+  if (city && !city.toLowerCase().includes('бишкек') && !city.toLowerCase().includes('bishkek')) {
     return null
   }
   if (!isInsideBishkek(lat, lon)) return null
 
-  const road = props.street || ''
+  const road = props.street || props.district || ''
   const house = props.housenumber || ''
   const name = props.name && props.name !== road ? props.name : ''
 
   let title = ''
   if (name && road && house) {
-    title = `${name} · ${road}, ${house}`
+    title = `${road}, ${house} · ${name}`
   } else if (road && house) {
     title = `${road}, ${house}`
   } else if (name && road) {
     title = `${name} · ${road}`
   } else if (name) {
-    title = name
+    title = house ? `${name}, ${house}` : name
   } else if (road) {
     title = road
   } else {
@@ -94,19 +285,27 @@ function formatPhotonResult(feature, idx) {
   }
 
   const district = props.district || ''
-  const subtitle = district && !title.toLowerCase().includes(district.toLowerCase())
-    ? `${district} · Бишкек`
-    : 'Бишкек'
+  const osmType = String(props.osm_value || props.osm_key || '').toLowerCase()
+  const isBuilding = Boolean(house || ['building', 'house', 'apartments', 'commercial', 'yes'].includes(osmType))
 
   return {
     id: `ph_${props.osm_id || idx}_${lat.toFixed(4)}`,
     title,
-    subtitle,
-    coords: [lat, lon]
+    subtitle: buildSubtitle({ isBuilding, house, road: title, district, city }),
+    coords: [lat, lon],
+    _meta: {
+      road,
+      house,
+      city,
+      district,
+      osmType,
+      isBuilding,
+      displayName: `${title} ${district} ${city}`
+    }
   }
 }
 
-async function queryNominatim(qStr) {
+async function queryNominatimFree(qStr, timeoutMs = 3800) {
   const params = new URLSearchParams({
     format: 'jsonv2',
     addressdetails: '1',
@@ -114,19 +313,18 @@ async function queryNominatim(qStr) {
     countrycodes: 'kg',
     bounded: '1',
     viewbox: `${BISHKEK_BOUNDS.minLon},${BISHKEK_BOUNDS.maxLat},${BISHKEK_BOUNDS.maxLon},${BISHKEK_BOUNDS.minLat}`,
-    limit: '8',
+    limit: '10',
     q: qStr
   })
 
-  const res = await fetch(`https://nominatim.openstreetmap.org/search?${params.toString()}`, {
-    headers: {
-      'Accept': 'application/json',
+  const data = await fetchJsonAbort(
+    `https://nominatim.openstreetmap.org/search?${params.toString()}`,
+    {
+      Accept: 'application/json',
       'User-Agent': 'VeloQuestBishkek/1.0 (https://github.com/pedan76/veloqvest)'
-    }
-  })
-
-  if (!res.ok) return []
-  const data = await res.json()
+    },
+    timeoutMs
+  )
   if (!Array.isArray(data)) return []
 
   return data
@@ -134,72 +332,247 @@ async function queryNominatim(qStr) {
     .map(formatNominatimResult)
 }
 
-async function queryPhoton(qStr) {
+async function queryNominatimStructured(streetStr, houseStr, timeoutMs = 3800) {
+  if (!streetStr || !houseStr) return []
   const params = new URLSearchParams({
-    q: qStr,
-    lat: '42.8746',
-    lon: '74.5698',
+    format: 'jsonv2',
+    addressdetails: '1',
+    'accept-language': 'ru',
+    country: 'Кыргызстан',
+    city: 'Бишкек',
+    street: `${houseStr} ${streetStr}`,
     limit: '8'
   })
-  const res = await fetch(`https://photon.komoot.io/api/?${params.toString()}`, {
-    headers: {
-      'Accept': 'application/json',
-      'User-Agent': 'VeloQuestBishkek/1.0'
-    }
+
+  const data = await fetchJsonAbort(
+    `https://nominatim.openstreetmap.org/search?${params.toString()}`,
+    {
+      Accept: 'application/json',
+      'User-Agent': 'VeloQuestBishkek/1.0 (https://github.com/pedan76/veloqvest)'
+    },
+    timeoutMs
+  )
+  if (!Array.isArray(data)) return []
+
+  return data
+    .filter(item => isInsideBishkek(parseFloat(item.lat), parseFloat(item.lon), item.address))
+    .map(formatNominatimResult)
+}
+
+async function queryPhoton(qStr, timeoutMs = 3500) {
+  const params = new URLSearchParams({
+    q: qStr,
+    lat: String(BISHKEK_CITY_CENTER[0]),
+    lon: String(BISHKEK_CITY_CENTER[1]),
+    limit: '10'
   })
-  if (!res.ok) return []
-  const data = await res.json()
+  const data = await fetchJsonAbort(
+    `https://photon.komoot.io/api/?${params.toString()}`,
+    {
+      Accept: 'application/json',
+      'User-Agent': 'VeloQuestBishkek/1.0'
+    },
+    timeoutMs
+  )
   if (!data || !Array.isArray(data.features)) return []
   return data.features.map(formatPhotonResult).filter(Boolean)
 }
 
-export async function searchBishkekAddressesServer(query) {
+async function queryOverpassByHouse(parsed, timeoutMs = 3200) {
+  if (!parsed.house || parsed.streetTokens.length === 0) return []
+  const primaryToken = parsed.streetTokens.find(t => !['микрорайон', 'улица', 'проспект', 'бульвар'].includes(t))
+  if (!primaryToken || primaryToken.length < 3) return []
+
+  const esc = s => s.replace(/[.*+?^${}()|[\]\\"]/g, '\\$&')
+  const hParts = parsed.houseParts
+  const houseRegex = hParts.sub
+    ? `^${esc(hParts.base)}[\\\\/\\\\s-]*${esc(hParts.sub)}$`
+    : `^${esc(hParts.base)}$`
+  const streetRegex = esc(primaryToken)
+
+  const ql = `[out:json][timeout:3];(nwr["addr:housenumber"~"${houseRegex}",i]["addr:street"~"${streetRegex}",i](42.78,74.49,42.93,74.69);nwr["addr:housenumber"~"${houseRegex}",i]["addr:place"~"${streetRegex}",i](42.78,74.49,42.93,74.69););out center 8;`
+
+  const data = await fetchJsonAbort(
+    `https://overpass-api.de/api/interpreter?data=${encodeURIComponent(ql)}`,
+    { Accept: 'application/json' },
+    timeoutMs
+  )
+  if (!data || !Array.isArray(data.elements)) return []
+
+  return data.elements
+    .map((el, i) => {
+      const tags = el.tags || {}
+      const lat = Number(el.lat ?? el.center?.lat)
+      const lon = Number(el.lon ?? el.center?.lon)
+      if (!isInsideBishkek(lat, lon)) return null
+      const road = tags['addr:street'] || tags['addr:place'] || parsed.street
+      const house = tags['addr:housenumber'] || parsed.house
+      const name = tags.name || ''
+      const title = name ? `${road}, ${house} · ${name}` : `${road}, ${house}`
+      return {
+        id: `ovp_${el.id || i}`,
+        title,
+        subtitle: buildSubtitle({ isBuilding: true, house, road: title, district: '', city: 'Бишкек' }),
+        coords: [lat, lon],
+        _meta: {
+          road,
+          house,
+          city: tags['addr:city'] || 'Бишкек',
+          district: '',
+          osmType: tags.building || 'building',
+          isBuilding: true,
+          displayName: `${title} Бишкек`
+        }
+      }
+    })
+    .filter(Boolean)
+}
+
+function approxKm(c1, c2) {
+  const dLat = (c1[0] - c2[0]) * 111.32
+  const dLon = (c1[1] - c2[1]) * 81.6
+  return Math.sqrt(dLat * dLat + dLon * dLon)
+}
+
+function scoreAddressCandidate(cand, parsed, nearCoord = null) {
+  const meta = cand._meta || {}
+  const candCity = String(meta.city || '').toLowerCase()
+  const fullText = `${cand.title} ${meta.road || ''} ${meta.displayName || ''}`.toLowerCase()
+  let score = 0
+
+  // 1. Принадлежность городу Бишкек (без пригородных сёл вроде Пригородного/Маевки/Лебединовки)
+  if (candCity.includes('бишкек') || candCity.includes('bishkek')) {
+    score += 300
+  }
+  const userWantedVillage = OUTER_VILLAGES.some(v => parsed.raw.toLowerCase().includes(v))
+  if (!userWantedVillage) {
+    const isOuterVillage = OUTER_VILLAGES.some(v => fullText.includes(v))
+    if (isOuterVillage) score -= 350
+  }
+
+  // 2. Совпадение номера дома (ключевой приоритет!)
+  const candHouse = splitHouseParts(meta.house)
+  if (parsed.house) {
+    const qH = parsed.houseParts
+    if (candHouse.full) {
+      if (candHouse.full === qH.full) {
+        score += 650
+      } else if (candHouse.base === qH.base && !qH.sub) {
+        score += candHouse.sub ? 300 : 650
+      } else if (candHouse.base === qH.base) {
+        score += 180
+      } else {
+        score -= 260
+      }
+    } else {
+      score -= 300
+    }
+  } else if (candHouse.full) {
+    score += 40
+  }
+
+  // 3. Совпадение улицы / микрорайона
+  const candRoadLower = `${meta.road || ''} ${cand.title}`.toLowerCase()
+  let tokenHits = 0
+  for (const tok of parsed.streetTokens) {
+    if (candRoadLower.includes(tok)) tokenHits += 1
+  }
+  score += tokenHits * 160
+  if (parsed.coreStreet && candRoadLower.includes(parsed.coreStreet.toLowerCase())) {
+    score += 140
+  }
+
+  // 4. Тип объекта (реальное здание приоритетнее остановки/дороги)
+  if (meta.isBuilding) score += 70
+  if (meta.osmType === 'bus_stop' || meta.osmType === 'construction') score -= 120
+
+  // 5. Близость к пользователю или к центру Бишкека
+  const refCenter = Array.isArray(nearCoord) && nearCoord.length === 2 ? nearCoord : BISHKEK_CITY_CENTER
+  const distKm = approxKm(cand.coords, refCenter)
+  score -= Math.min(40, distKm * 2.2)
+
+  return score
+}
+
+export async function searchBishkekAddressesServer(query, nearCoord = null) {
   const cleanQ = String(query || '').trim().slice(0, 120)
   if (cleanQ.length < 2) return []
 
-  const cacheKey = cleanQ.toLowerCase()
+  const parsed = parseBishkekAddressQuery(cleanQ)
+  const nearKey = Array.isArray(nearCoord) ? `|${nearCoord[0].toFixed(2)},${nearCoord[1].toFixed(2)}` : ''
+  const cacheKey = `${cleanQ.toLowerCase()}${nearKey}`
   const cached = geocodeCache.get(cacheKey)
   if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
     return cached.results
   }
 
-  let results = []
-  try {
-    results = await queryNominatim(cleanQ)
-    if (results.length === 0 && !cacheKey.includes('бишкек')) {
-      results = await queryNominatim(`${cleanQ}, Бишкек`)
-    }
-  } catch {
-    results = []
+  const tasks = []
+  const primaryStreetQuery = parsed.house ? `${parsed.street} ${parsed.house}` : parsed.street
+
+  // 1. Основной запрос в Nominatim и Photon параллельно
+  tasks.push(queryNominatimFree(primaryStreetQuery.toLowerCase().includes('бишкек') ? primaryStreetQuery : `${primaryStreetQuery}, Бишкек`))
+  tasks.push(queryPhoton(`${primaryStreetQuery}, Бишкек`))
+
+  // 2. Если есть номер дома — добавляем структурированный запрос Nominatim и альтернативные названия улиц (Советская -> Байтик Баатыра и т.д.)
+  if (parsed.house) {
+    tasks.push(queryNominatimStructured(parsed.streetVariants[0], parsed.house))
+  }
+  for (let i = 1; i < parsed.streetVariants.length; i++) {
+    const variantQuery = parsed.house ? `${parsed.streetVariants[i]} ${parsed.house}` : parsed.streetVariants[i]
+    tasks.push(queryNominatimFree(`${variantQuery}, Бишкек`))
+    tasks.push(queryPhoton(`${variantQuery}, Бишкек`))
   }
 
-  if (results.length === 0) {
-    try {
-      results = await queryPhoton(cacheKey.includes('бишкек') ? cleanQ : `${cleanQ}, Бишкек`)
-    } catch {
-      results = []
+  const settled = await Promise.allSettled(tasks)
+  let rawCandidates = []
+  for (const r of settled) {
+    if (r.status === 'fulfilled' && Array.isArray(r.value)) {
+      rawCandidates.push(...r.value)
     }
   }
 
-  // Дедупликация
-  const seen = new Set()
+  // 3. Fallback в Overpass API по тегам addr:housenumber + addr:street, если точный дом не найден
+  if (parsed.house) {
+    const hasExactHouse = rawCandidates.some(c => {
+      const ch = splitHouseParts(c._meta?.house)
+      return ch.base && ch.base === parsed.houseParts.base
+    })
+    if (!hasExactHouse) {
+      const ovp = await queryOverpassByHouse(parsed).catch(() => [])
+      rawCandidates.push(...ovp)
+    }
+  }
+
+  // Сортируем по точности совпадения дома, улицы и принадлежности Бишкеку
+  const scored = rawCandidates
+    .map(cand => ({ cand, score: scoreAddressCandidate(cand, parsed, nearCoord) }))
+    .sort((a, b) => b.score - a.score)
+
+  // Дедупликация близких точек (~40 м) с одинаковым домом
   const deduped = []
-  for (const item of results) {
-    const key = `${item.title.toLowerCase()}|${item.coords[0].toFixed(4)},${item.coords[1].toFixed(4)}`
-    if (!seen.has(key)) {
-      seen.add(key)
-      deduped.push(item)
+  for (const { cand } of scored) {
+    const ch = splitHouseParts(cand._meta?.house).full
+    const isDup = deduped.some(existing => {
+      const eh = splitHouseParts(existing._meta?.house).full
+      if (ch !== eh) return false
+      if (approxKm(cand.coords, existing.coords) < 0.045) return true
+      return existing.title.toLowerCase() === cand.title.toLowerCase() && approxKm(cand.coords, existing.coords) < 0.12
+    })
+    if (!isDup) {
+      deduped.push(cand)
     }
     if (deduped.length >= 8) break
   }
 
-  if (geocodeCache.size >= 200) {
+  const results = deduped.map(({ _meta, ...publicItem }) => publicItem)
+
+  if (geocodeCache.size >= 250) {
     const oldestKey = geocodeCache.keys().next().value
     if (oldestKey) geocodeCache.delete(oldestKey)
   }
-  geocodeCache.set(cacheKey, { ts: Date.now(), results: deduped })
+  geocodeCache.set(cacheKey, { ts: Date.now(), results })
 
-  return deduped
+  return results
 }
 
 function parseCoordPair(raw) {
@@ -230,7 +603,8 @@ export async function searchBikeRouteServer(fromCoord, toCoord, withSteps = fals
 export async function handleGeocodeRoute({ pathname, url, req, res, sendJson }) {
   if (pathname === '/api/geocode' && req.method === 'GET') {
     const q = url.searchParams.get('q') || ''
-    const results = await searchBishkekAddressesServer(q)
+    const near = parseCoordPair(url.searchParams.get('near'))
+    const results = await searchBishkekAddressesServer(q, near)
     sendJson(res, 200, { ok: true, results })
     return true
   }
