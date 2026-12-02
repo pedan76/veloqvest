@@ -15,7 +15,7 @@ import 'leaflet/dist/leaflet.css'
 import './index.css'
 
 import {
-  Map,
+  Map as MapIcon,
   Route,
   Compass,
   Users,
@@ -2632,7 +2632,7 @@ function ElevationProfileChart({
 }
 
 const NAV_ITEMS = [
-  { key: 'Карта', icon: Map, label: 'Карта' },
+  { key: 'Карта', icon: MapIcon, label: 'Карта' },
   { key: 'Маршруты', icon: Route, label: 'Маршруты' },
   { key: 'Спидометр', icon: Gauge, label: 'Спидометр' },
   { key: 'Профиль', icon: User, label: 'Профиль' },
@@ -3138,21 +3138,19 @@ function App() {
       const entryPoint = bikeResult.bikePoints[0].coord
       const exitPoint = bikeResult.bikePoints[bikeResult.bikePoints.length - 1].coord
 
-      // 1. Подъезд от старта к началу велодорожки (по тротуару/велопути)
-      let approachCoords = [pFrom]
+      // 1-2. Подъезд и съезд к велодорожке запрашиваем параллельно (по тротуарам/велопутям)
       const distToEntry = calculateDistance(pFrom, entryPoint)
-      if (distToEntry > 0.04) {
-        const appRoute = await fetchBikeOsrmRoute(pFrom, entryPoint, false)
-        approachCoords = appRoute ? appRoute.coords : [pFrom, entryPoint]
-      }
-
-      // 2. Съезд от конца велодорожки к финишу (по тротуару/велопути)
-      let exitCoords = [pTo]
       const distFromExit = calculateDistance(exitPoint, pTo)
-      if (distFromExit > 0.04) {
-        const exitRoute = await fetchBikeOsrmRoute(exitPoint, pTo, false)
-        exitCoords = exitRoute ? exitRoute.coords : [exitPoint, pTo]
-      }
+      const [appRoute, exitRoute] = await Promise.all([
+        distToEntry > 0.04 ? fetchBikeOsrmRoute(pFrom, entryPoint, false) : Promise.resolve(null),
+        distFromExit > 0.04 ? fetchBikeOsrmRoute(exitPoint, pTo, false) : Promise.resolve(null)
+      ])
+      const approachCoords = distToEntry > 0.04
+        ? (appRoute ? appRoute.coords : [pFrom, entryPoint])
+        : [pFrom]
+      const exitCoords = distFromExit > 0.04
+        ? (exitRoute ? exitRoute.coords : [exitPoint, pTo])
+        : [pTo]
 
       // 3. Точные координаты велодорожек (убираем петли/перехлёсты подъезда и съезда)
       let trimmedApproach = approachCoords
@@ -3349,6 +3347,7 @@ function App() {
         setRouteElevation(elevData)
         setRouteLoading(false)
       } catch (err) {
+        console.warn('Ошибка построения веломаршрута:', err)
         if (isCancelled) return
         const pts = midPoint ? [startPoint, midPoint, finishPoint] : [startPoint, finishPoint]
         let directDist = 0
@@ -5803,7 +5802,7 @@ function App() {
                     className="speedo-tab-map-btn"
                     onClick={() => setActiveTab('Карта')}
                   >
-                    <Map size={16} /> Карта
+                    <MapIcon size={16} /> Карта
                   </button>
                 </div>
               </div>
@@ -5828,7 +5827,7 @@ function App() {
                     className="green-button"
                     onClick={() => setActiveTab('Карта')}
                   >
-                    <Map size={14} /> Открыть карту
+                    <MapIcon size={14} /> Открыть карту
                   </button>
                 </div>
               )}
@@ -5884,7 +5883,7 @@ function App() {
                         onClick={() => openSavedRoute(route)}
                         title="Показать маршрут на интерактивной карте"
                       >
-                        <Map size={14} /> На карте
+                        <MapIcon size={14} /> На карте
                       </button>
                       <button
                         type="button"
