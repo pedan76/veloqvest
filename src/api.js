@@ -1,109 +1,116 @@
-// Клиент взаимодействия с локальной базой данных SQLite VeloQuest
-
 const API_BASE = '/api'
-const DEVICE_ID_STORAGE_KEY = 'veloquest_device_id'
+const DEVICE_ID_STORAGE_KEY = 'vq_device_id'
 
 export function getOrCreateDeviceId() {
   try {
     let id = localStorage.getItem(DEVICE_ID_STORAGE_KEY)
-    if (id && /^[a-zA-Z0-9_-]{12,80}$/.test(id)) {
-      return id
+    if (!id || id.length < 8) {
+      const rnd =
+        typeof crypto !== 'undefined' && crypto.randomUUID
+          ? crypto.randomUUID().replace(/-/g, '')
+          : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`
+      id = `vq_${rnd}`
+      localStorage.setItem(DEVICE_ID_STORAGE_KEY, id)
     }
-    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-      id = 'dev_' + crypto.randomUUID().replace(/-/g, '')
-    } else {
-      id = 'dev_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 14)
-    }
-    localStorage.setItem(DEVICE_ID_STORAGE_KEY, id)
     return id
   } catch {
-    return ''
+    return `vq_mem_${Date.now().toString(36)}`
   }
 }
 
 export function getDeviceName() {
-  try {
-    const ua = navigator.userAgent || ''
-    let os = 'Устройство'
-    if (/Android/i.test(ua)) os = 'Android'
-    else if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS'
-    else if (/Windows/i.test(ua)) os = 'Windows'
-    else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS'
-    else if (/Linux/i.test(ua)) os = 'Linux'
+  if (typeof navigator === 'undefined') return 'Веб-браузер'
+  const ua = navigator.userAgent || ''
+  let os = 'ПК'
+  if (/Android/i.test(ua)) os = 'Android'
+  else if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS'
+  else if (/Windows/i.test(ua)) os = 'Windows'
+  else if (/Mac OS X|Macintosh/i.test(ua)) os = 'macOS'
+  else if (/Linux/i.test(ua)) os = 'Linux'
 
-    let browser = 'Браузер'
-    if (/Edg\//i.test(ua)) browser = 'Edge'
-    else if (/OPR\/|Opera/i.test(ua)) browser = 'Opera'
-    else if (/YaBrowser/i.test(ua)) browser = 'Яндекс Браузер'
-    else if (/Chrome\//i.test(ua) && !/Chromium/i.test(ua)) browser = 'Chrome'
-    else if (/Firefox\//i.test(ua)) browser = 'Firefox'
-    else if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) browser = 'Safari'
+  let browser = 'Браузер'
+  if (/Edg\//i.test(ua)) browser = 'Edge'
+  else if (/YaBrowser/i.test(ua)) browser = 'Яндекс'
+  else if (/OPR\//i.test(ua) || /Opera/i.test(ua)) browser = 'Opera'
+  else if (/Chrome\//i.test(ua) && !/Chromium/i.test(ua)) browser = 'Chrome'
+  else if (/Safari\//i.test(ua) && !/Chrome/i.test(ua)) browser = 'Safari'
+  else if (/Firefox\//i.test(ua)) browser = 'Firefox'
 
-    return `${os} · ${browser}`
-  } catch {
-    return 'Браузер'
+  return `${browser} (${os})`
+}
+
+async function requestApi(path, options = {}) {
+  const { headers: customHeaders = {}, ...rest } = options
+  const res = await fetch(`${API_BASE}${path}`, {
+    credentials: 'include',
+    ...rest,
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'VeloQuest',
+      'X-Device-Id': getOrCreateDeviceId(),
+      'X-Device-Name': encodeURIComponent(getDeviceName()),
+      ...customHeaders
+    }
+  })
+
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    const err = new Error(data.error || `Ошибка сервера (${res.status})`)
+    err.status = res.status
+    err.data = data
+    throw err
   }
+  return data
 }
 
 export async function checkDbStatus() {
   try {
-    const res = await fetch(`${API_BASE}/status`)
-    if (!res.ok) throw new Error('DB status check failed')
+    const res = await fetch(`${API_BASE}/status`, { credentials: 'include' })
+    if (!res.ok) return { ok: false }
     return await res.json()
-  } catch (e) {
-    return { ok: false, error: e.message }
+  } catch {
+    return { ok: false }
   }
 }
 
-export async function apiSendCode({ email, type, name, username }) {
-  const res = await fetch(`${API_BASE}/auth/send-code`, {
+export async function apiGetMe() {
+  try {
+    const data = await requestApi('/auth/me', { method: 'GET' })
+    return data.user || null
+  } catch (err) {
+    if (err?.status === 401) return null
+    throw err
+  }
+}
+
+export async function apiLogout() {
+  return requestApi('/auth/logout', { method: 'POST', body: '{}' })
+}
+
+export async function apiSendCode({ email, type = 'register', name = '', username = '' }) {
+  return requestApi('/auth/send-code', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, type, name, username })
   })
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data.error || 'Ошибка отправки кода')
-  }
-  return data
 }
 
 export async function apiVerifyCode({ email, code }) {
-  const res = await fetch(`${API_BASE}/auth/verify-code`, {
+  return requestApi('/auth/verify-code', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ email, code })
   })
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data.error || 'Ошибка проверки кода')
-  }
-  return data
 }
 
 export async function apiResetPassword({ email, code, newPassword }) {
-  const res = await fetch(`${API_BASE}/auth/reset-password`, {
+  return requestApi('/auth/reset-password', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      email,
-      code,
-      newPassword,
-      deviceId: getOrCreateDeviceId(),
-      deviceName: getDeviceName()
-    })
+    body: JSON.stringify({ email, code, newPassword })
   })
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data.error || 'Ошибка сброса пароля')
-  }
-  return data
 }
 
 export async function apiRegister({ name, username, email, password, phone, bikeModel, code }) {
-  const res = await fetch(`${API_BASE}/auth/register`, {
+  const data = await requestApi('/auth/register', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       name,
       username,
@@ -116,17 +123,18 @@ export async function apiRegister({ name, username, email, password, phone, bike
       deviceName: getDeviceName()
     })
   })
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data.error || 'Ошибка при регистрации')
-  }
   return data.user
 }
 
 export async function apiLogin({ email, password }) {
   const res = await fetch(`${API_BASE}/auth/login`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Requested-With': 'VeloQuest',
+      'X-Device-Id': getOrCreateDeviceId()
+    },
     body: JSON.stringify({
       email,
       password,
@@ -134,182 +142,119 @@ export async function apiLogin({ email, password }) {
       deviceName: getDeviceName()
     })
   })
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data.error || 'Ошибка при входе')
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) throw new Error(data.error || 'Неверный email или пароль')
+
+  if (data.requires2FA) {
+    return {
+      requires2FA: true,
+      challengeToken: data.challengeToken,
+      maskedEmail: data.maskedEmail,
+      cooldownSec: data.cooldownSec || 0
+    }
   }
-  return data
+  return { user: data.user }
 }
 
 export async function apiVerify2FA({ challengeToken, code, trustDevice = true }) {
-  const res = await fetch(`${API_BASE}/auth/verify-2fa`, {
+  const data = await requestApi('/auth/2fa/verify', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ challengeToken, code, trustDevice })
   })
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data.error || 'Ошибка подтверждения 2FA')
-  }
   return data.user
 }
 
 export async function apiResend2FA({ challengeToken }) {
-  const res = await fetch(`${API_BASE}/auth/resend-2fa`, {
+  return requestApi('/auth/2fa/resend', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ challengeToken })
   })
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data.error || 'Ошибка повторной отправки кода')
-  }
-  return data
 }
 
-export async function apiGetTrustedDevices(userId) {
-  const deviceId = getOrCreateDeviceId()
-  const res = await fetch(
-    `${API_BASE}/auth/devices?userId=${encodeURIComponent(userId)}&deviceId=${encodeURIComponent(deviceId)}`
-  )
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data.error || 'Ошибка загрузки устройств')
-  }
+export async function apiGetTrustedDevices() {
+  const data = await requestApi('/auth/devices', { method: 'GET' })
   return data.devices || []
 }
 
-export async function apiRevokeTrustedDevice(userId, recordId) {
-  const res = await fetch(
-    `${API_BASE}/auth/devices/${encodeURIComponent(recordId)}?userId=${encodeURIComponent(userId)}`,
-    { method: 'DELETE' }
-  )
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data.error || 'Ошибка отзыва устройства')
-  }
-  return data
+export async function apiRevokeTrustedDevice(recordId) {
+  return requestApi(`/auth/devices/${encodeURIComponent(recordId)}`, { method: 'DELETE' })
 }
 
-export async function apiUpdateProfile({ userId, name, bikeModel, phone }) {
-  const res = await fetch(`${API_BASE}/auth/profile`, {
+export async function apiUpdateProfile({ name, bikeModel, phone }) {
+  const data = await requestApi('/auth/profile', {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ userId, name, bikeModel, phone })
+    body: JSON.stringify({ name, bikeModel, phone })
   })
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data.error || 'Ошибка обновления профиля')
-  }
   return data.user
 }
 
-export async function apiGetRoutes(userId) {
-  const res = await fetch(`${API_BASE}/routes?userId=${encodeURIComponent(userId)}`)
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data.error || 'Ошибка получения маршрутов')
-  }
-  if (Array.isArray(data)) return { routes: data, deletedRouteIds: [], stats: null }
-  return {
-    routes: data.routes || [],
-    deletedRouteIds: data.deletedRouteIds || [],
-    stats: data.stats || null
-  }
+export async function apiGetRoutes() {
+  const data = await requestApi('/routes', { method: 'GET' })
+  return data.routes || []
 }
 
-export async function apiGetUserStats(userId) {
-  try {
-    const res = await fetch(`${API_BASE}/user/stats?userId=${encodeURIComponent(userId)}`)
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || 'Ошибка получения статистики')
-    return data.stats || null
-  } catch (e) {
-    return null
-  }
+export async function apiGetUserStats() {
+  const data = await requestApi('/user/stats', { method: 'GET' })
+  return data.stats
 }
 
 export async function apiSaveRoute(routeData) {
-  const res = await fetch(`${API_BASE}/routes`, {
+  return requestApi('/routes', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(routeData)
   })
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data.error || 'Ошибка сохранения маршрута')
-  }
-  return data.route
 }
 
-export async function apiDeleteRoute(routeId, userId = null) {
-  const query = userId ? `?userId=${encodeURIComponent(userId)}` : ''
-  const res = await fetch(`${API_BASE}/routes/${encodeURIComponent(routeId)}${query}`, {
+export async function apiDeleteRoute(routeId) {
+  return requestApi(`/routes/${encodeURIComponent(routeId)}`, {
     method: 'DELETE'
   })
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data.error || 'Ошибка удаления маршрута')
-  }
-  return data
 }
 
-// ── ВЕЛО-МЕССЕНДЖЕР И ДРУЗЬЯ ──
-
-export async function apiGetFriends(userId) {
-  const res = await fetch(`${API_BASE}/friends?userId=${encodeURIComponent(userId)}`)
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data.error || 'Ошибка загрузки друзей')
-  }
-  return data
+export async function apiExportAccountBackup() {
+  return requestApi('/account/export', { method: 'GET' })
 }
 
-export async function apiAddFriend(userId, nickname) {
-  const res = await fetch(`${API_BASE}/friends/add`, {
+export async function apiImportAccountBackup(routes) {
+  return requestApi('/account/import', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ userId, nickname })
+    body: JSON.stringify({ routes })
   })
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data.error || 'Ошибка добавления друга')
-  }
+}
+
+export async function apiGetFriends() {
+  const data = await requestApi('/friends', { method: 'GET' })
+  return data.friends || []
+}
+
+export async function apiAddFriend(nickname) {
+  const data = await requestApi('/friends/add', {
+    method: 'POST',
+    body: JSON.stringify({ nickname })
+  })
   return data.friend
 }
 
-export async function apiRemoveFriend(userId, friendId) {
-  const res = await fetch(`${API_BASE}/friends/remove`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ userId, friendId })
+export async function apiRemoveFriend(friendId) {
+  return requestApi(`/friends/${encodeURIComponent(friendId)}`, {
+    method: 'DELETE'
   })
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data.error || 'Ошибка удаления друга')
-  }
-  return data
 }
 
-export async function apiGetMessages(userId, friendId) {
-  const res = await fetch(`${API_BASE}/messages?userId=${encodeURIComponent(userId)}&friendId=${encodeURIComponent(friendId)}`)
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data.error || 'Ошибка загрузки сообщений')
+export async function apiGetMessages(friendId, { limit = 50, before = '' } = {}) {
+  const params = new URLSearchParams({ friendId, limit: String(limit) })
+  if (before) params.set('before', before)
+  const data = await requestApi(`/messages?${params.toString()}`, { method: 'GET' })
+  return {
+    messages: data.messages || [],
+    hasMore: Boolean(data.hasMore)
   }
-  return data
 }
 
-export async function apiSendMessage({ senderId, receiverId, text, type = 'text', payload = null }) {
-  const res = await fetch(`${API_BASE}/messages/send`, {
+export async function apiSendMessage({ receiverId, text = '', type = 'text', payload = null }) {
+  const data = await requestApi('/messages', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ senderId, receiverId, text, type, payload })
+    body: JSON.stringify({ receiverId, text, type, payload })
   })
-  const data = await res.json()
-  if (!res.ok) {
-    throw new Error(data.error || 'Ошибка отправки сообщения')
-  }
   return data.message
 }
-

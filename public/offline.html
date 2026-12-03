@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>VeloQuest — Нет сети</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: Inter, system-ui, -apple-system, sans-serif;
+        background: #f4f5f7;
+        color: #18181b;
+        display: flex;
+        min-height: 100vh;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+      }
+      .card {
+        max-width: 420px;
+        width: 100%;
+        background: #ffffff;
+        border: 1px solid #e4e4e7;
+        border-radius: 18px;
+        padding: 24px;
+        text-align: center;
+        box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
+      }
+      .badge {
+        display: inline-block;
+        background: #222024;
+        color: #ffc72c;
+        font-weight: 800;
+        padding: 6px 14px;
+        border-radius: 9999px;
+        font-size: 13px;
+        margin-bottom: 14px;
+      }
+      h1 { margin: 0 0 10px; font-size: 20px; }
+      p { margin: 0 0 18px; color: #52525b; font-size: 14px; line-height: 1.5; }
+      button {
+        border: none;
+        background: #ffc72c;
+        color: #222024;
+        font-weight: 800;
+        font-size: 14px;
+        padding: 12px 20px;
+        border-radius: 12px;
+        cursor: pointer;
+        width: 100%;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="card">
+      <div class="badge">VeloQuest Offline</div>
+      <h1>Нет подключения к интернету</h1>
+      <p>Интерфейс приложения сохранён на устройстве, однако построение новых маршрутов и загрузка участков карты требуют соединения с сетью.</p>
+      <button type="button" onclick="window.location.reload()">Повторить подключение</button>
+    </main>
+  </body>
+</html>

@@ -1,117 +1,244 @@
 import crypto from 'node:crypto'
 
+const HMAC_PEPPER = crypto.randomBytes(32)
+
 /**
- * Хеширование пароля с криптографической солью (Scrypt)
- * Защищает от кражи базы данных, радужных таблиц и GPU-перебора.
+ * Generates a cryptographically secure numeric verification code.
+ */
+export function generateSecureCode(digits = 6) {
+  const min = digits <= 1 ? 0 : 10 ** (digits - 1)
+  const max = 10 ** digits
+  return String(crypto.randomInt(min, max)).padStart(digits, '0')
+}
+
+/**
+ * Generates an opaque, cryptographically strong session or challenge token.
+ */
+export function generateSessionToken(bytes = 32) {
+  return crypto.randomBytes(bytes).toString('base64url')
+}
+
+/**
+ * Produces a SHA-256 hex digest so raw session tokens are never persisted in SQLite.
+ */
+export function hashToken(token) {
+  return crypto.createHash('sha256').update(String(token || '')).digest('hex')
+}
+
+/**
+ * Signs an arbitrary payload string using HMAC-SHA256.
+ */
+export function signValue(payload, secret) {
+  const data = String(payload || '')
+  const mac = crypto.createHmac('sha256', String(secret)).update(data).digest('base64url')
+  return `${data}.${mac}`
+}
+
+/**
+ * Verifies a value previously produced by signValue and returns the payload, or null.
+ */
+export function verifySignedValue(signed, secret) {
+  const raw = String(signed || '')
+  const idx = raw.lastIndexOf('.')
+  if (idx <= 0) return null
+  const payload = raw.slice(0, idx)
+  const expected = signValue(payload, secret)
+  return timingSafeCompare(raw, expected) ? payload : null
+}
+
+/**
+ * Hashes a password with salted scrypt (16-byte random salt, 64-byte key).
  */
 export function hashPassword(password) {
-  if (!password || typeof password !== 'string') return ''
   const salt = crypto.randomBytes(16).toString('hex')
-  const derivedKey = crypto.scryptSync(password, salt, 64)
-  return `scrypt:${salt}:${derivedKey.toString('hex')}`
+  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex')
+  return `${salt}:${derived}`
 }
 
 /**
- * Безопасная проверка пароля с защитой от атак по времени (Timing attacks).
- * Поддерживает автомиграцию старых текстовых паролей.
+ * Verifies a plaintext password against a stored scrypt hash (or legacy plaintext fallback).
  */
 export function verifyPassword(password, storedHash) {
-  if (!storedHash || !password || typeof password !== 'string') return false
-
-  // Если пароль уже захеширован (scrypt:salt:hash)
-  if (storedHash.startsWith('scrypt:')) {
-    const parts = storedHash.split(':')
-    if (parts.length !== 3) return false
-    const [, salt, originalKeyHex] = parts
-    const derivedKey = crypto.scryptSync(password, salt, 64)
-    const derivedBuf = Buffer.from(derivedKey.toString('hex'), 'hex')
-    const originalBuf = Buffer.from(originalKeyHex, 'hex')
-    if (derivedBuf.length !== originalBuf.length) return false
-    return crypto.timingSafeEqual(derivedBuf, originalBuf)
+  if (!password || !storedHash || typeof storedHash !== 'string') return false
+  if (!storedHash.includes(':')) {
+    return timingSafeCompare(String(password), storedHash)
   }
-
-  // Обратная совместимость для ранее сохраненных текстовых паролей
-  return password === storedHash
+  const [salt, keyHex] = storedHash.split(':')
+  if (!salt || !keyHex) return false
+  try {
+    const keyBuf = Buffer.from(keyHex, 'hex')
+    const derived = crypto.scryptSync(String(password), salt, keyBuf.length)
+    return keyBuf.length === derived.length && crypto.timingSafeEqual(keyBuf, derived)
+  } catch {
+    return false
+  }
 }
 
 /**
- * Безопасное сравнение строк одинаковой длины без утечки времени (для кодов верификации)
+ * Returns true if the stored password is not yet hashed with salted scrypt.
  */
-export function timingSafeCompare(strA, strB) {
-  if (typeof strA !== 'string' || typeof strB !== 'string') return false
-  const bufA = Buffer.from(strA)
-  const bufB = Buffer.from(strB)
-  if (bufA.length !== bufB.length) return false
-  return crypto.timingSafeEqual(bufA, bufB)
+export function needsPasswordRehash(storedHash) {
+  return typeof storedHash !== 'string' || !storedHash.includes(':')
 }
 
 /**
- * Санитизация пользовательского ввода (защита от XSS, внедрения тегов и скриптов)
+ * Constant-time string comparison resistant to length timing side channels.
  */
-export function sanitizeInput(value, maxLength = 200) {
-  if (value === null || value === undefined) return ''
-  const str = String(value)
-    // Удаляем потенциально опасные теги HTML и скрипты
-    .replace(/<[^>]*>/g, '')
-    // Заменяем опасные символы на безопасные сущности
-    .replace(/javascript:/gi, '')
+export function timingSafeCompare(a, b) {
+  const macA = crypto.createHmac('sha256', HMAC_PEPPER).update(String(a ?? '')).digest()
+  const macB = crypto.createHmac('sha256', HMAC_PEPPER).update(String(b ?? '')).digest()
+  return crypto.timingSafeEqual(macA, macB) && String(a ?? '') === String(b ?? '')
+}
+
+/**
+ * Normalizes and sanitizes general text input (never applied blindly to passwords).
+ */
+export function sanitizeInput(str, maxLength = 500) {
+  if (typeof str !== 'string') return ''
+  return str
+    .normalize('NFC')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
+    .replace(/[<>]/g, '')
     .trim()
-  return str.slice(0, maxLength)
+    .slice(0, maxLength)
 }
 
-/**
- * In-memory Rate Limiter для защиты от брутфорса, спама и DoS-атак
- */
-const rateLimitMap = new Map()
+export function normalizeEmail(email) {
+  return String(email || '').trim().toLowerCase().slice(0, 160)
+}
 
-// Периодическая очистка устаревших записей (каждые 10 минут)
-setInterval(() => {
-  const now = Date.now()
-  for (const [key, record] of rateLimitMap.entries()) {
-    if (now > record.resetTime) {
-      rateLimitMap.delete(key)
+export function isValidEmail(email) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(normalizeEmail(email))
+}
+
+export function parseCookies(req) {
+  const header = req?.headers?.cookie
+  const cookies = {}
+  if (!header || typeof header !== 'string') return cookies
+  for (const part of header.split(';')) {
+    const eqIdx = part.indexOf('=')
+    if (eqIdx <= 0) continue
+    const key = part.slice(0, eqIdx).trim()
+    const val = part.slice(eqIdx + 1).trim()
+    try {
+      cookies[key] = decodeURIComponent(val)
+    } catch {
+      cookies[key] = val
     }
   }
-}, 10 * 60 * 1000).unref()
-
-/**
- * Проверка лимита запросов.
- * @param {string} key - Уникальный ключ (IP-адрес или email)
- * @param {object} options - { maxRequests: число, windowMs: миллисекунды }
- * @returns {{ allowed: boolean, remaining: number, retryAfterSec: number }}
- */
-export function checkRateLimit(key, { maxRequests = 10, windowMs = 60 * 1000 }) {
-  const now = Date.now()
-  let record = rateLimitMap.get(key)
-
-  if (!record || now > record.resetTime) {
-    record = { count: 1, resetTime: now + windowMs }
-    rateLimitMap.set(key, record)
-    return { allowed: true, remaining: maxRequests - 1, retryAfterSec: 0 }
-  }
-
-  record.count += 1
-  if (record.count > maxRequests) {
-    const retryAfterSec = Math.ceil((record.resetTime - now) / 1000)
-    return { allowed: false, remaining: 0, retryAfterSec }
-  }
-
-  return { allowed: true, remaining: maxRequests - record.count, retryAfterSec: 0 }
+  return cookies
 }
 
+export function serializeCookie(name, value, options = {}) {
+  const parts = [`${name}=${encodeURIComponent(value ?? '')}`]
+  parts.push(`Path=${options.path || '/'}`)
+  if (options.maxAge !== undefined) parts.push(`Max-Age=${Math.max(0, Math.floor(options.maxAge))}`)
+  if (options.httpOnly !== false) parts.push('HttpOnly')
+  if (options.sameSite) parts.push(`SameSite=${options.sameSite}`)
+  if (options.secure) parts.push('Secure')
+  return parts.join('; ')
+}
+
+export function isSecureRequest(req) {
+  if (req?.socket?.encrypted) return true
+  const proto = String(req?.headers?.['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase()
+  return proto === 'https'
+}
+
+export function getClientIp(req) {
+  const xff = req?.headers?.['x-forwarded-for']
+  if (typeof xff === 'string' && xff.trim()) {
+    const first = xff.split(',')[0].trim()
+    if (first) return first.replace(/^::ffff:/, '')
+  }
+  const remote = req?.socket?.remoteAddress || req?.connection?.remoteAddress || 'unknown'
+  return String(remote).replace(/^::ffff:/, '')
+}
+
+export function getAllowedOrigins(req = null) {
+  const set = new Set([
+    'http://localhost:5173',
+    'http://127.0.0.1:5173',
+    'http://localhost:4173',
+    'http://127.0.0.1:4173',
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+    'https://veloqvest.onrender.com'
+  ])
+  const envOrigins = String(process.env.ALLOWED_ORIGIN || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+  for (const orig of envOrigins) set.add(orig)
+
+  const host = String(req?.headers?.host || '').trim()
+  if (host && /^[a-z0-9.-]+(:\d{1,5})?$/i.test(host)) {
+    set.add(`http://${host}`)
+    set.add(`https://${host}`)
+  }
+  return set
+}
+
+const rateLimitMap = new Map()
+let lastPruneAt = Date.now()
+
 /**
- * Сброс счетчика неудачных попыток (например, при успешном входе)
+ * In-memory fixed-window rate limiter with bounded bucket cleanup.
  */
+export function checkRateLimit(key, maxAttempts = 5, windowMs = 60000) {
+  const now = Date.now()
+  if (now - lastPruneAt > 60000 || rateLimitMap.size > 4000) {
+    for (const [k, rec] of rateLimitMap.entries()) {
+      if (now > rec.resetAt) rateLimitMap.delete(k)
+    }
+    lastPruneAt = now
+  }
+
+  let record = rateLimitMap.get(key)
+  if (!record || now > record.resetAt) {
+    record = { count: 1, resetAt: now + windowMs }
+    rateLimitMap.set(key, record)
+    return { allowed: true, remaining: Math.max(0, maxAttempts - 1), retryAfterSec: 0 }
+  }
+  if (record.count >= maxAttempts) {
+    return {
+      allowed: false,
+      remaining: 0,
+      retryAfterSec: Math.max(1, Math.ceil((record.resetAt - now) / 1000))
+    }
+  }
+  record.count += 1
+  return { allowed: true, remaining: Math.max(0, maxAttempts - record.count), retryAfterSec: 0 }
+}
+
 export function resetRateLimit(key) {
   rateLimitMap.delete(key)
 }
 
-/**
- * Стандартные HTTP Security Headers (OWASP / Helmet стандарты безопасности)
- */
 export const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'X-Frame-Options': 'DENY',
-  'X-XSS-Protection': '1; mode=block',
-  'Referrer-Policy': 'strict-origin-when-cross-origin'
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Permissions-Policy': 'camera=(), microphone=(), geolocation=(self)'
+}
+
+export const API_CSP = "default-src 'none'; frame-ancestors 'none'"
+
+export function getAppHtmlCsp(isDev = false) {
+  const scriptSrc = isDev ? "'self' 'unsafe-inline'" : "'self'"
+  return [
+    "default-src 'self'",
+    `script-src ${scriptSrc}`,
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+    "font-src 'self' data: https://fonts.gstatic.com",
+    "img-src 'self' data: blob: https://*.tile.openstreetmap.org https://*.tile-cyclosm.openstreetmap.fr https://server.arcgisonline.com https://tiles.stadiamaps.com",
+    "connect-src 'self' https://api.open-meteo.com https://valhalla1.openstreetmap.de https://routing.openstreetmap.de https://router.project-osrm.org https://brouter.de https://*.tile.openstreetmap.org https://*.tile-cyclosm.openstreetmap.fr https://server.arcgisonline.com ws://localhost:* ws://127.0.0.1:*",
+    "worker-src 'self'",
+    "manifest-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'"
+  ].join('; ')
 }

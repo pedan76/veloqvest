@@ -5,7 +5,7 @@
    ══════════════════════════════════════════════════ */
 
 :root {
-  /* Фирменная палитра MapMagic */
+  /* Фирменная палитра VeloQuest */
   --header-bg: #222024;
   /* Тёмно-графитовый верхний бар и меню */
   --header-item: #2f2d33;
@@ -28,7 +28,7 @@
   --border-focus: #ffc72c;
   /* Золотистый фокус */
 
-  /* Акценты MapMagic */
+  /* Акценты VeloQuest */
   --yellow: #ffc72c;
   /* Фирменный жёлтый кнопки "+ Добавить" и "Зарегистрироваться" */
   --yellow-hover: #ffd54f;
@@ -36,7 +36,7 @@
   --yellow-bg: #fff8e1;
 
   --track-pink: #e11d48;
-  /* Розово-малиновый трек маршрута MapMagic */
+  /* Розово-малиновый трек маршрута VeloQuest */
   --track-hover: #be123c;
 
   --green: #10b981;
@@ -123,7 +123,7 @@ button {
   background: var(--bg-page);
 }
 
-/* ── TOPBAR (MapMagic Header с навигацией) ─────────── */
+/* ── TOPBAR (VeloQuest Header с навигацией) ─────────── */
 
 .topbar {
   height: 60px;
@@ -369,7 +369,7 @@ button {
   margin-left: 2px;
 }
 
-/* Верхняя навигация (вкладки в хедере MapMagic) */
+/* Верхняя навигация (вкладки в хедере VeloQuest) */
 .topbar-nav {
   display: flex;
   align-items: center;
@@ -573,7 +573,7 @@ button {
   line-height: 1.5;
 }
 
-/* ── MAP TOOLS (Плавающие панели MapMagic) ────────── */
+/* ── MAP TOOLS (Плавающие панели VeloQuest) ────────── */
 
 .map-tools {
   display: grid;
@@ -1392,7 +1392,7 @@ button {
   max-width: calc(100% - 20px);
 }
 
-/* ── BUTTONS (В стиле MapMagic "+ Добавить" / Жёлтый) ── */
+/* ── BUTTONS (В стиле VeloQuest "+ Добавить" / Жёлтый) ── */
 
 .green-button,
 .grey-button {
@@ -2254,7 +2254,7 @@ button {
   line-height: 1.5;
 }
 
-/* ── CARDS (Светлые карточки MapMagic) ────────────── */
+/* ── CARDS (Светлые карточки VeloQuest) ────────────── */
 
 .feature-card {
   background: var(--bg-card);

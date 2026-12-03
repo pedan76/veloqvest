@@ -5,6 +5,10 @@ services:
     plan: free
     buildCommand: npm install && npm run build
     startCommand: npm start
+    healthCheckPath: /api/status
     envVars:
       - key: NODE_VERSION
         value: 22.12.0
+      # Optional Persistent Disk (requires Render paid disk add-on):
+      # Attach disk mounted at /var/data and set DB_PATH=/var/data/veloquest.sqlite
+      # On free plan without disk, users can back up / restore data via Profile -> Backup JSON.

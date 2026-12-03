@@ -1,13 +1,23 @@
-import crypto from 'node:crypto'
 import {
-  timingSafeCompare,
   sanitizeInput,
-  checkRateLimit
+  timingSafeCompare,
+  checkRateLimit,
+  resetRateLimit,
+  generateSecureCode,
+  generateSessionToken,
+  signValue,
+  verifySignedValue,
+  parseCookies,
+  serializeCookie,
+  isSecureRequest
 } from './security.js'
+import { sendVerificationEmail } from './mailer.js'
 
-/**
- * Инициализация таблиц доверенных устройств и 2FA-челленджей входа
- */
+const CHALLENGE_TTL_MS = 10 * 60 * 1000
+const RESEND_COOLDOWN_MS = 45 * 1000
+const MAX_2FA_ATTEMPTS = 5
+export const DEVICE_TRUST_COOKIE = 'vq_device'
+
 export function init2FATables(db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS trusted_devices (
@@ -21,7 +31,6 @@ export function init2FATables(db) {
       UNIQUE(user_id, device_id),
       FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
     );
-
     CREATE INDEX IF NOT EXISTS idx_trusted_devices_user ON trusted_devices(user_id);
 
     CREATE TABLE IF NOT EXISTS login_2fa_challenges (
@@ -36,373 +45,360 @@ export function init2FATables(db) {
       last_sent_at INTEGER NOT NULL DEFAULT 0,
       FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
     );
-
     CREATE INDEX IF NOT EXISTS idx_login_2fa_user_dev ON login_2fa_challenges(user_id, device_id);
   `)
 }
 
-/**
- * Валидация и очистка идентификатора устройства
- */
 export function normalizeDeviceId(deviceId) {
-  if (!deviceId || typeof deviceId !== 'string') return ''
-  const clean = deviceId.trim()
-  if (!/^[a-zA-Z0-9_-]{12,80}$/.test(clean)) return ''
-  return clean
+  const clean = String(deviceId || '')
+    .trim()
+    .replace(/[^a-zA-Z0-9._:-]/g, '')
+    .slice(0, 128)
+  return clean.length >= 6 ? clean : ''
+}
+
+export function maskEmail(email) {
+  const raw = String(email || '').trim()
+  const at = raw.indexOf('@')
+  if (at <= 1) return '***'
+  const local = raw.slice(0, at)
+  const domain = raw.slice(at)
+  const shown = local.slice(0, Math.min(2, local.length))
+  return `${shown}${'*'.repeat(Math.max(2, local.length - shown.length))}${domain}`
 }
 
 /**
- * Проверка, является ли устройство доверенным для данного пользователя
+ * Verifies device trust using BOTH a cryptographic HMAC-signed HttpOnly cookie
+ * issued by the server and a matching record inside trusted_devices.
+ * Never trusts an unsigned client-controlled deviceId alone.
  */
-export function isDeviceTrusted(db, userId, deviceId, ip = '') {
-  const cleanId = normalizeDeviceId(deviceId)
-  if (!userId || !cleanId) return false
+export function isDeviceTrusted(db, { req, userId, deviceId, secret, ip = '' }) {
+  const normDev = normalizeDeviceId(deviceId)
+  if (!userId || !normDev || !secret) return false
+
+  const cookies = parseCookies(req)
+  const signedCookie = cookies[DEVICE_TRUST_COOKIE]
+  if (!signedCookie) return false
+
+  const verifiedPayload = verifySignedValue(signedCookie, secret)
+  if (!verifiedPayload) return false
+
+  const sepIdx = verifiedPayload.indexOf(':')
+  if (sepIdx <= 0) return false
+  const cookieUserId = verifiedPayload.slice(0, sepIdx)
+  const cookieDeviceId = verifiedPayload.slice(sepIdx + 1)
+
+  if (!timingSafeCompare(cookieUserId, userId) || !timingSafeCompare(cookieDeviceId, normDev)) {
+    return false
+  }
 
   const row = db
     .prepare('SELECT id FROM trusted_devices WHERE user_id = ? AND device_id = ?')
-    .get(userId, cleanId)
-
+    .get(userId, normDev)
   if (!row) return false
 
-  try {
-    db.prepare('UPDATE trusted_devices SET last_used_at = ?, ip = COALESCE(NULLIF(?, \'\'), ip) WHERE id = ?')
-      .run(new Date().toISOString(), sanitizeInput(ip, 64), row.id)
-  } catch { }
-
+  db.prepare('UPDATE trusted_devices SET last_used_at = ?, ip = ? WHERE id = ?')
+    .run(new Date().toISOString(), String(ip || '').slice(0, 80), row.id)
   return true
 }
 
-/**
- * Сохранение или обновление доверенного устройства пользователя
- */
-export function trustUserDevice(db, { userId, deviceId, deviceName = '', ip = '' }) {
-  const cleanId = normalizeDeviceId(deviceId)
-  if (!userId || !cleanId) return null
-
+export function trustUserDevice(db, { userId, deviceId, deviceName = '', ip = '', secret = '', req = null }) {
+  const normDev = normalizeDeviceId(deviceId)
+  if (!userId || !normDev) return { cookieHeader: null }
   const now = new Date().toISOString()
-  const cleanName = sanitizeInput(deviceName, 80) || 'Браузер'
-  const cleanIp = sanitizeInput(ip, 64)
-  const recordId = 'dev_' + crypto.randomBytes(8).toString('hex')
+  const cleanName = sanitizeInput(deviceName || 'Неизвестное устройство', 120)
+  const cleanIp = String(ip || '').slice(0, 80)
+  const existing = db
+    .prepare('SELECT id FROM trusted_devices WHERE user_id = ? AND device_id = ?')
+    .get(userId, normDev)
 
-  db.prepare(`
-    INSERT INTO trusted_devices (id, user_id, device_id, device_name, ip, last_used_at, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(user_id, device_id) DO UPDATE SET
-      device_name = COALESCE(NULLIF(excluded.device_name, ''), trusted_devices.device_name),
-      ip = COALESCE(NULLIF(excluded.ip, ''), trusted_devices.ip),
-      last_used_at = excluded.last_used_at
-  `).run(recordId, userId, cleanId, cleanName, cleanIp, now, now)
+  if (existing) {
+    db.prepare('UPDATE trusted_devices SET device_name = ?, ip = ?, last_used_at = ? WHERE id = ?')
+      .run(cleanName, cleanIp, now, existing.id)
+  } else {
+    const id = `dev_${generateSessionToken(10)}`
+    db.prepare(
+      'INSERT INTO trusted_devices (id, user_id, device_id, device_name, ip, last_used_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    ).run(id, userId, normDev, cleanName, cleanIp, now, now)
+  }
 
-  return recordId
+  if (!secret) return { cookieHeader: null }
+  const signed = signValue(`${userId}:${normDev}`, secret)
+  const cookieHeader = serializeCookie(DEVICE_TRUST_COOKIE, signed, {
+    maxAge: 60 * 60 * 24 * 60,
+    httpOnly: true,
+    sameSite: 'Lax',
+    secure: isSecureRequest(req)
+  })
+  return { cookieHeader }
 }
 
-/**
- * Создание или переиспользование 2FA-челленджа при входе с нового устройства
- */
-export async function createOrReuseLogin2FAChallenge(db, { user, deviceId, deviceName, ip, sendEmailFn }) {
+export async function createOrReuseLogin2FAChallenge(db, { user, deviceId, deviceName = '', ip = '' }) {
+  const normDev = normalizeDeviceId(deviceId) || `sess_${generateSessionToken(8)}`
+  const cleanName = sanitizeInput(deviceName || 'Веб-браузер', 120)
   const now = Date.now()
-  const cleanDeviceId = normalizeDeviceId(deviceId)
-  const cleanDeviceName = sanitizeInput(deviceName, 80) || 'Новое устройство'
 
-  // Очищаем просроченные челленджи
   db.prepare('DELETE FROM login_2fa_challenges WHERE expires_at < ?').run(now)
 
-  // Если на это устройство код уже был отправлен менее минуты назад — даём ввести его, не спамя почтой
-  if (cleanDeviceId) {
-    const existing = db.prepare(`
-      SELECT token, last_sent_at FROM login_2fa_challenges
-      WHERE user_id = ? AND device_id = ? AND expires_at > ? AND attempts < 5
-      LIMIT 1
-    `).get(user.id, cleanDeviceId, now)
+  const existing = db
+    .prepare('SELECT * FROM login_2fa_challenges WHERE user_id = ? AND device_id = ? AND expires_at > ?')
+    .get(user.id, normDev, now)
 
-    if (existing && (now - existing.last_sent_at < 60 * 1000)) {
-      return {
-        ok: true,
-        reused: true,
-        challengeToken: existing.token,
-        email: user.email,
-        deviceName: cleanDeviceName,
-        message: `Код подтверждения уже отправлен на ${user.email}. Введите его из письма.`
-      }
-    }
-  }
-
-  const ipLimit = checkRateLimit(`send_2fa_ip:${ip}`, { maxRequests: 8, windowMs: 10 * 60 * 1000 })
-  if (!ipLimit.allowed) {
+  if (existing && now - Number(existing.last_sent_at || 0) < RESEND_COOLDOWN_MS) {
     return {
-      ok: false,
-      errorStatus: 429,
-      error: `Слишком много запросов кода подтверждения. Подождите ${ipLimit.retryAfterSec} сек.`
+      ok: true,
+      reused: true,
+      challengeToken: existing.token,
+      maskedEmail: maskEmail(user.email),
+      cooldownSec: Math.ceil((RESEND_COOLDOWN_MS - (now - Number(existing.last_sent_at || 0))) / 1000)
     }
   }
 
-  const emailLimit = checkRateLimit(`send_2fa_email:${user.email}`, { maxRequests: 1, windowMs: 60 * 1000 })
-  if (!emailLimit.allowed) {
-    return {
-      ok: false,
-      errorStatus: 429,
-      error: `Пожалуйста, подождите ${emailLimit.retryAfterSec} сек. перед повторной отправкой кода.`
-    }
-  }
+  const code = generateSecureCode(6)
+  const token = existing ? existing.token : `2fa_${generateSessionToken(24)}`
+  const expiresAt = now + CHALLENGE_TTL_MS
 
-  const code = String(crypto.randomInt(100000, 1000000))
-  const token = crypto.randomBytes(24).toString('hex')
-  const expiresAt = now + 10 * 60 * 1000
-
-  db.prepare('DELETE FROM login_2fa_challenges WHERE user_id = ? AND device_id = ?')
-    .run(user.id, cleanDeviceId)
-
-  db.prepare(`
-    INSERT INTO login_2fa_challenges (token, user_id, email, device_id, device_name, code, expires_at, attempts, last_sent_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)
-  `).run(token, user.id, user.email, cleanDeviceId, cleanDeviceName, code, expiresAt, now)
-
-  const mailResult = await sendEmailFn({
+  const mailRes = await sendVerificationEmail({
     to: user.email,
     code,
     type: 'login_2fa',
-    deviceName: cleanDeviceName
+    deviceName: cleanName,
+    ip,
+    name: user.name
   })
 
-  if (!mailResult.sent) {
-    db.prepare('DELETE FROM login_2fa_challenges WHERE token = ?').run(token)
+  if (!mailRes.sent) {
     return {
       ok: false,
-      errorStatus: 500,
-      error: mailResult.error || 'Не удалось отправить 2FA-код подтверждения на почту'
+      error: mailRes.error || 'Не удалось отправить код двухфакторной аутентификации.'
     }
   }
 
-  console.log(`[VeloQuest 2FA] Код подтверждения входа с нового устройства (${cleanDeviceName}) отправлен на ${user.email}`)
+  if (existing) {
+    db.prepare(
+      'UPDATE login_2fa_challenges SET code = ?, expires_at = ?, attempts = 0, last_sent_at = ?, device_name = ? WHERE token = ?'
+    ).run(code, expiresAt, now, cleanName, token)
+  } else {
+    db.prepare(
+      'INSERT INTO login_2fa_challenges (token, user_id, email, device_id, device_name, code, expires_at, attempts, last_sent_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)'
+    ).run(token, user.id, user.email, normDev, cleanName, code, expiresAt, now)
+  }
 
   return {
     ok: true,
-    reused: false,
     challengeToken: token,
-    email: user.email,
-    deviceName: cleanDeviceName,
-    message: `Вход с нового устройства. Код подтверждения отправлен на ${user.email}.`
+    maskedEmail: maskEmail(user.email),
+    expiresInSec: Math.floor(CHALLENGE_TTL_MS / 1000)
   }
 }
 
-/**
- * Проверка 2FA-кода для завершения входа
- */
-export function verifyLogin2FAChallenge(db, { challengeToken, code, ip = '', trustDevice = true }) {
-  const cleanToken = sanitizeInput(challengeToken, 100)
-  const cleanCode = sanitizeInput(code, 10)
-
-  if (!cleanToken || !cleanCode) {
-    return { ok: false, errorStatus: 400, error: 'Необходимо указать токен и 6-значный код' }
+export function verifyLogin2FAChallenge(db, { challengeToken, code, ip = '', trustDevice = true, secret = '', req = null }) {
+  const token = String(challengeToken || '').trim()
+  const enteredCode = String(code || '').trim()
+  if (!token || !enteredCode) {
+    return { ok: false, status: 400, error: 'Укажите токен входа и код подтверждения.' }
   }
 
-  const row = db
-    .prepare('SELECT token, user_id, email, device_id, device_name, code, expires_at, attempts FROM login_2fa_challenges WHERE token = ?')
-    .get(cleanToken)
-
-  if (!row) {
-    return { ok: false, errorStatus: 400, error: 'Сессия подтверждения не найдена или устарела. Войдите заново.' }
+  const challenge = db.prepare('SELECT * FROM login_2fa_challenges WHERE token = ?').get(token)
+  if (!challenge) {
+    return { ok: false, status: 400, error: 'Сессия подтверждения не найдена или истекла.' }
+  }
+  if (Date.now() > Number(challenge.expires_at)) {
+    db.prepare('DELETE FROM login_2fa_challenges WHERE token = ?').run(token)
+    return { ok: false, status: 400, error: 'Срок действия кода истёк. Войдите снова.' }
+  }
+  if (Number(challenge.attempts || 0) >= MAX_2FA_ATTEMPTS) {
+    db.prepare('DELETE FROM login_2fa_challenges WHERE token = ?').run(token)
+    return { ok: false, status: 429, error: 'Превышено количество попыток ввода кода 2FA.' }
   }
 
-  if (row.attempts >= 5) {
-    db.prepare('DELETE FROM login_2fa_challenges WHERE token = ?').run(cleanToken)
+  if (!timingSafeCompare(challenge.code, enteredCode)) {
+    db.prepare('UPDATE login_2fa_challenges SET attempts = attempts + 1 WHERE token = ?').run(token)
+    const remaining = MAX_2FA_ATTEMPTS - (Number(challenge.attempts || 0) + 1)
     return {
       ok: false,
-      errorStatus: 429,
-      error: 'Превышено количество попыток ввода кода. Код аннулирован — выполните вход заново.'
+      status: 400,
+      error: remaining > 0 ? `Неверный код. Осталось попыток: ${remaining}` : 'Код заблокирован после неверных попыток.'
     }
   }
 
-  if (Date.now() > row.expires_at) {
-    db.prepare('DELETE FROM login_2fa_challenges WHERE token = ?').run(cleanToken)
-    return { ok: false, errorStatus: 400, error: 'Срок действия кода истёк. Запросите новый код или войдите заново.' }
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(challenge.user_id)
+  if (!user) {
+    db.prepare('DELETE FROM login_2fa_challenges WHERE token = ?').run(token)
+    return { ok: false, status: 404, error: 'Пользователь не найден.' }
   }
 
-  if (!timingSafeCompare(row.code, cleanCode)) {
-    db.prepare('UPDATE login_2fa_challenges SET attempts = attempts + 1 WHERE token = ?').run(cleanToken)
-    const left = Math.max(0, 5 - (row.attempts + 1))
-    return { ok: false, errorStatus: 400, error: `Неверный код. Осталось попыток: ${left}` }
-  }
-
-  db.prepare('DELETE FROM login_2fa_challenges WHERE token = ?').run(cleanToken)
-
-  if (trustDevice && row.device_id) {
-    trustUserDevice(db, {
-      userId: row.user_id,
-      deviceId: row.device_id,
-      deviceName: row.device_name,
-      ip
+  let extraCookies = []
+  if (trustDevice) {
+    const trusted = trustUserDevice(db, {
+      userId: user.id,
+      deviceId: challenge.device_id,
+      deviceName: challenge.device_name,
+      ip,
+      secret,
+      req
     })
+    if (trusted.cookieHeader) extraCookies.push(trusted.cookieHeader)
   }
 
-  return { ok: true, userId: row.user_id }
+  db.prepare('DELETE FROM login_2fa_challenges WHERE token = ?').run(token)
+  return {
+    ok: true,
+    user,
+    deviceId: challenge.device_id,
+    deviceName: challenge.device_name,
+    extraCookies
+  }
 }
 
-/**
- * Повторная отправка 2FA-кода по активному challengeToken
- */
-export async function resendLogin2FAChallenge(db, { challengeToken, ip, sendEmailFn }) {
-  const cleanToken = sanitizeInput(challengeToken, 100)
-  if (!cleanToken) {
-    return { ok: false, errorStatus: 400, error: 'Токен сессии обязателен' }
-  }
+export async function resendLogin2FAChallenge(db, { challengeToken, ip = '' }) {
+  const token = String(challengeToken || '').trim()
+  if (!token) return { ok: false, status: 400, error: 'Не указан токен входа.' }
 
-  const row = db
-    .prepare('SELECT token, user_id, email, device_name, last_sent_at FROM login_2fa_challenges WHERE token = ?')
-    .get(cleanToken)
-
-  if (!row) {
-    return { ok: false, errorStatus: 400, error: 'Сессия подтверждения не найдена или истекла. Повторите вход.' }
+  const challenge = db.prepare('SELECT * FROM login_2fa_challenges WHERE token = ?').get(token)
+  if (!challenge) {
+    return { ok: false, status: 400, error: 'Сессия подтверждения не найдена.' }
   }
 
   const now = Date.now()
-  const elapsed = now - (row.last_sent_at || 0)
-  if (elapsed < 60 * 1000) {
-    const waitSec = Math.ceil((60 * 1000 - elapsed) / 1000)
-    return { ok: false, errorStatus: 429, error: `Подождите ${waitSec} сек. перед повторной отправкой кода.` }
+  if (now - Number(challenge.last_sent_at || 0) < RESEND_COOLDOWN_MS) {
+    const waitSec = Math.ceil((RESEND_COOLDOWN_MS - (now - Number(challenge.last_sent_at || 0))) / 1000)
+    return { ok: false, status: 429, error: `Подождите ${waitSec} сек. перед повторной отправкой.` }
   }
 
-  const ipLimit = checkRateLimit(`send_2fa_ip:${ip}`, { maxRequests: 8, windowMs: 10 * 60 * 1000 })
-  if (!ipLimit.allowed) {
-    return {
-      ok: false,
-      errorStatus: 429,
-      error: `Слишком много запросов кода. Подождите ${ipLimit.retryAfterSec} сек.`
-    }
-  }
+  const user = db.prepare('SELECT id, name, email FROM users WHERE id = ?').get(challenge.user_id)
+  if (!user) return { ok: false, status: 404, error: 'Пользователь не найден.' }
 
-  const newCode = String(crypto.randomInt(100000, 1000000))
-  const expiresAt = now + 10 * 60 * 1000
-
-  db.prepare(`
-    UPDATE login_2fa_challenges
-    SET code = ?, expires_at = ?, attempts = 0, last_sent_at = ?
-    WHERE token = ?
-  `).run(newCode, expiresAt, now, cleanToken)
-
-  const mailResult = await sendEmailFn({
-    to: row.email,
+  const newCode = generateSecureCode(6)
+  const mailRes = await sendVerificationEmail({
+    to: user.email,
     code: newCode,
     type: 'login_2fa',
-    deviceName: row.device_name
+    deviceName: challenge.device_name,
+    ip,
+    name: user.name
   })
 
-  if (!mailResult.sent) {
-    return {
-      ok: false,
-      errorStatus: 500,
-      error: mailResult.error || 'Не удалось повторно отправить письмо с кодом'
-    }
+  if (!mailRes.sent) {
+    return { ok: false, status: 500, error: mailRes.error || 'Не удалось повторно отправить код.' }
   }
 
-  return {
-    ok: true,
-    message: `Новый код подтверждения отправлен на ${row.email}.`
-  }
+  db.prepare(
+    'UPDATE login_2fa_challenges SET code = ?, expires_at = ?, attempts = 0, last_sent_at = ? WHERE token = ?'
+  ).run(newCode, now + CHALLENGE_TTL_MS, now, token)
+
+  return { ok: true, maskedEmail: maskEmail(user.email) }
 }
 
-/**
- * Обработчик API-маршрутов 2FA и доверенных устройств (общий для Vite и server.js)
- */
 export async function handleAuth2FARoutes({
-  db,
   pathname,
   req,
   res,
-  url,
+  db,
+  ip,
+  secret,
   parseBody,
   sendJson,
-  getClientIp,
-  sendVerificationEmail,
-  buildSafeUser
+  requireAuth,
+  sanitizeUser,
+  issueSession,
+  syncUserStatsFromRides,
+  getUserStats
 }) {
-  // Проверка 2FA-кода при входе с нового устройства
-  if (pathname === '/api/auth/verify-2fa' && req.method === 'POST') {
-    const ip = getClientIp(req)
-    const { challengeToken, code, trustDevice } = await parseBody(req)
+  // POST /api/auth/2fa/verify
+  if (pathname === '/api/auth/2fa/verify' && req.method === 'POST') {
+    const rl = checkRateLimit(`2fa_verify:${ip}`, 12, 5 * 60 * 1000)
+    if (!rl.allowed) {
+      return sendJson(res, 429, { error: `Слишком много попыток. Подождите ${rl.retryAfterSec} сек.` }), true
+    }
+
+    const body = await parseBody(req)
+    const tokenKey = `2fa_tok:${String(body.challengeToken || '').slice(0, 64)}`
+    const rlToken = checkRateLimit(tokenKey, 6, 5 * 60 * 1000)
+    if (!rlToken.allowed) {
+      return sendJson(res, 429, { error: `Повторите через ${rlToken.retryAfterSec} сек.` }), true
+    }
+
     const result = verifyLogin2FAChallenge(db, {
-      challengeToken,
-      code,
+      challengeToken: body.challengeToken,
+      code: body.code,
       ip,
-      trustDevice: trustDevice !== false
+      trustDevice: body.trustDevice !== false,
+      secret,
+      req
     })
 
     if (!result.ok) {
-      sendJson(res, result.errorStatus || 400, { error: result.error })
+      sendJson(res, result.status || 400, { error: result.error })
       return true
     }
 
-    const user = db
-      .prepare('SELECT id, name, username, email, phone, bike_model, registered_at FROM users WHERE id = ?')
-      .get(result.userId)
+    resetRateLimit(`2fa_verify:${ip}`)
+    resetRateLimit(tokenKey)
 
-    if (!user) {
-      sendJson(res, 404, { error: 'Пользователь не найден' })
-      return true
-    }
+    syncUserStatsFromRides(result.user.id)
+    const stats = getUserStats(result.user.id)
+    const { setCookies } = issueSession(req, result.user, {
+      deviceId: result.deviceId,
+      deviceName: result.deviceName,
+      extraCookies: result.extraCookies
+    })
 
-    sendJson(res, 200, { ok: true, user: buildSafeUser(user) })
+    sendJson(
+      res,
+      200,
+      {
+        ok: true,
+        user: { ...sanitizeUser(result.user), ...stats }
+      },
+      { 'Set-Cookie': setCookies }
+    )
     return true
   }
 
-  // Повторная отправка 2FA-кода
-  if (pathname === '/api/auth/resend-2fa' && req.method === 'POST') {
-    const ip = getClientIp(req)
-    const { challengeToken } = await parseBody(req)
+  // POST /api/auth/2fa/resend
+  if (pathname === '/api/auth/2fa/resend' && req.method === 'POST') {
+    const rl = checkRateLimit(`2fa_resend:${ip}`, 6, 5 * 60 * 1000)
+    if (!rl.allowed) {
+      sendJson(res, 429, { error: `Подождите ${rl.retryAfterSec} сек.` })
+      return true
+    }
+    const body = await parseBody(req)
     const result = await resendLogin2FAChallenge(db, {
-      challengeToken,
-      ip,
-      sendEmailFn: sendVerificationEmail
+      challengeToken: body.challengeToken,
+      ip
     })
-
     if (!result.ok) {
-      sendJson(res, result.errorStatus || 400, { error: result.error })
+      sendJson(res, result.status || 400, { error: result.error })
       return true
     }
-
-    sendJson(res, 200, { ok: true, message: result.message })
+    sendJson(res, 200, { ok: true, maskedEmail: result.maskedEmail })
     return true
   }
 
-  // Список доверенных устройств пользователя
+  // GET /api/auth/devices — strict authenticated ownership
   if (pathname === '/api/auth/devices' && req.method === 'GET') {
-    const userId = url.searchParams.get('userId')
-    const currentDeviceId = normalizeDeviceId(url.searchParams.get('deviceId') || '')
-    if (!userId) {
-      sendJson(res, 400, { error: 'userId обязателен' })
-      return true
-    }
-
-    const rows = db.prepare(`
-      SELECT id, device_id, device_name, ip, last_used_at, created_at
-      FROM trusted_devices
-      WHERE user_id = ?
-      ORDER BY last_used_at DESC
-    `).all(userId)
-
-    const devices = rows.map(d => ({
-      id: d.id,
-      deviceName: d.device_name || 'Устройство',
-      ip: d.ip || '',
-      lastUsedAt: d.last_used_at,
-      createdAt: d.created_at,
-      isCurrent: Boolean(currentDeviceId && d.device_id === currentDeviceId)
-    }))
-
+    const session = requireAuth(req, res)
+    if (!session) return true
+    const devices = db
+      .prepare('SELECT id, device_id, device_name, ip, last_used_at, created_at FROM trusted_devices WHERE user_id = ? ORDER BY last_used_at DESC')
+      .all(session.user.id)
     sendJson(res, 200, { ok: true, devices })
     return true
   }
 
-  // Отзыв доверенного устройства (при следующем входе с него потребуется 2FA)
+  // DELETE /api/auth/devices/:id — strict authenticated ownership
   if (pathname.startsWith('/api/auth/devices/') && req.method === 'DELETE') {
-    const recordId = decodeURIComponent(pathname.replace('/api/auth/devices/', '')).trim()
-    const userId = url.searchParams.get('userId')
-    if (!recordId || !userId) {
-      sendJson(res, 400, { error: 'id устройства и userId обязательны' })
+    const session = requireAuth(req, res)
+    if (!session) return true
+    const recordId = decodeURIComponent(pathname.split('/').pop() || '')
+    const info = db
+      .prepare('DELETE FROM trusted_devices WHERE id = ? AND user_id = ?')
+      .run(recordId, session.user.id)
+    if (!info.changes) {
+      sendJson(res, 404, { error: 'Устройство не найдено.' })
       return true
     }
-
-    db.prepare('DELETE FROM trusted_devices WHERE id = ? AND user_id = ?').run(recordId, userId)
     sendJson(res, 200, { ok: true })
     return true
   }

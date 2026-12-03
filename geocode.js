@@ -580,18 +580,27 @@ export async function searchBishkekAddressesServer(query, nearCoord = null) {
 
 function parseCoordPair(raw) {
   const parts = String(raw || '').split(',').map(Number)
-  if (parts.length !== 2 || !Number.isFinite(parts[0]) || !Number.isFinite(parts[1])) return null
+  if (
+    parts.length !== 2 ||
+    !Number.isFinite(parts[0]) ||
+    !Number.isFinite(parts[1]) ||
+    parts[0] < -90 || parts[0] > 90 ||
+    parts[1] < -180 || parts[1] > 180
+  ) {
+    return null
+  }
   return parts
 }
 
-export async function searchBikeRouteServer(fromCoord, toCoord, withSteps = false) {
-  const key = `${fromCoord[0].toFixed(5)},${fromCoord[1].toFixed(5)}|${toCoord[0].toFixed(5)},${toCoord[1].toFixed(5)}|${withSteps ? 1 : 0}`
+export async function searchBikeRouteServer(fromCoord, toCoord, withSteps = false, mode = 'comfortable') {
+  const cleanMode = ['bikelanes', 'comfortable', 'fast'].includes(mode) ? mode : 'comfortable'
+  const key = `${fromCoord[0].toFixed(5)},${fromCoord[1].toFixed(5)}|${toCoord[0].toFixed(5)},${toCoord[1].toFixed(5)}|${withSteps ? 1 : 0}|${cleanMode}`
   const cached = routeCache.get(key)
   if (cached && Date.now() - cached.ts < CACHE_TTL_MS) {
     return cached.route
   }
 
-  const found = await fetchBestBikeRoute(fromCoord, toCoord, withSteps, 6000)
+  const found = await fetchBestBikeRoute(fromCoord, toCoord, withSteps, 6000, null, cleanMode)
 
   if (found) {
     if (routeCache.size >= 200) {
@@ -603,9 +612,16 @@ export async function searchBikeRouteServer(fromCoord, toCoord, withSteps = fals
   return found
 }
 
-export async function handleGeocodeRoute({ pathname, url, req, res, sendJson }) {
+export async function handleGeocodeRoute({ pathname, url, req, res, sendJson, checkRateLimit, ip }) {
   if (pathname === '/api/geocode' && req.method === 'GET') {
-    const q = url.searchParams.get('q') || ''
+    if (typeof checkRateLimit === 'function') {
+      const rl = checkRateLimit(`geocode:${ip || 'unknown'}`, 45, 60 * 1000)
+      if (!rl.allowed) {
+        sendJson(res, 429, { ok: false, error: 'Слишком много поисковых запросов. Подождите немного.' })
+        return true
+      }
+    }
+    const q = String(url.searchParams.get('q') || '').slice(0, 180)
     const near = parseCoordPair(url.searchParams.get('near'))
     const results = await searchBishkekAddressesServer(q, near)
     sendJson(res, 200, { ok: true, results })
@@ -613,14 +629,22 @@ export async function handleGeocodeRoute({ pathname, url, req, res, sendJson }) 
   }
 
   if (pathname === '/api/route' && req.method === 'GET') {
+    if (typeof checkRateLimit === 'function') {
+      const rl = checkRateLimit(`route:${ip || 'unknown'}`, 45, 60 * 1000)
+      if (!rl.allowed) {
+        sendJson(res, 429, { ok: false, error: 'Слишком много запросов маршрута. Подождите немного.' })
+        return true
+      }
+    }
     const fromCoord = parseCoordPair(url.searchParams.get('from'))
     const toCoord = parseCoordPair(url.searchParams.get('to'))
     const withSteps = url.searchParams.get('steps') === '1' || url.searchParams.get('steps') === 'true'
+    const mode = String(url.searchParams.get('mode') || 'comfortable').toLowerCase()
     if (!fromCoord || !toCoord) {
       sendJson(res, 400, { ok: false, error: 'Invalid coordinates' })
       return true
     }
-    const route = await searchBikeRouteServer(fromCoord, toCoord, withSteps)
+    const route = await searchBikeRouteServer(fromCoord, toCoord, withSteps, mode)
     if (!route) {
       sendJson(res, 502, { ok: false, error: 'Routing providers unavailable' })
       return true
