@@ -91,7 +91,8 @@ function createSimulationStorage({ quotaBytes = Infinity } = {}) {
     configurable: true,
     value: {
       locks: {
-        async request(name, cb) {
+        async request(name, optsOrCb, maybeCb) {
+          const cb = typeof optsOrCb === 'function' ? optsOrCb : maybeCb
           const prev = locks.get(name) || Promise.resolve()
           let release
           const cur = new Promise((r) => { release = r })

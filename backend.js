@@ -1037,12 +1037,26 @@ export function createVeloquestBackend(options = {}) {
         return true
       }
 
-      // GET /api/routes — strictly authenticated own routes
+      // GET /api/routes — strictly authenticated own routes with safe pagination
       if (pathname === '/api/routes' && req.method === 'GET') {
         const session = await requireAuth(req, res)
         if (!session) return true
-        const rows = await db.all('SELECT * FROM routes WHERE user_id = ? ORDER BY created_at DESC LIMIT 500', session.user.id)
-        jsonSend(res, 200, { ok: true, routes: rows.map(formatRouteRow) })
+        const limit = Math.max(1, Math.min(5000, Number(url.searchParams.get('limit')) || 500))
+        const offset = Math.max(0, Number(url.searchParams.get('offset')) || 0)
+        const countRow = await db.get('SELECT COUNT(*) as total FROM routes WHERE user_id = ?', session.user.id)
+        const total = Number(countRow?.total || 0)
+        const rows = await db.all(
+          'SELECT * FROM routes WHERE user_id = ? ORDER BY created_at DESC LIMIT ? OFFSET ?',
+          session.user.id,
+          limit,
+          offset
+        )
+        jsonSend(res, 200, {
+          ok: true,
+          routes: rows.map(formatRouteRow),
+          total,
+          hasMore: offset + rows.length < total
+        })
         return true
       }
 
@@ -1797,8 +1811,10 @@ export function createVeloquestBackend(options = {}) {
 
         const id = `msg_${Date.now()}_${generateSessionToken(5)}`
         const createdAt = new Date().toISOString()
-        await db.run(
-          'INSERT INTO messages (id, sender_id, receiver_id, text, type, payload, client_msg_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        const insertRes = await db.run(
+          `INSERT INTO messages (id, sender_id, receiver_id, text, type, payload, client_msg_id, created_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT (sender_id, client_msg_id) WHERE client_msg_id IS NOT NULL DO NOTHING`,
           id,
           session.user.id,
           receiverId,
@@ -1809,17 +1825,58 @@ export function createVeloquestBackend(options = {}) {
           createdAt
         )
 
+        if (clientMessageId && insertRes.changes === 0) {
+          const dupMsg = await db.get(
+            'SELECT id, sender_id, receiver_id, text, type, payload, client_msg_id, created_at FROM messages WHERE sender_id = ? AND client_msg_id = ?',
+            session.user.id,
+            clientMessageId
+          )
+          if (dupMsg) {
+            jsonSend(res, 200, {
+              ok: true,
+              status: 'already_saved',
+              persisted: true,
+              deduplicated: true,
+              messageId: dupMsg.id,
+              message: {
+                id: dupMsg.id,
+                senderId: dupMsg.sender_id,
+                receiverId: dupMsg.receiver_id,
+                text: dupMsg.text || '',
+                type: dupMsg.type || 'text',
+                payload: safeJsonParse(dupMsg.payload, null),
+                clientMessageId: dupMsg.client_msg_id,
+                createdAt: dupMsg.created_at
+              }
+            })
+            return true
+          }
+        }
+
+        const persistedRow = await db.get(
+          'SELECT id, sender_id, receiver_id, text, type, payload, client_msg_id, created_at FROM messages WHERE id = ? AND sender_id = ?',
+          id,
+          session.user.id
+        )
+        if (!persistedRow) {
+          jsonSend(res, 500, { ok: false, persisted: false, error: 'Не удалось подтвердить сохранение сообщения.' })
+          return true
+        }
+
         jsonSend(res, 201, {
           ok: true,
+          status: 'saved',
+          persisted: true,
+          messageId: persistedRow.id,
           message: {
-            id,
-            senderId: session.user.id,
-            receiverId,
-            text,
-            type,
-            payload,
-            clientMessageId,
-            createdAt
+            id: persistedRow.id,
+            senderId: persistedRow.sender_id,
+            receiverId: persistedRow.receiver_id,
+            text: persistedRow.text || '',
+            type: persistedRow.type || 'text',
+            payload: safeJsonParse(persistedRow.payload, null),
+            clientMessageId: persistedRow.client_msg_id,
+            createdAt: persistedRow.created_at
           }
         })
         return true

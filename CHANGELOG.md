@@ -1,5 +1,14 @@
 # VeloQuest — Журнал изменений (CHANGELOG)
 
+## [2.4.0] — 2026-12-03
+
+### Полный аудит багов и стабилизация сохранности данных
+- **Восстановление после сбоя IndexedDB (`src/utils/offlineQueue.js`):** добавлен механизм `recoverLocalFallbackToIdb` — при возврате доступности IndexedDB все поездки и записи карантина, сохранённые в `localStorage` во время сбоя, импортируются в IndexedDB с проверкой чтения до обновления локального зеркала (устранено обнуление очереди `localStorage` пустым снимком IndexedDB).
+- **Исключён повторный импорт старых поездок v2 (`src/utils/offlineQueue.js`):** добавлены таблица завершённой миграции `meta` (`migration_v2_done::<user>`) и хранилище tombstones (`tombstones`) в `vq_offline_store_v3`, а также очистка перенесённых ключей в `vq_offline_store_v2` — синхронизированные и удалённые поездки больше не воскрешаются при последующих гидратациях.
+- **Безопасная межвкладочная блокировка (`src/utils/offlineQueue.js`):** `runWithCrossTabLock` переведена на режим fail-closed (`LockTimeoutError` при истечении ожидания), добавлены `AbortController`-таймаут для `Web Locks API` и продление heartbeat-аренды (lease renewal) для длительных синхронизаций в браузерах без Web Locks.
+- **Серверная пагинация и идемпотентность сообщений (`backend.js`, `src/api.js`):** в `GET /api/routes` добавлена безопасная пагинация (`limit`, `offset`, `total`, `hasMore`, устранено скрытие маршрутов сверх жёсткого `LIMIT 500`); в `POST /api/messages` добавлены `ON CONFLICT DO NOTHING` и верификация записи; усилены проверки ответов в `apiUpdateProfile`, `apiSaveSettings`, `apiSendMessage` и `apiImportAccountBackup`.
+- **Расширенное тестирование 2.4:** добавлены матрица 18 комбинаций сбоев хранилища и seeded property-based тесты (`tests/v24_storage_resilience.test.mjs`), комплексный тест сохранности **1 050 уникальных поездок** на 3 аккаунтах (`tests/v24_1000_preservation.test.mjs`) и обновлён отчёт [`FINAL_BUG_AUDIT_2_4.md`](FINAL_BUG_AUDIT_2_4.md).
+
 ## [2.3.1] — 2026-12-03
 
 ### Исправления критических багов P0/P1

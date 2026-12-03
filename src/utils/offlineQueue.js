@@ -4,11 +4,16 @@ const LEGACY_V2_QUARANTINE_PREFIX = 'vq_offline_quarantine_v2_'
 
 const V3_QUEUE_MIRROR_PREFIX = 'vq_offline_queue_v3_'
 const V3_QUARANTINE_MIRROR_PREFIX = 'vq_offline_quarantine_v3_'
+const V3_TOMBSTONES_PREFIX = 'vq_offline_tombstones_v3_'
 const LOCK_KEY_PREFIX = 'vq_offline_lock_v3_'
 const MIGRATION_DONE_PREFIX = 'vq_offline_migrated_v3_'
 
 const IDB_NAME_V3 = 'vq_offline_store_v3'
+const IDB_VERSION_V3 = 2
 const IDB_STORE_RIDES = 'rides'
+const IDB_STORE_META = 'meta'
+const IDB_STORE_TOMBSTONES = 'tombstones'
+
 const IDB_NAME_V2 = 'vq_offline_store_v2'
 const IDB_STORE_V2 = 'queues'
 
@@ -27,6 +32,10 @@ export function getOfflineQueueStorageKey(userId) {
 
 export function getQuarantineStorageKey(userId) {
   return `${V3_QUARANTINE_MIRROR_PREFIX}${cleanUserKey(userId)}`
+}
+
+function getTombstonesStorageKey(userId) {
+  return `${V3_TOMBSTONES_PREFIX}${cleanUserKey(userId)}`
 }
 
 function makeRecordKey(ownerId, rideId) {
@@ -61,22 +70,50 @@ function runSerialized(userKey, fn) {
 }
 
 /**
- * Cross-tab exclusive coordinator:
- * Uses native Web Locks API when available; falls back to an atomic lease/backoff
- * mutex on localStorage when navigator.locks is absent (never allows simultaneous bypass).
+ * Cross-tab exclusive coordinator (FAIL-CLOSED on timeout):
+ * - Uses native Web Locks API when available with an AbortSignal timeout.
+ * - Falls back to a Compare-And-Swap lease mutex on localStorage with heartbeat renewal
+ *   when Web Locks is unavailable.
+ * - NEVER continues into `fn()` if lock acquisition timed out while another live tab
+ *   still holds a fresh lease (throws an explicit LockTimeoutError with `.isLockTimeout = true`).
  */
-async function runWithCrossTabLock(userKey, fn) {
+async function runWithCrossTabLock(userKey, fn, options = {}) {
+  const timeoutMs = Math.max(100, Number(options.lockTimeoutMs) || 10000)
+
   if (typeof navigator !== 'undefined' && navigator.locks && typeof navigator.locks.request === 'function') {
-    return navigator.locks.request(`vq_cross_tab_lock_${userKey}`, async () => fn())
+    const lockName = `vq_cross_tab_lock_${userKey}`
+    if (typeof AbortController !== 'undefined') {
+      const ac = new AbortController()
+      const timer = setTimeout(() => ac.abort(new Error('Cross-tab lock timeout')), timeoutMs)
+      if (typeof timer.unref === 'function') timer.unref()
+      try {
+        return await navigator.locks.request(lockName, { signal: ac.signal }, async () => {
+          clearTimeout(timer)
+          return fn()
+        })
+      } catch (err) {
+        if (err?.name === 'AbortError' || /lock timeout/i.test(String(err?.message || ''))) {
+          const lockErr = new Error('Операция заблокирована другой активной вкладкой (таймаут ожидания)')
+          lockErr.isLockTimeout = true
+          throw lockErr
+        }
+        throw err
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    return navigator.locks.request(lockName, async () => fn())
   }
 
   const lockKey = `${LOCK_KEY_PREFIX}${userKey}`
   const ownerToken = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`
-  const LEASE_MS = 12000
+  const LEASE_MS = 8000
 
   let acquired = false
-  if (typeof localStorage !== 'undefined') {
-    const deadline = Date.now() + 8000
+  let storageAccessible = typeof localStorage !== 'undefined'
+
+  if (storageAccessible) {
+    const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
       try {
         const now = Date.now()
@@ -92,7 +129,6 @@ async function runWithCrossTabLock(userKey, fn) {
         }
         if (!lockedByOther) {
           localStorage.setItem(lockKey, JSON.stringify({ token: ownerToken, expiresAt: now + LEASE_MS }))
-          // Double-read CAS verification to detect near-simultaneous write from another tab
           const check = JSON.parse(localStorage.getItem(lockKey) || 'null')
           if (check?.token === ownerToken) {
             acquired = true
@@ -100,16 +136,37 @@ async function runWithCrossTabLock(userKey, fn) {
           }
         }
       } catch {
-        // Storage blocked/throw: fall back cleanly to intra-process execution
+        storageAccessible = false
         break
       }
       await new Promise((r) => setTimeout(r, 15 + Math.floor(Math.random() * 25)))
     }
+
+    if (storageAccessible && !acquired) {
+      const lockErr = new Error('Не удалось получить межвкладочную блокировку: другая вкладка удерживает очередь')
+      lockErr.isLockTimeout = true
+      throw lockErr
+    }
+  }
+
+  // Heartbeat lease renewal while long operations execute
+  let heartbeat = null
+  if (acquired && typeof localStorage !== 'undefined') {
+    heartbeat = setInterval(() => {
+      try {
+        const cur = JSON.parse(localStorage.getItem(lockKey) || 'null')
+        if (cur?.token === ownerToken) {
+          localStorage.setItem(lockKey, JSON.stringify({ token: ownerToken, expiresAt: Date.now() + LEASE_MS }))
+        }
+      } catch {}
+    }, 2800)
+    if (typeof heartbeat.unref === 'function') heartbeat.unref()
   }
 
   try {
     return await fn()
   } finally {
+    if (heartbeat) clearInterval(heartbeat)
     if (acquired && typeof localStorage !== 'undefined') {
       try {
         const cur = JSON.parse(localStorage.getItem(lockKey) || 'null')
@@ -121,7 +178,7 @@ async function runWithCrossTabLock(userKey, fn) {
   }
 }
 
-// ── IndexedDB v3 (per-ride atomic record store) ──────────────────────────
+// ── IndexedDB v3 (per-ride + meta + tombstones) ───────────────────────────
 
 function hasIndexedDb() {
   return typeof indexedDB !== 'undefined' && indexedDB && typeof indexedDB.open === 'function'
@@ -134,7 +191,7 @@ function openIdbV3() {
       return
     }
     try {
-      const req = indexedDB.open(IDB_NAME_V3, 1)
+      const req = indexedDB.open(IDB_NAME_V3, IDB_VERSION_V3)
       req.onupgradeneeded = () => {
         const db = req.result
         if (!db.objectStoreNames.contains(IDB_STORE_RIDES)) {
@@ -142,6 +199,12 @@ function openIdbV3() {
           if (typeof store?.createIndex === 'function') {
             store.createIndex('byOwner', 'ownerId', { unique: false })
           }
+        }
+        if (!db.objectStoreNames.contains(IDB_STORE_META)) {
+          db.createObjectStore(IDB_STORE_META, { keyPath: 'metaKey' })
+        }
+        if (!db.objectStoreNames.contains(IDB_STORE_TOMBSTONES)) {
+          db.createObjectStore(IDB_STORE_TOMBSTONES, { keyPath: 'recordKey' })
         }
       }
       req.onsuccess = () => resolve(req.result)
@@ -194,9 +257,7 @@ async function idbGetAllForOwner(ownerId) {
           req.onsuccess = () => finish(req.result)
           req.onerror = () => reject(req.error || new Error('IndexedDB index query failed'))
           return
-        } catch {
-          // Mock IDB without index support: fall through to store.getAll()
-        }
+        } catch {}
       }
       const req = store.getAll()
       req.onsuccess = () => finish(req.result)
@@ -209,12 +270,9 @@ async function idbGetAllForOwner(ownerId) {
 
 async function idbPutRecordVerified(record) {
   const db = await openIdbV3()
-  // Write in readwrite transaction
   const tx = db.transaction(IDB_STORE_RIDES, 'readwrite')
-  const store = tx.objectStore(IDB_STORE_RIDES)
-  store.put(record)
+  tx.objectStore(IDB_STORE_RIDES).put(record)
   await txDone(tx, { ok: true })
-  // Read-back verification in fresh readonly transaction
   const verify = await idbGetRecord(record.ownerId, record.id)
   if (!verify || verify.id !== record.id || verify.status !== record.status) {
     throw new Error('IndexedDB write verification failed')
@@ -283,7 +341,118 @@ async function idbDeleteRecordVerified(ownerId, rideId) {
   return { ok: true }
 }
 
-// Legacy v2 IndexedDB read helper (migration only)
+// ── Durable Meta & Synced/Deleted Tombstones ──────────────────────────────
+
+function readLocalTombstones(ownerId) {
+  const res = safeReadLocalArray(getTombstonesStorageKey(ownerId))
+  return new Set(res.ok ? res.items.map(String) : [])
+}
+
+function recordLocalTombstone(ownerId, rideId) {
+  if (typeof localStorage === 'undefined') return
+  try {
+    const key = getTombstonesStorageKey(ownerId)
+    const cur = safeReadLocalArray(key)
+    const list = cur.ok ? cur.items.map(String) : []
+    const idStr = String(rideId)
+    if (!list.includes(idStr)) {
+      const next = [...list.slice(-1499), idStr]
+      localStorage.setItem(key, JSON.stringify(next))
+    }
+  } catch {}
+}
+
+async function idbGetMeta(metaKey) {
+  try {
+    const db = await openIdbV3()
+    if (!db.objectStoreNames.contains(IDB_STORE_META)) return null
+    return await new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE_META, 'readonly')
+        const req = tx.objectStore(IDB_STORE_META).get(metaKey)
+        req.onsuccess = () => resolve(req.result || null)
+        req.onerror = () => resolve(null)
+      } catch {
+        resolve(null)
+      }
+    })
+  } catch {
+    return null
+  }
+}
+
+async function idbPutMeta(metaKey, payload) {
+  try {
+    const db = await openIdbV3()
+    if (!db.objectStoreNames.contains(IDB_STORE_META)) return
+    const tx = db.transaction(IDB_STORE_META, 'readwrite')
+    tx.objectStore(IDB_STORE_META).put({ metaKey, ...payload })
+    await txDone(tx, true)
+  } catch {}
+}
+
+async function recordTombstone(ownerId, rideId, reason = 'synced') {
+  recordLocalTombstone(ownerId, rideId)
+  if (!hasIndexedDb()) return
+  try {
+    const db = await openIdbV3()
+    if (!db.objectStoreNames.contains(IDB_STORE_TOMBSTONES)) return
+    const tx = db.transaction(IDB_STORE_TOMBSTONES, 'readwrite')
+    tx.objectStore(IDB_STORE_TOMBSTONES).put({
+      recordKey: makeRecordKey(ownerId, rideId),
+      ownerId,
+      id: String(rideId),
+      reason,
+      at: new Date().toISOString()
+    })
+    await txDone(tx, true)
+  } catch {}
+}
+
+async function clearTombstone(ownerId, rideId) {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const key = getTombstonesStorageKey(ownerId)
+      const cur = safeReadLocalArray(key)
+      if (cur.ok) {
+        localStorage.setItem(key, JSON.stringify(cur.items.filter((x) => String(x) !== String(rideId))))
+      }
+    }
+  } catch {}
+  if (!hasIndexedDb()) return
+  try {
+    const db = await openIdbV3()
+    if (!db.objectStoreNames.contains(IDB_STORE_TOMBSTONES)) return
+    const tx = db.transaction(IDB_STORE_TOMBSTONES, 'readwrite')
+    tx.objectStore(IDB_STORE_TOMBSTONES).delete(makeRecordKey(ownerId, rideId))
+    await txDone(tx, true)
+  } catch {}
+}
+
+async function getTombstoneSetForOwner(ownerId) {
+  const localSet = readLocalTombstones(ownerId)
+  if (!hasIndexedDb()) return localSet
+  try {
+    const db = await openIdbV3()
+    if (!db.objectStoreNames.contains(IDB_STORE_TOMBSTONES)) return localSet
+    const rows = await new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE_TOMBSTONES, 'readonly')
+        const req = tx.objectStore(IDB_STORE_TOMBSTONES).getAll()
+        req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : [])
+        req.onerror = () => resolve([])
+      } catch {
+        resolve([])
+      }
+    })
+    for (const r of rows) {
+      if (r?.ownerId === ownerId && r?.id) localSet.add(String(r.id))
+    }
+  } catch {}
+  return localSet
+}
+
+// Legacy v2 IndexedDB read & cleanup helpers
 async function readLegacyV2IdbArray(storageKey) {
   if (!hasIndexedDb()) return []
   return new Promise((resolve) => {
@@ -313,6 +482,33 @@ async function readLegacyV2IdbArray(storageKey) {
       req.onerror = () => resolve([])
     } catch {
       resolve([])
+    }
+  })
+}
+
+async function deleteLegacyV2IdbArray(storageKey) {
+  if (!hasIndexedDb()) return
+  return new Promise((resolve) => {
+    try {
+      const req = indexedDB.open(IDB_NAME_V2, 1)
+      req.onsuccess = () => {
+        try {
+          const db = req.result
+          if (!db.objectStoreNames.contains(IDB_STORE_V2)) {
+            resolve(false)
+            return
+          }
+          const tx = db.transaction(IDB_STORE_V2, 'readwrite')
+          tx.objectStore(IDB_STORE_V2).delete(storageKey)
+          tx.oncomplete = () => resolve(true)
+          tx.onerror = () => resolve(false)
+        } catch {
+          resolve(false)
+        }
+      }
+      req.onerror = () => resolve(false)
+    } catch {
+      resolve(false)
     }
   })
 }
@@ -392,7 +588,6 @@ function refreshLocalMirrorFromRecords(ownerId, records) {
     qRes = writeLocalArrayVerified(queueKey, pending.map(compactRideForLocalCache))
   }
   if (!qRes.ok) {
-    // Do NOT keep an outdated smaller mirror if full list cannot fit; IndexedDB is authoritative
     try { localStorage.removeItem(queueKey) } catch {}
   }
 
@@ -402,12 +597,65 @@ function refreshLocalMirrorFromRecords(ownerId, records) {
   }
 }
 
-// ── Safe, resumable migration from legacy v1/v2 queues ────────────────────
+// ── Bug #2.4-A Fix: Recover localStorage fallback rides into IDB safely ───
+
+async function recoverLocalFallbackToIdb(ownerId) {
+  if (!hasIndexedDb() || typeof localStorage === 'undefined') return 0
+  const tombstones = await getTombstoneSetForOwner(ownerId)
+  const queueRes = safeReadLocalArray(getOfflineQueueStorageKey(ownerId))
+  const quarRes = safeReadLocalArray(getQuarantineStorageKey(ownerId))
+
+  const candidates = []
+  if (queueRes.ok) {
+    for (const r of queueRes.items) {
+      if (r?.id) candidates.push({ item: r, status: 'pending' })
+    }
+  }
+  if (quarRes.ok) {
+    for (const r of quarRes.items) {
+      if (r?.id) candidates.push({ item: r, status: 'quarantined' })
+    }
+  }
+  if (candidates.length === 0) return 0
+
+  let recovered = 0
+  for (const { item, status } of candidates) {
+    const rideId = String(item.id)
+    // Skip records already known synced/deleted OR belonging to a different user!
+    if (tombstones.has(rideId)) continue
+    if (item.userId && cleanUserKey(item.userId) !== ownerId) continue
+
+    const existing = await idbGetRecord(ownerId, rideId)
+    if (!existing) {
+      const now = Date.now()
+      const cleanRide = { ...item, id: rideId, userId: ownerId }
+      delete cleanRide._writtenViaFallback
+      await idbPutRecordVerified({
+        recordKey: makeRecordKey(ownerId, rideId),
+        id: rideId,
+        ownerId,
+        userId: ownerId,
+        status,
+        syncError: status === 'quarantined' ? String(item.syncError || '') : '',
+        errorStatus: status === 'quarantined' ? Number(item.errorStatus || 0) : 0,
+        failedAt: status === 'quarantined' ? item.failedAt || new Date().toISOString() : null,
+        retryCount: Number(item.retryCount || 0),
+        queuedAt: item.queuedAt || new Date().toISOString(),
+        updatedAt: now,
+        createdOrder: now,
+        ride: cleanRide
+      })
+      recovered += 1
+    }
+  }
+  return recovered
+}
+
+// ── Bug #2.4-B Fix: Idempotent, non-resurrecting migration v1/v2 -> v3 ────
 
 export async function migrateLegacyQueuesToIdb(userId = null) {
   const ownerId = cleanUserKey(userId)
   if (!hasIndexedDb()) {
-    // Fallback mode (no IndexedDB): unify legacy localStorage keys into v3 localStorage keys safely
     if (typeof localStorage === 'undefined') return { ok: true, migrated: 0 }
     const legacyQueueKeys = [
       `${LEGACY_V2_QUEUE_PREFIX}${ownerId}`,
@@ -416,6 +664,7 @@ export async function migrateLegacyQueuesToIdb(userId = null) {
     ]
     const v3QueueKey = getOfflineQueueStorageKey(ownerId)
     const cur = safeReadLocalArray(v3QueueKey)
+    const tombstones = readLocalTombstones(ownerId)
     const byId = new Map((cur.ok ? cur.items : []).filter((x) => x?.id).map((x) => [String(x.id), x]))
     let added = 0
     const migratedKeys = []
@@ -423,8 +672,9 @@ export async function migrateLegacyQueuesToIdb(userId = null) {
       const legacy = safeReadLocalArray(k)
       if (legacy.ok && legacy.items.length > 0) {
         for (const item of legacy.items) {
-          if (item?.id && !byId.has(String(item.id))) {
-            byId.set(String(item.id), { ...item, id: String(item.id), userId: ownerId })
+          const itemId = String(item?.id || '')
+          if (itemId && !byId.has(itemId) && !tombstones.has(itemId)) {
+            byId.set(itemId, { ...item, id: itemId, userId: ownerId })
             added += 1
           }
         }
@@ -435,7 +685,6 @@ export async function migrateLegacyQueuesToIdb(userId = null) {
       const wr = writeLocalArrayVerified(v3QueueKey, Array.from(byId.values()))
       if (!wr.ok) return { ok: false, error: wr.error, migrated: 0 }
     }
-    // Remove legacy keys ONLY after verified write succeeded
     for (const k of migratedKeys) {
       try { localStorage.removeItem(k) } catch {}
     }
@@ -443,14 +692,32 @@ export async function migrateLegacyQueuesToIdb(userId = null) {
   }
 
   return runWithCrossTabLock(`mig_${ownerId}`, async () => {
+    const metaKey = `migration_v2_done::${ownerId}`
+    const idbMetaDone = await idbGetMeta(metaKey)
+    const lsMigDone = typeof localStorage !== 'undefined' && localStorage.getItem(`${MIGRATION_DONE_PREFIX}${ownerId}`) === '1'
+
     const legacySources = [
       { key: `${LEGACY_V2_QUEUE_PREFIX}${ownerId}`, status: 'pending' },
       { key: `${LEGACY_V1_PREFIX}${ownerId}`, status: 'pending' },
       { key: `${LEGACY_V2_QUARANTINE_PREFIX}${ownerId}`, status: 'quarantined' }
     ]
 
+    const hasRemainingLegacyLocal =
+      typeof localStorage !== 'undefined' &&
+      legacySources.some((s) => {
+        const arr = safeReadLocalArray(s.key)
+        return arr.ok && arr.items.length > 0
+      })
+
+    if ((idbMetaDone || lsMigDone) && !hasRemainingLegacyLocal) {
+      // Migration already completed & verified — never re-import old IDB v2 entries!
+      return { ok: true, migrated: 0, alreadyCompleted: true }
+    }
+
+    const tombstones = await getTombstoneSetForOwner(ownerId)
     const toMigrate = []
     const removableLocalKeys = []
+    const removableV2IdbKeys = []
 
     for (const src of legacySources) {
       const localArr = safeReadLocalArray(src.key)
@@ -460,15 +727,19 @@ export async function migrateLegacyQueuesToIdb(userId = null) {
         }
         removableLocalKeys.push(src.key)
       }
-      const idbV2Arr = await readLegacyV2IdbArray(src.key)
-      if (idbV2Arr.length > 0) {
-        for (const item of idbV2Arr) {
-          if (item?.id) toMigrate.push({ item, status: src.status })
+      if (!idbMetaDone && !lsMigDone) {
+        const idbV2Arr = await readLegacyV2IdbArray(src.key)
+        if (idbV2Arr.length > 0) {
+          for (const item of idbV2Arr) {
+            if (item?.id) toMigrate.push({ item, status: src.status })
+          }
+          removableV2IdbKeys.push(src.key)
         }
       }
     }
 
     if (toMigrate.length === 0) {
+      await idbPutMeta(metaKey, { completedAt: new Date().toISOString(), count: 0 })
       try {
         if (typeof localStorage !== 'undefined') localStorage.setItem(`${MIGRATION_DONE_PREFIX}${ownerId}`, '1')
       } catch {}
@@ -476,13 +747,19 @@ export async function migrateLegacyQueuesToIdb(userId = null) {
     }
 
     let migratedCount = 0
-    const migratedIds = []
+    const expectedIds = []
     for (const { item, status } of toMigrate) {
-      const existing = await idbGetRecord(ownerId, item.id)
+      const itemId = String(item.id)
+      // Do NOT resurrect items already confirmed synced or deleted!
+      if (tombstones.has(itemId)) continue
+      if (item.userId && cleanUserKey(item.userId) !== ownerId) continue
+
+      const existing = await idbGetRecord(ownerId, itemId)
       if (!existing) {
-        const record = {
-          recordKey: makeRecordKey(ownerId, item.id),
-          id: String(item.id),
+        const now = Date.now()
+        await idbPutRecordVerified({
+          recordKey: makeRecordKey(ownerId, itemId),
+          id: itemId,
           ownerId,
           userId: ownerId,
           status,
@@ -491,30 +768,34 @@ export async function migrateLegacyQueuesToIdb(userId = null) {
           failedAt: status === 'quarantined' ? item.failedAt || new Date().toISOString() : null,
           retryCount: Number(item.retryCount || 0),
           queuedAt: item.queuedAt || new Date().toISOString(),
-          updatedAt: Date.now(),
-          createdOrder: Date.now(),
+          updatedAt: now,
+          createdOrder: now,
           ride: {
             ...item,
-            id: String(item.id),
+            id: itemId,
             userId: ownerId,
             queuedAt: item.queuedAt || new Date().toISOString()
           }
-        }
-        await idbPutRecordVerified(record)
+        })
         migratedCount += 1
       }
-      migratedIds.push(String(item.id))
+      expectedIds.push(itemId)
     }
 
-    // Strict verification before deleting old localStorage entries
+    // Strict verification in IndexedDB before touching ANY old source
     const storedRecords = await idbGetAllForOwner(ownerId)
     const storedSet = new Set(storedRecords.map((r) => r.id))
-    const allPresent = migratedIds.every((id) => storedSet.has(id))
+    const allPresent = expectedIds.every((id) => storedSet.has(id))
     if (!allPresent) {
       throw new Error('Migration verification failed: not all legacy records present in IndexedDB')
     }
 
+    // Clean up legacy IDB v2 & legacy localStorage keys + write completion ledger
+    for (const v2Key of removableV2IdbKeys) {
+      await deleteLegacyV2IdbArray(v2Key)
+    }
     refreshLocalMirrorFromRecords(ownerId, storedRecords)
+    await idbPutMeta(metaKey, { completedAt: new Date().toISOString(), count: migratedCount })
     if (typeof localStorage !== 'undefined') {
       for (const k of removableLocalKeys) {
         try { localStorage.removeItem(k) } catch {}
@@ -548,15 +829,15 @@ export async function hydrateOfflineQueueFromIdb(userId = null) {
   const ownerId = cleanUserKey(userId)
   try {
     await migrateLegacyQueuesToIdb(ownerId)
-  } catch {
-    // Migration failure never prevents reading existing stores
-  }
+  } catch {}
 
   if (!hasIndexedDb()) {
     return getOfflineRideQueue(ownerId)
   }
 
   try {
+    // Recover any fallback items written to localStorage while IDB was temporarily down BEFORE refreshing mirror!
+    await recoverLocalFallbackToIdb(ownerId)
     const records = await idbGetAllForOwner(ownerId)
     refreshLocalMirrorFromRecords(ownerId, records)
     return records.filter((r) => r.status === 'pending').map((r) => r.ride)
@@ -574,6 +855,7 @@ export async function hydrateQuarantinedFromIdb(userId = null) {
     return getQuarantinedRides(ownerId)
   }
   try {
+    await recoverLocalFallbackToIdb(ownerId)
     const records = await idbGetAllForOwner(ownerId)
     refreshLocalMirrorFromRecords(ownerId, records)
     return records
@@ -594,7 +876,7 @@ export async function exportOfflineRidesPayload(userId = null) {
   const pending = await hydrateOfflineQueueFromIdb(ownerId)
   const quarantined = await hydrateQuarantinedFromIdb(ownerId)
   return {
-    version: '2.3.1',
+    version: '2.4',
     userId: ownerId,
     exportedAt: new Date().toISOString(),
     pendingRides: pending,
@@ -602,14 +884,8 @@ export async function exportOfflineRidesPayload(userId = null) {
   }
 }
 
-// ── Enqueue (Multi-tab Atomic) ────────────────────────────────────────────
+// ── Enqueue (Multi-tab Atomic + IDB Recovery Aware) ───────────────────────
 
-/**
- * Reliable durable queue append returning explicit `{ ok, verified, storage, count, items, error }`.
- * - Each ride is stored under its own key (`ownerId::rideId`) in IndexedDB `rides` store,
- *   so concurrent multi-tab saves of different rides NEVER overwrite each other.
- * - Falls back cleanly to cross-tab-locked `localStorage` if IndexedDB is unavailable.
- */
 export async function enqueueOfflineRideAsync(ride, explicitUserId = null) {
   if (!ride || !ride.id) {
     return { ok: false, verified: false, error: 'Некорректные данные поездки', items: [], count: 0 }
@@ -628,8 +904,12 @@ export async function enqueueOfflineRideAsync(ride, explicitUserId = null) {
       await migrateLegacyQueuesToIdb(ownerId)
     } catch {}
 
+    // If explicitly re-enqueued, clear any stale tombstone for this rideId
+    await clearTombstone(ownerId, rideId)
+
     if (hasIndexedDb()) {
       try {
+        await recoverLocalFallbackToIdb(ownerId)
         const existingRec = await idbGetRecord(ownerId, rideId)
         if (existingRec && existingRec.id === rideId) {
           const allRecs = await idbGetAllForOwner(ownerId)
@@ -646,7 +926,7 @@ export async function enqueueOfflineRideAsync(ride, explicitUserId = null) {
         }
 
         const now = Date.now()
-        const newRecord = {
+        await idbPutRecordVerified({
           recordKey: makeRecordKey(ownerId, rideId),
           id: rideId,
           ownerId,
@@ -660,9 +940,7 @@ export async function enqueueOfflineRideAsync(ride, explicitUserId = null) {
           updatedAt: now,
           createdOrder: now,
           ride: normalized
-        }
-
-        await idbPutRecordVerified(newRecord)
+        })
         const allRecs = await idbGetAllForOwner(ownerId)
         const pendingList = allRecs.filter((r) => r.status === 'pending').map((r) => r.ride)
         refreshLocalMirrorFromRecords(ownerId, allRecs)
@@ -675,41 +953,62 @@ export async function enqueueOfflineRideAsync(ride, explicitUserId = null) {
           count: pendingList.length
         }
       } catch (idbErr) {
-        // IndexedDB failed: fall back strictly via verified cross-tab lock on localStorage
-        return runWithCrossTabLock(ownerId, async () => {
-          const res = enqueueOfflineRideWithStatus(normalized, ownerId)
-          if (!res.ok) {
-            return {
-              ok: false,
-              verified: false,
-              storageUnavailable: true,
-              quotaExceeded: Boolean(res.quotaExceeded),
-              error: idbErr?.message || res.error || 'Не удалось сохранить поездку локально',
-              items: res.items,
-              count: res.count
+        try {
+          return await runWithCrossTabLock(ownerId, async () => {
+            const res = enqueueOfflineRideWithStatus({ ...normalized, _writtenViaFallback: true }, ownerId)
+            if (!res.ok) {
+              return {
+                ok: false,
+                verified: false,
+                storageUnavailable: true,
+                quotaExceeded: Boolean(res.quotaExceeded),
+                error: idbErr?.message || res.error || 'Не удалось сохранить поездку локально',
+                items: res.items,
+                count: res.count
+              }
             }
+            return { ...res, storage: 'localstorage' }
+          })
+        } catch (lockErr) {
+          return {
+            ok: false,
+            verified: false,
+            lockTimeout: Boolean(lockErr?.isLockTimeout),
+            storageUnavailable: !lockErr?.isLockTimeout,
+            error: lockErr?.message || 'Ошибка блокировки локального хранилища',
+            items: [],
+            count: 0
           }
-          return { ...res, storage: 'localstorage' }
-        })
+        }
       }
     }
 
-    // No IndexedDB in environment -> cross-tab locked localStorage write
-    return runWithCrossTabLock(ownerId, async () => {
-      const res = enqueueOfflineRideWithStatus(normalized, ownerId)
-      if (!res.ok) {
-        return {
-          ok: false,
-          verified: false,
-          storageUnavailable: true,
-          quotaExceeded: Boolean(res.quotaExceeded),
-          error: res.error || 'Локальное хранилище недоступно',
-          items: res.items,
-          count: res.count
+    try {
+      return await runWithCrossTabLock(ownerId, async () => {
+        const res = enqueueOfflineRideWithStatus(normalized, ownerId)
+        if (!res.ok) {
+          return {
+            ok: false,
+            verified: false,
+            storageUnavailable: true,
+            quotaExceeded: Boolean(res.quotaExceeded),
+            error: res.error || 'Локальное хранилище недоступно',
+            items: res.items,
+            count: res.count
+          }
         }
+        return { ...res, storage: 'localstorage' }
+      })
+    } catch (lockErr) {
+      return {
+        ok: false,
+        verified: false,
+        lockTimeout: Boolean(lockErr?.isLockTimeout),
+        error: lockErr?.message || 'Ошибка блокировки локального хранилища',
+        items: [],
+        count: 0
       }
-      return { ...res, storage: 'localstorage' }
-    })
+    }
   })
 }
 
@@ -794,6 +1093,7 @@ export function enqueueOfflineRide(ride, explicitUserId = null) {
 
 export async function removeOfflineRideFromQueueAsync(rideId, userId = null) {
   const ownerId = cleanUserKey(userId)
+  await recordTombstone(ownerId, rideId, 'deleted')
   if (hasIndexedDb()) {
     try {
       await idbDeleteRecordVerified(ownerId, rideId)
@@ -808,10 +1108,12 @@ export async function removeOfflineRideFromQueueAsync(rideId, userId = null) {
 
 export function removeOfflineRideFromQueue(rideId, userId = null) {
   const ownerId = cleanUserKey(userId)
+  recordLocalTombstone(ownerId, rideId)
   const key = getOfflineQueueStorageKey(ownerId)
   const next = getOfflineRideQueue(ownerId).filter((item) => item.id !== rideId)
   const res = writeLocalArrayVerified(key, next)
   if (hasIndexedDb()) {
+    recordTombstone(ownerId, rideId, 'deleted').catch(() => {})
     idbDeleteRecordVerified(ownerId, rideId).catch(() => {})
   }
   broadcastQueueChange(ownerId)
@@ -824,10 +1126,12 @@ export async function removeQuarantinedRideAsync(rideId, userId = null) {
 
 export function removeQuarantinedRide(rideId, userId = null) {
   const ownerId = cleanUserKey(userId)
+  recordLocalTombstone(ownerId, rideId)
   const key = getQuarantineStorageKey(ownerId)
   const next = getQuarantinedRides(ownerId).filter((r) => r.id !== rideId)
   const res = writeLocalArrayVerified(key, next)
   if (hasIndexedDb()) {
+    recordTombstone(ownerId, rideId, 'deleted').catch(() => {})
     idbDeleteRecordVerified(ownerId, rideId).catch(() => {})
   }
   broadcastQueueChange(ownerId)
@@ -836,6 +1140,7 @@ export function removeQuarantinedRide(rideId, userId = null) {
 
 export async function retryQuarantinedRide(rideId, userId = null) {
   const ownerId = cleanUserKey(userId)
+  await clearTombstone(ownerId, rideId)
   if (hasIndexedDb()) {
     const updated = await idbUpdateRecordAtomic(ownerId, rideId, (cur) => ({
       ...cur,
@@ -862,7 +1167,6 @@ export async function retryQuarantinedRide(rideId, userId = null) {
   delete cleanRide.errorStatus
   delete cleanRide.failedAt
   delete cleanRide.status
-  // Write to pending FIRST, verify, ONLY THEN remove from quarantine
   const curPending = safeReadLocalArray(pKey).items
   const nextPending = curPending.some((r) => r.id === rideId) ? curPending : [...curPending, cleanRide]
   const pWrite = writeLocalArrayVerified(pKey, nextPending)
@@ -879,6 +1183,8 @@ export function clearOfflineRideQueue(userId = null) {
   const keys = [
     getOfflineQueueStorageKey(ownerId),
     getQuarantineStorageKey(ownerId),
+    getTombstonesStorageKey(ownerId),
+    `${MIGRATION_DONE_PREFIX}${ownerId}`,
     `${LEGACY_V2_QUEUE_PREFIX}${ownerId}`,
     `${LEGACY_V2_QUARANTINE_PREFIX}${ownerId}`,
     `${LEGACY_V1_PREFIX}${ownerId}`
@@ -891,11 +1197,30 @@ export function clearOfflineRideQueue(userId = null) {
       openIdbV3()
         .then(async (db) => {
           const all = await idbGetAllForOwner(ownerId)
-          if (!all.length) return
-          const tx = db.transaction(IDB_STORE_RIDES, 'readwrite')
-          const store = tx.objectStore(IDB_STORE_RIDES)
-          for (const rec of all) store.delete(rec.recordKey)
-          await txDone(tx, true)
+          if (all.length) {
+            const tx = db.transaction(IDB_STORE_RIDES, 'readwrite')
+            const store = tx.objectStore(IDB_STORE_RIDES)
+            for (const rec of all) store.delete(rec.recordKey)
+            await txDone(tx, true)
+          }
+          if (db.objectStoreNames.contains(IDB_STORE_META)) {
+            const mTx = db.transaction(IDB_STORE_META, 'readwrite')
+            mTx.objectStore(IDB_STORE_META).delete(`migration_v2_done::${ownerId}`)
+            await txDone(mTx, true)
+          }
+          if (db.objectStoreNames.contains(IDB_STORE_TOMBSTONES)) {
+            const tTx = db.transaction(IDB_STORE_TOMBSTONES, 'readwrite')
+            const tStore = tTx.objectStore(IDB_STORE_TOMBSTONES)
+            const tAll = await new Promise((r) => {
+              const g = tStore.getAll()
+              g.onsuccess = () => r(g.result || [])
+              g.onerror = () => r([])
+            })
+            for (const row of tAll) {
+              if (row?.ownerId === ownerId) tStore.delete(row.recordKey)
+            }
+            await txDone(tTx, true)
+          }
         })
         .catch(() => {})
     }
@@ -903,13 +1228,8 @@ export function clearOfflineRideQueue(userId = null) {
   } catch {}
 }
 
-// ── Bug #2 Fix: Atomic State Transition to Quarantine (Zero Loss) ─────────
+// ── Atomic State Transition to Quarantine ─────────────────────────────────
 
-/**
- * Atomically transitions an existing ride into `quarantined` status.
- * NEVER removes from pending unless the quarantined state has been durably persisted and verified.
- * Returns explicit `{ ok, quarantined, error }`.
- */
 export async function moveRideToQuarantine(ownerId, candidate, reason, errorStatus) {
   const cleanOwner = cleanUserKey(ownerId)
   const rideId = String(candidate?.id || '')
@@ -921,6 +1241,7 @@ export async function moveRideToQuarantine(ownerId, candidate, reason, errorStat
 
   if (hasIndexedDb()) {
     try {
+      await recoverLocalFallbackToIdb(cleanOwner)
       let updated = await idbUpdateRecordAtomic(cleanOwner, rideId, (cur) => ({
         ...cur,
         status: 'quarantined',
@@ -931,7 +1252,6 @@ export async function moveRideToQuarantine(ownerId, candidate, reason, errorStat
       }))
 
       if (!updated) {
-        // Record was only in localStorage fallback — persist atomically into IDB directly as quarantined
         const now = Date.now()
         updated = await idbPutRecordVerified({
           recordKey: makeRecordKey(cleanOwner, rideId),
@@ -955,7 +1275,6 @@ export async function moveRideToQuarantine(ownerId, candidate, reason, errorStat
       broadcastQueueChange(cleanOwner)
       return { ok: true, quarantined: true, record: updated }
     } catch (idbErr) {
-      // Do NOT fall through and delete from local pending if IDB failed unless fallback succeeds cleanly!
       return moveRideToQuarantineLocalAtomic(cleanOwner, candidate, errText, errCode, failedAt, idbErr)
     }
   }
@@ -984,8 +1303,6 @@ function moveRideToQuarantineLocalAtomic(ownerId, candidate, errText, errCode, f
   }
   const nextQuarantine = [...liveQuarantineRes.items.filter((q) => q.id !== rideId), entry]
 
-  // Step 1: Write AND verify quarantine FIRST. If this fails (quota/security/disk error),
-  // NEVER delete from main pending queue!
   const qWrite = writeLocalArrayVerified(quarantineKey, nextQuarantine)
   if (!qWrite.ok || !qWrite.items.some((q) => q.id === rideId)) {
     return {
@@ -996,7 +1313,6 @@ function moveRideToQuarantineLocalAtomic(ownerId, candidate, errText, errCode, f
     }
   }
 
-  // Step 2: ONLY NOW safely remove from pending queue (safe since quarantine write is verified)
   const livePendingRes = safeReadLocalArray(queueKey)
   if (livePendingRes.ok) {
     const filteredPending = livePendingRes.items.filter((item) => item.id !== rideId)
@@ -1011,6 +1327,8 @@ async function confirmAndRemoveSyncedRide(ownerId, rideId) {
   const cleanOwner = cleanUserKey(ownerId)
   const idStr = String(rideId)
 
+  await recordTombstone(cleanOwner, idStr, 'synced')
+
   if (hasIndexedDb()) {
     try {
       await idbDeleteRecordVerified(cleanOwner, idStr)
@@ -1018,9 +1336,7 @@ async function confirmAndRemoveSyncedRide(ownerId, rideId) {
       refreshLocalMirrorFromRecords(cleanOwner, recs)
       broadcastQueueChange(cleanOwner)
       return { ok: true }
-    } catch {
-      // If IDB failed, do not pretend removal if IDB still holds it
-    }
+    } catch {}
   }
 
   const queueKey = getOfflineQueueStorageKey(cleanOwner)
@@ -1034,15 +1350,10 @@ async function confirmAndRemoveSyncedRide(ownerId, rideId) {
   return { ok: true }
 }
 
-// ── Bug #3 Fix: Strict Server-Client Confirmation Contract ────────────────
+// ── Strict Server-Client Confirmation Contract ────────────────────────────
 
 const CONFIRMED_SYNC_STATUSES = new Set(['saved', 'already_saved'])
 
-/**
- * Validates that a server response strictly proves durable persistence of `expectedRideId`.
- * Explicitly REJECTS `undefined`, `null`, `{ ok: true }` without `persisted: true`,
- * `{ skipped: true }` without confirmed storage, mismatched `routeId`, and unknown statuses.
- */
 export function validateSyncPersistenceResponse(resp, expectedRideId) {
   if (!resp || typeof resp !== 'object' || Array.isArray(resp)) {
     return { valid: false, status: 'unknown_result', reason: 'Пустой или некорректный ответ сервера' }
@@ -1069,14 +1380,22 @@ export function validateSyncPersistenceResponse(resp, expectedRideId) {
 }
 
 /**
- * Atomically flushes queued offline rides for `userId` across tabs:
- * - Removes a local ride ONLY after strict confirmation (`validateSyncPersistenceResponse`
- *   OR verified `verifyRouteExistsFn` check on `409`).
- * - `401`/`403`: auth pause preserving queue (`pausedAuth: true`).
- * - `400`/`413`/`422`/verified cross-user `409`/content-mismatch `409`: atomically transitions status to `quarantined`
- *   (and NEVER removes from `pending` if quarantine write fails!).
- * - `undefined`/`null`/`skipped: true`/ID mismatch/`404`/`408`/`429`/`5xx`/network/HTML: keeps ride safely in `pending`.
+ * Diagnostics helper returning safe non-PII queue state snapshot.
  */
+export async function getOfflineQueueDiagnostics(userId = null) {
+  const ownerId = cleanUserKey(userId)
+  const pending = await hydrateOfflineQueueFromIdb(ownerId)
+  const quarantined = await hydrateQuarantinedFromIdb(ownerId)
+  const tombstones = await getTombstoneSetForOwner(ownerId)
+  return {
+    storageEngine: hasIndexedDb() ? 'indexeddb+localstorage' : 'localstorage',
+    pendingCount: pending.length,
+    quarantineCount: quarantined.length,
+    tombstoneCount: tombstones.size,
+    hasWebLocks: typeof navigator !== 'undefined' && Boolean(navigator.locks?.request)
+  }
+}
+
 export async function flushOfflineRideQueue(saveFn, userId = null, options = {}) {
   const ownerId = cleanUserKey(userId)
   if (typeof saveFn !== 'function') {
@@ -1089,118 +1408,136 @@ export async function flushOfflineRideQueue(saveFn, userId = null, options = {})
     return activeFlushes.get(ownerId)
   }
 
-  const flushPromise = runWithCrossTabLock(ownerId, async () => {
-    const initialSnapshot = await hydrateOfflineQueueFromIdb(ownerId)
-    if (!initialSnapshot.length) {
-      const q = await hydrateQuarantinedFromIdb(ownerId)
-      return { synced: 0, quarantined: 0, remaining: 0, quarantineCount: q.length }
-    }
+  const flushPromise = (async () => {
+    try {
+      return await runWithCrossTabLock(
+        ownerId,
+        async () => {
+          const initialSnapshot = await hydrateOfflineQueueFromIdb(ownerId)
+          if (!initialSnapshot.length) {
+            const q = await hydrateQuarantinedFromIdb(ownerId)
+            return { synced: 0, quarantined: 0, remaining: 0, quarantineCount: q.length }
+          }
 
-    let synced = 0
-    let quarantined = 0
-    let pausedAuth = false
-    let retryableError = false
-    let lastError = ''
+          let synced = 0
+          let quarantined = 0
+          let pausedAuth = false
+          let retryableError = false
+          let lastError = ''
 
-    for (const candidate of initialSnapshot) {
-      if (!candidate?.id || cleanUserKey(candidate.userId || ownerId) !== ownerId) {
-        continue
-      }
-      try {
-        const resp = await saveFn(candidate)
-        const check = validateSyncPersistenceResponse(resp, candidate.id)
-        if (!check.valid) {
-          retryableError = true
-          lastError = check.reason
-          break
-        }
-        await confirmAndRemoveSyncedRide(ownerId, candidate.id)
-        synced += 1
-      } catch (err) {
-        const status = Number(err?.status) || 0
-
-        if (status === 401 || status === 403) {
-          pausedAuth = true
-          lastError = err?.message || 'Требуется повторный вход в аккаунт'
-          break
-        }
-
-        if (status === 409) {
-          // HTTP 409 alone NEVER proves THIS user owns this exact ride!
-          if (typeof options.verifyRouteExistsFn === 'function') {
+          for (const candidate of initialSnapshot) {
+            if (!candidate?.id || cleanUserKey(candidate.userId || ownerId) !== ownerId) {
+              continue
+            }
             try {
-              const verification = await options.verifyRouteExistsFn(candidate.id, candidate)
-              if (
-                verification?.existsForOwner === true &&
-                verification?.persisted === true &&
-                String(verification.routeId || verification.route?.id || '') === String(candidate.id) &&
-                verification?.contentMatches !== false
-              ) {
-                await confirmAndRemoveSyncedRide(ownerId, candidate.id)
-                synced += 1
-                continue
+              const resp = await saveFn(candidate)
+              const check = validateSyncPersistenceResponse(resp, candidate.id)
+              if (!check.valid) {
+                retryableError = true
+                lastError = check.reason
+                break
+              }
+              await confirmAndRemoveSyncedRide(ownerId, candidate.id)
+              synced += 1
+            } catch (err) {
+              const status = Number(err?.status) || 0
+
+              if (status === 401 || status === 403) {
+                pausedAuth = true
+                lastError = err?.message || 'Требуется повторный вход в аккаунт'
+                break
               }
 
-              const reasonText =
-                verification?.contentMatches === false
-                  ? 'Конфликт содержимого: маршрут с таким ID на сервере отличается от локального.'
-                  : 'Конфликт ID маршрута с другой учётной записью или удалённой записью. Экспортируйте или повторите с новым ID.'
-              const qOutcome = await moveRideToQuarantine(ownerId, candidate, reasonText, 409)
-              if (qOutcome.ok) {
-                quarantined += 1
-                continue
+              if (status === 409) {
+                if (typeof options.verifyRouteExistsFn === 'function') {
+                  try {
+                    const verification = await options.verifyRouteExistsFn(candidate.id, candidate)
+                    if (
+                      verification?.existsForOwner === true &&
+                      verification?.persisted === true &&
+                      String(verification.routeId || verification.route?.id || '') === String(candidate.id) &&
+                      verification?.contentMatches !== false
+                    ) {
+                      await confirmAndRemoveSyncedRide(ownerId, candidate.id)
+                      synced += 1
+                      continue
+                    }
+
+                    const reasonText =
+                      verification?.contentMatches === false
+                        ? 'Конфликт содержимого: маршрут с таким ID на сервере отличается от локального.'
+                        : 'Конфликт ID маршрута с другой учётной записью или удалённой записью. Экспортируйте или повторите с новым ID.'
+                    const qOutcome = await moveRideToQuarantine(ownerId, candidate, reasonText, 409)
+                    if (qOutcome.ok) {
+                      quarantined += 1
+                      continue
+                    }
+                    retryableError = true
+                    lastError = qOutcome.error || reasonText
+                    break
+                  } catch (verErr) {
+                    retryableError = true
+                    lastError = verErr?.message || 'Не удалось проверить 409 Conflict на сервере'
+                    break
+                  }
+                } else {
+                  retryableError = true
+                  lastError = err?.message || 'Конфликт 409 без подтверждения владения и содержимого'
+                  break
+                }
               }
+
+              if (status === 400 || status === 413 || status === 422) {
+                const qOutcome = await moveRideToQuarantine(
+                  ownerId,
+                  candidate,
+                  err?.message || `Отклонено сервером (${status})`,
+                  status
+                )
+                if (qOutcome.ok) {
+                  quarantined += 1
+                  continue
+                }
+                retryableError = true
+                lastError = qOutcome.error || 'Не удалось перенести проблемную поездку в карантин'
+                break
+              }
+
               retryableError = true
-              lastError = qOutcome.error || reasonText
-              break
-            } catch (verErr) {
-              retryableError = true
-              lastError = verErr?.message || 'Не удалось проверить 409 Conflict на сервере'
+              lastError = err?.message || 'Временный сбой связи или сервера'
               break
             }
-          } else {
-            retryableError = true
-            lastError = err?.message || 'Конфликт 409 без подтверждения владения и содержимого'
-            break
           }
-        }
 
-        if (status === 400 || status === 413 || status === 422) {
-          const qOutcome = await moveRideToQuarantine(
-            ownerId,
-            candidate,
-            err?.message || `Отклонено сервером (${status})`,
-            status
-          )
-          if (qOutcome.ok) {
-            quarantined += 1
-            continue
+          const remainingList = await hydrateOfflineQueueFromIdb(ownerId)
+          const quarantineList = await hydrateQuarantinedFromIdb(ownerId)
+          return {
+            synced,
+            quarantined,
+            remaining: remainingList.length,
+            quarantineCount: quarantineList.length,
+            pausedAuth,
+            retryableError,
+            lastError
           }
-          // Quarantine write failed -> keep ride in main queue safely and abort batch!
-          retryableError = true
-          lastError = qOutcome.error || 'Не удалось перенести проблемную поездку в карантин'
-          break
+        },
+        { lockTimeoutMs: options.lockTimeoutMs }
+      )
+    } catch (lockErr) {
+      if (lockErr?.isLockTimeout) {
+        return {
+          synced: 0,
+          quarantined: 0,
+          remaining: getOfflineRideQueue(ownerId).length,
+          quarantineCount: getQuarantinedRides(ownerId).length,
+          lockTimeout: true,
+          retryableError: true,
+          lastError: lockErr.message
         }
-
-        // 404, 408, 429, 500, 502, 503, 504, network error, timeout, malformed JSON/HTML:
-        retryableError = true
-        lastError = err?.message || 'Временный сбой связи или сервера'
-        break
       }
+      throw lockErr
     }
-
-    const remainingList = await hydrateOfflineQueueFromIdb(ownerId)
-    const quarantineList = await hydrateQuarantinedFromIdb(ownerId)
-    return {
-      synced,
-      quarantined,
-      remaining: remainingList.length,
-      quarantineCount: quarantineList.length,
-      pausedAuth,
-      retryableError,
-      lastError
-    }
-  }).finally(() => {
+  })().finally(() => {
     activeFlushes.delete(ownerId)
   })
 

@@ -148,7 +148,8 @@ function createSharedBrowserEnv({
       configurable: true,
       value: {
         locks: {
-          async request(name, cb) {
+          async request(name, optsOrCb, maybeCb) {
+            const cb = typeof optsOrCb === 'function' ? optsOrCb : maybeCb
             const prev = lockHolders.get(name) || Promise.resolve()
             let release
             const cur = new Promise((r) => { release = r })

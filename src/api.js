@@ -259,6 +259,9 @@ export async function apiUpdateProfile({ name, bikeModel, phone }) {
     method: 'PUT',
     body: JSON.stringify({ name, bikeModel, phone })
   })
+  if (!data?.ok || !data?.user?.id) {
+    throw new Error(data?.error || 'Сервер не подтвердил обновление профиля.')
+  }
   return data.user
 }
 
@@ -267,6 +270,9 @@ export async function apiSaveSettings({ theme, routeMode }) {
     method: 'PUT',
     body: JSON.stringify({ theme, routeMode })
   })
+  if (!data?.ok || !data?.user?.id) {
+    throw new Error(data?.error || 'Сервер не подтвердил сохранение настроек.')
+  }
   return data.user
 }
 
@@ -336,11 +342,15 @@ export async function apiExportAccountBackup() {
 
 export async function apiImportAccountBackup(payload) {
   const bodyObj = Array.isArray(payload) ? { version: '2.0', routes: payload } : payload
-  return requestApi('/account/import', {
+  const data = await requestApi('/account/import', {
     method: 'POST',
     timeoutMs: 25000,
     body: JSON.stringify(bodyObj)
   })
+  if (!data?.ok || !Number.isFinite(Number(data?.imported))) {
+    throw new Error(data?.error || 'Сервер не подтвердил импорт резервной копии.')
+  }
+  return data
 }
 
 export async function apiGetFriendsData() {
@@ -412,5 +422,8 @@ export async function apiSendMessage({ receiverId, text = '', type = 'text', pay
     retries: 2,
     body: JSON.stringify({ receiverId, text, type, payload, clientMessageId: dedupId })
   })
+  if (!data?.ok || data?.persisted === false || !data?.message?.id) {
+    throw new Error(data?.error || 'Сервер не подтвердил сохранение сообщения.')
+  }
   return data.message
 }
