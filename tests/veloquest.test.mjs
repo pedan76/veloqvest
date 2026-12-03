@@ -835,6 +835,7 @@ test('VeloQuest 2.1: GPS drift/spike filtering & offline ride queue deduplicatio
         throw new Error('Temporary 503')
       }
       saved.push(r.id)
+      return { ok: true, status: 'saved', persisted: true, routeId: r.id, route: { id: r.id } }
     })
     assert.equal(attempts, 2)
     assert.equal(flush1.synced, 1)
@@ -843,6 +844,7 @@ test('VeloQuest 2.1: GPS drift/spike filtering & offline ride queue deduplicatio
 
     const flush2 = await flushOfflineRideQueue(async (r) => {
       saved.push(r.id)
+      return { ok: true, status: 'saved', persisted: true, routeId: r.id, route: { id: r.id } }
     })
     assert.equal(flush2.synced, 1)
     assert.equal(flush2.remaining, 0)
@@ -886,6 +888,7 @@ test('VeloQuest 2.2: offlineQueue preserves concurrent enqueues, isolates accoun
         enteredFirst = true
         await firstInFlight
       }
+      return { ok: true, status: 'saved', persisted: true, routeId: ride.id, route: { id: ride.id } }
     }, uA.user.id)
 
     while (!enteredFirst) await new Promise((r) => setTimeout(r, 5))
@@ -1154,8 +1157,28 @@ function installMockBrowserStorage({ failLocalWrite = false, localQuotaLimit = I
                   })
                   return g
                 },
+                getAll: () => {
+                  const g = {}
+                  queueMicrotask(() => {
+                    g.result = Array.from(idbStore.values()).map((r) => JSON.parse(JSON.stringify(r)))
+                    g.onsuccess?.()
+                  })
+                  return g
+                },
+                index: () => ({
+                  getAll: (owner) => {
+                    const g = {}
+                    queueMicrotask(() => {
+                      g.result = Array.from(idbStore.values())
+                        .filter((r) => r?.ownerId === owner)
+                        .map((r) => JSON.parse(JSON.stringify(r)))
+                      g.onsuccess?.()
+                    })
+                    return g
+                  }
+                }),
                 put: (record) => {
-                  const key = record?.storageKey || String(record)
+                  const key = record?.recordKey || record?.storageKey || String(record)
                   idbStore.set(key, JSON.parse(JSON.stringify(record)))
                 },
                 delete: (k) => {
@@ -1226,7 +1249,7 @@ test('VeloQuest 2.3: Bug #1/#2 fix — 50, 51, 100, 500 queued rides preserved w
         const netErr = new Error('Simulated reload / network abort')
         throw netErr
       }
-      return { ok: true, route: { id: ride.id } }
+      return { ok: true, status: 'saved', persisted: true, routeId: ride.id, route: { id: ride.id } }
     }, uid)
     assert.equal(midFlush.synced, 200)
     assert.equal(midFlush.remaining, 300)

@@ -184,7 +184,7 @@ test('VeloQuest 2.3 Endurance: 120 route save/list/delete cycles, 40 burst chat 
       let uploadedCount = 0
       const flushRes = await flushOfflineRideQueue(async (ride) => {
         uploadedCount += 1
-        return { ok: true, route: { id: ride.id } }
+        return { ok: true, status: 'saved', persisted: true, routeId: ride.id, route: { id: ride.id } }
       }, u1.user.id)
       assert.equal(flushRes.synced, 100)
       assert.equal(flushRes.remaining, 0)

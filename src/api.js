@@ -289,16 +289,35 @@ export async function apiSaveRoute(routeData) {
   })
 }
 
-export async function apiVerifyRouteOwned(routeId) {
+export async function apiVerifyRouteOwned(routeId, expectedRide = null) {
   try {
     const data = await requestApi(`/routes/${encodeURIComponent(routeId)}`, {
       method: 'GET',
       retries: 1
     })
-    return { existsForOwner: Boolean(data?.route?.id === routeId) }
+    const confirmedId = String(data?.routeId || data?.route?.id || '')
+    const existsForOwner = Boolean(data?.ok === true && data?.persisted === true && confirmedId === String(routeId))
+    if (!existsForOwner) {
+      return { existsForOwner: false, persisted: false, routeId: confirmedId }
+    }
+    let contentMatches = true
+    if (expectedRide && data?.route) {
+      const distDiff = Math.abs(Number(data.route.distance || 0) - Number(expectedRide.distance || 0))
+      const timeDiff = Math.abs(Math.round(Number(data.route.time || 0)) - Math.round(Number(expectedRide.time || 0)))
+      if (distDiff > 0.25 || timeDiff > 3) {
+        contentMatches = false
+      }
+    }
+    return {
+      existsForOwner: true,
+      persisted: true,
+      routeId: confirmedId,
+      route: data.route,
+      contentMatches
+    }
   } catch (err) {
     if (err?.status === 404) {
-      return { existsForOwner: false }
+      return { existsForOwner: false, persisted: false, routeId: '' }
     }
     throw err
   }

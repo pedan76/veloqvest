@@ -11,24 +11,104 @@ pg.types.setTypeParser(20, (val) => {
   return Number.isSafeInteger(num) ? num : val
 })
 
-export function resolvePostgresSslOption(databaseUrl) {
-  const raw = String(databaseUrl || '')
-  if (!raw) return undefined
-  if (/sslmode=disable/i.test(raw)) return false
-  if (/sslmode=(require|verify-full|verify-ca|prefer)/i.test(raw)) {
-    return { rejectUnauthorized: process.env.PG_SSL_REJECT_UNAUTHORIZED === 'true' }
+function sanitizePgErrorMsg(raw) {
+  return String(raw || 'Database error')
+    .replace(/postgres(?:ql)?:\/\/[^@\s]+@/gi, 'postgresql://***:***@')
+    .replace(/(password\s*=\s*)[^\s&;]+/gi, '$1***')
+}
+
+function isLoopbackHost(host) {
+  const clean = String(host || '').toLowerCase()
+  return clean === 'localhost' || clean === '127.0.0.1' || clean === '::1' || clean === '[::1]'
+}
+
+function loadTrustedCa(env, parsedUrl) {
+  const inlineCa = String(env.PG_SSL_CA || '').trim()
+  if (inlineCa) {
+    return inlineCa.replace(/\\n/g, '\n')
   }
+  const caPath = String(env.PG_SSL_CA_PATH || parsedUrl?.searchParams?.get('sslrootcert') || '').trim()
+  if (caPath) {
+    if (!fs.existsSync(caPath)) {
+      throw new Error(`PostgreSQL CA certificate file not found: ${caPath}`)
+    }
+    return fs.readFileSync(caPath, 'utf-8')
+  }
+  return undefined
+}
+
+/**
+ * Strips query parameters that conflict with explicit pg `ssl` option
+ * without altering credentials, host, port or database name.
+ */
+export function buildSafePgConnectionString(databaseUrl) {
+  const raw = String(databaseUrl || '').trim()
+  if (!raw) return ''
   try {
     const parsed = new URL(raw)
-    const host = parsed.hostname.toLowerCase()
-    if (host === 'localhost' || host === '127.0.0.1' || host === '::1') {
-      return undefined
-    }
-    // Render, Neon, Supabase, RDS remote Postgres require TLS by default
-    return { rejectUnauthorized: process.env.PG_SSL_REJECT_UNAUTHORIZED === 'true' }
+    parsed.searchParams.delete('sslmode')
+    parsed.searchParams.delete('sslrootcert')
+    parsed.searchParams.delete('uselibpqcompat')
+    return parsed.toString()
   } catch {
-    return undefined
+    return raw
   }
+}
+
+/**
+ * Resolves strict PostgreSQL TLS configuration:
+ * - Remote hosts default to verified TLS (`rejectUnauthorized: true`).
+ * - Supports custom trusted CA (`PG_SSL_CA`, `PG_SSL_CA_PATH`, `sslrootcert`).
+ * - Rejects insecure flags (`sslmode=no-verify`, `sslmode=disable` on remote host,
+ *   or `PG_SSL_REJECT_UNAUTHORIZED=false`) in production (`NODE_ENV === 'production'`).
+ */
+export function resolvePostgresSslOption(databaseUrl, env = process.env) {
+  const raw = String(databaseUrl || '').trim()
+  if (!raw) return undefined
+
+  let parsed = null
+  try {
+    parsed = new URL(raw)
+  } catch {
+    throw new Error('Invalid DATABASE_URL format')
+  }
+
+  const host = parsed.hostname
+  const loopback = isLoopbackHost(host)
+  const isProd = String(env.NODE_ENV || '').toLowerCase() === 'production'
+  const sslMode = String(parsed.searchParams.get('sslmode') || '').toLowerCase()
+  const explicitInsecureEnv = String(env.PG_SSL_REJECT_UNAUTHORIZED || '').toLowerCase() === 'false'
+  const explicitAllowLocalDisable = String(env.PG_ALLOW_INSECURE_SSL_LOCAL || '').toLowerCase() === 'true'
+
+  if (explicitInsecureEnv || sslMode === 'no-verify' || sslMode === 'allow') {
+    if (isProd) {
+      throw new Error(
+        'Insecure PostgreSQL TLS configuration (rejectUnauthorized: false / sslmode=no-verify) is forbidden in production.'
+      )
+    }
+    return { rejectUnauthorized: false }
+  }
+
+  if (sslMode === 'disable') {
+    if (!loopback && (isProd || !explicitAllowLocalDisable)) {
+      throw new Error(
+        'Refusing to disable TLS (sslmode=disable) for a remote PostgreSQL server. Set a local/non-production override only for dev.'
+      )
+    }
+    return false
+  }
+
+  const ca = loadTrustedCa(env, parsed)
+
+  if (loopback && !sslMode && !ca) {
+    // Local loopback PostgreSQL without explicit sslmode uses non-TLS local socket/TCP by default
+    return false
+  }
+
+  // Default for remote hosts (and explicit require/verify-ca/verify-full): strict certificate verification ON
+  const sslConfig = { rejectUnauthorized: true }
+  if (ca) sslConfig.ca = ca
+  return sslConfig
 }
 
 /**
@@ -418,19 +498,26 @@ export function createDatabaseAdapter({ databaseUrl = '', dbPath = '', pgPool = 
 
   // PostgreSQL Mode (pg.Pool OR injected compatible pool e.g. PGlite wrapper in tests)
   const ownsPool = !pgPool
+  const sslOption = pgPool ? undefined : resolvePostgresSslOption(effectiveUrl)
+  const safeConnStr = pgPool ? '' : buildSafePgConnectionString(effectiveUrl)
+  const connTimeoutMs = Math.max(1500, Math.min(30000, Number(process.env.PG_CONNECT_TIMEOUT_MS) || 8000))
+  const queryTimeoutMs = Math.max(2000, Math.min(60000, Number(process.env.PG_QUERY_TIMEOUT_MS) || 15000))
+
   const pool =
     pgPool ||
     new pg.Pool({
-      connectionString: effectiveUrl,
+      connectionString: safeConnStr || effectiveUrl,
       max: Math.max(2, Math.min(50, Number(process.env.PG_POOL_MAX) || 15)),
       idleTimeoutMillis: 30000,
-      connectionTimeoutMillis: 8000,
-      ssl: resolvePostgresSslOption(effectiveUrl)
+      connectionTimeoutMillis: connTimeoutMs,
+      query_timeout: queryTimeoutMs,
+      statement_timeout: queryTimeoutMs,
+      ssl: sslOption
     })
 
   if (typeof pool.on === 'function') {
     pool.on('error', (err) => {
-      logStructured('error', 'postgres_pool_error', { error: err?.message || 'Pool connection error' })
+      logStructured('error', 'postgres_pool_error', { error: sanitizePgErrorMsg(err?.message || 'Pool connection error') })
     })
   }
 
@@ -483,7 +570,7 @@ export function createDatabaseAdapter({ databaseUrl = '', dbPath = '', pgPool = 
       }
     })().catch((err) => {
       schemaPromise = null
-      logStructured('error', 'postgres_init_failed', { error: err?.message })
+      logStructured('error', 'postgres_init_failed', { error: sanitizePgErrorMsg(err?.message) })
       throw err
     })
 

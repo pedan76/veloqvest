@@ -4,12 +4,13 @@ import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
-import { DatabaseSync } from 'node:sqlite'
 import { PGlite } from '@electric-sql/pglite'
-import { createDatabaseAdapter } from '../dbAdapter.js'
+import tls from 'node:tls'
+import net from 'node:net'
+import crypto from 'node:crypto'
+import { createDatabaseAdapter, resolvePostgresSslOption, buildSafePgConnectionString } from '../dbAdapter.js'
 import { createVeloquestBackend } from '../backend.js'
 import { migrateSqliteToPgAdapter, generatePostgresSqlFromSqlite } from '../scripts/migrate-sqlite-to-pg.mjs'
-import { generateSecureCode } from '../security.js'
 
 /**
  * Wraps @electric-sql/pglite in a strict pg.Pool-compatible interface
@@ -387,5 +388,224 @@ test('VeloQuest 2.3 PostgreSQL: Unreachable DATABASE_URL returns 503 on /api/rea
     await new Promise((r) => server.close(r))
     await backend.close()
     fs.rmSync(tmpDir, { recursive: true, force: true })
+  }
+})
+
+test('VeloQuest 2.3.1 TLS Security: Remote Postgres enforces rejectUnauthorized: true by default, rejects insecure prod flags & supports trusted CA', async () => {
+  // 1. Remote DB URL ALWAYS defaults to rejectUnauthorized: true (even with ?sslmode=require)
+  const remoteProdSsl = resolvePostgresSslOption(
+    'postgres://vq_user:secret@ep-cool-feather.us-east-2.aws.neon.tech:5432/veloqvest?sslmode=require',
+    { NODE_ENV: 'production' }
+  )
+  assert.deepEqual(remoteProdSsl, { rejectUnauthorized: true })
+
+  // 2. Production forbids PG_SSL_REJECT_UNAUTHORIZED=false, sslmode=no-verify, and remote sslmode=disable
+  assert.throws(
+    () =>
+      resolvePostgresSslOption('postgres://vq_user:secret@db.example.com/vq?sslmode=require', {
+        NODE_ENV: 'production',
+        PG_SSL_REJECT_UNAUTHORIZED: 'false'
+      }),
+    /forbidden in production/i
+  )
+  assert.throws(
+    () =>
+      resolvePostgresSslOption('postgres://vq_user:secret@db.example.com/vq?sslmode=no-verify', {
+        NODE_ENV: 'production'
+      }),
+    /forbidden in production/i
+  )
+  assert.throws(
+    () =>
+      resolvePostgresSslOption('postgres://vq_user:secret@db.example.com/vq?sslmode=disable', {
+        NODE_ENV: 'production'
+      }),
+    /Refusing to disable TLS/i
+  )
+
+  // 3. Loopback development host allows local non-TLS cleanly
+  assert.equal(
+    resolvePostgresSslOption('postgres://postgres:postgres@127.0.0.1:5432/vq?sslmode=disable', { NODE_ENV: 'development' }),
+    false
+  )
+
+  // 4. buildSafePgConnectionString preserves user/host/db while cleaning sslmode overrides
+  const cleaned = buildSafePgConnectionString('postgres://u:p@db.neon.tech:5432/vq?sslmode=require&application_name=vq')
+  assert.equal(cleaned.includes('sslmode='), false)
+  assert.equal(cleaned.includes('application_name=vq'), true)
+
+  // 5. Minimal valid ASN.1 DER self-signed X.509 cert generator (zero external openssl dependency, portable Windows/Linux)
+  function asnLen(n) {
+    if (n < 128) return Buffer.from([n])
+    const hex = n.toString(16)
+    const bytes = Buffer.from(hex.length % 2 ? '0' + hex : hex, 'hex')
+    return Buffer.concat([Buffer.from([0x80 | bytes.length]), bytes])
+  }
+  function derSeq(...items) {
+    const body = Buffer.concat(items)
+    return Buffer.concat([Buffer.from([0x30]), asnLen(body.length), body])
+  }
+  function derSet(...items) {
+    const body = Buffer.concat(items)
+    return Buffer.concat([Buffer.from([0x31]), asnLen(body.length), body])
+  }
+  function derOid(oidBytes) {
+    return Buffer.concat([Buffer.from([0x06]), asnLen(oidBytes.length), Buffer.from(oidBytes)])
+  }
+  function derUtf8(str) {
+    const b = Buffer.from(str, 'utf-8')
+    return Buffer.concat([Buffer.from([0x0c]), asnLen(b.length), b])
+  }
+  function derUtc(str) {
+    const b = Buffer.from(str, 'ascii')
+    return Buffer.concat([Buffer.from([0x17]), asnLen(b.length), b])
+  }
+  function derInt(buf) {
+    let b = Buffer.from(buf)
+    if (b[0] & 0x80) b = Buffer.concat([Buffer.from([0x00]), b])
+    return Buffer.concat([Buffer.from([0x02]), asnLen(b.length), b])
+  }
+  function derBitStr(buf) {
+    return Buffer.concat([Buffer.from([0x03]), asnLen(buf.length + 1), Buffer.from([0x00]), buf])
+  }
+  function derCtx(tag, inner) {
+    return Buffer.concat([Buffer.from([0xa0 | tag]), asnLen(inner.length), inner])
+  }
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 })
+  const spki = publicKey.export({ type: 'spki', format: 'der' })
+  const privPem = privateKey.export({ type: 'pkcs8', format: 'pem' })
+  // OIDs: sha256WithRSAEncryption = 1.2.840.113549.1.1.11, commonName = 2.5.4.3, SAN = 2.5.29.17
+  const algSha256Rsa = derSeq(derOid([0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x0b]), Buffer.from([0x05, 0x00]))
+  const cnName = derSeq(derSet(derSeq(derOid([0x55, 0x04, 0x03]), derUtf8('localhost'))))
+  const sanVal = derSeq(Buffer.concat([Buffer.from([0x82, 0x09]), Buffer.from('localhost', 'ascii')]))
+  const sanExt = derSeq(derOid([0x55, 0x1d, 0x11]), Buffer.concat([Buffer.from([0x04]), asnLen(sanVal.length), sanVal]))
+  const tbs = derSeq(
+    derCtx(0, derInt([0x02])), // v3
+    derInt(crypto.randomBytes(8).map((v, i) => (i === 0 ? v & 0x7f : v))),
+    algSha256Rsa,
+    cnName,
+    derSeq(derUtc('250101000000Z'), derUtc('350101000000Z')),
+    cnName,
+    spki,
+    derCtx(3, derSeq(sanExt))
+  )
+  const sig = crypto.sign('RSA-SHA256', tbs, privateKey)
+  const certDer = derSeq(tbs, algSha256Rsa, derBitStr(sig))
+  const certPem = `-----BEGIN CERTIFICATE-----\n${certDer.toString('base64').match(/.{1,64}/g).join('\n')}\n-----END CERTIFICATE-----\n`
+
+  const caTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vq-tls-'))
+  const caFile = path.join(caTmpDir, 'ca.pem')
+  fs.writeFileSync(caFile, certPem, 'utf-8')
+
+  const tlsServer = tls.createServer({ key: privPem, cert: certPem }, (socket) => {
+    socket.on('error', () => {})
+  })
+  await new Promise((r) => tlsServer.listen(0, '127.0.0.1', r))
+  const tlsPort = tlsServer.address().port
+
+  try {
+    // 5a. Untrusted self-signed cert MUST fail when verified with default remote TLS settings (rejectUnauthorized: true)
+    const defaultSsl = resolvePostgresSslOption('postgres://u:p@db.remote-example.com:5432/vq?sslmode=require', {
+      NODE_ENV: 'production'
+    })
+    assert.deepEqual(defaultSsl, { rejectUnauthorized: true })
+    await assert.rejects(
+      () =>
+        new Promise((resolve, reject) => {
+          const sock = tls.connect(
+            { host: '127.0.0.1', port: tlsPort, servername: 'localhost', ...defaultSsl },
+            () => { sock.end(); resolve() }
+          )
+          sock.on('error', reject)
+        }),
+      /SELF_SIGNED|certificate|verify/i
+    )
+
+    // 5b. Providing PG_SSL_CA_PATH trusts our exact CA while keeping rejectUnauthorized: true
+    const caSsl = resolvePostgresSslOption('postgres://u:p@db.remote-example.com:5432/vq?sslmode=verify-full', {
+      NODE_ENV: 'production',
+      PG_SSL_CA_PATH: caFile
+    })
+    assert.equal(caSsl.rejectUnauthorized, true)
+    assert.ok(caSsl.ca.includes('BEGIN CERTIFICATE'))
+
+    const authorized = await new Promise((resolve, reject) => {
+      const sock = tls.connect(
+        { host: '127.0.0.1', port: tlsPort, servername: 'localhost', ...caSsl },
+        () => {
+          const ok = sock.authorized
+          sock.end()
+          resolve(ok)
+        }
+      )
+      sock.on('error', reject)
+    })
+    assert.equal(authorized, true)
+  } finally {
+    await new Promise((r) => tlsServer.close(r))
+    fs.rmSync(caTmpDir, { recursive: true, force: true })
+  }
+
+  // 6. Connection timeout + recovery from temporary unavailability
+  const mockTcpServer = net.createServer((sock) => {
+    setTimeout(() => sock.destroy(), 3000)
+  })
+  await new Promise((r) => mockTcpServer.listen(0, '127.0.0.1', r))
+  const tcpPort = mockTcpServer.address().port
+  const prevTimeout = process.env.PG_CONNECT_TIMEOUT_MS
+  process.env.PG_CONNECT_TIMEOUT_MS = '1500'
+  const timeoutBackend = createVeloquestBackend({
+    databaseUrl: `postgres://postgres:super_secret_pw@127.0.0.1:${tcpPort}/vq?sslmode=disable`,
+    autoBackup: false
+  })
+  try {
+    await assert.rejects(() => timeoutBackend.ready())
+  } finally {
+    if (prevTimeout === undefined) delete process.env.PG_CONNECT_TIMEOUT_MS
+    else process.env.PG_CONNECT_TIMEOUT_MS = prevTimeout
+    await timeoutBackend.close()
+    await new Promise((r) => mockTcpServer.close(r))
+  }
+
+  // 7. Reconnect recovery after temporary Postgres outage (failing first ping, succeeding on retry)
+  let pingCount = 0
+  const flakyPglite = new PGlite()
+  const flakyBasePool = createPGlitePool(flakyPglite)
+  const flakyPool = {
+    async query(sql, params) {
+      if (sql === 'SELECT 1' && pingCount === 0) {
+        pingCount += 1
+        throw Object.assign(new Error('ETIMEDOUT postgres://u:password123@db.host/vq'), { code: 'ETIMEDOUT' })
+      }
+      pingCount += 1
+      return flakyBasePool.query(sql, params)
+    },
+    async connect() {
+      const c = await flakyBasePool.connect()
+      return {
+        async query(sql, params) {
+          if (sql === 'SELECT 1' && pingCount === 0) {
+            pingCount += 1
+            throw Object.assign(new Error('ETIMEDOUT'), { code: 'ETIMEDOUT' })
+          }
+          pingCount += 1
+          return c.query(sql, params)
+        },
+        release() { c.release() }
+      }
+    },
+    on() {},
+    end() { return flakyBasePool.end() }
+  }
+  const flakyBackend = createVeloquestBackend({ pgPool: flakyPool, autoBackup: false })
+  try {
+    await assert.rejects(() => flakyBackend.ready(), /ETIMEDOUT/)
+    // On second attempt (DB recovered), ready() initializes cleanly and health query passes!
+    const recovered = await flakyBackend.ready()
+    assert.ok(recovered)
+    const ping = await flakyBackend.db.get('SELECT 1 as ok')
+    assert.equal(Number(ping?.ok), 1)
+  } finally {
+    await flakyBackend.close()
   }
 })

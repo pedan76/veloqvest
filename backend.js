@@ -1060,7 +1060,13 @@ export function createVeloquestBackend(options = {}) {
           jsonSend(res, 404, { error: 'Маршрут не найден.' })
           return true
         }
-        jsonSend(res, 200, { ok: true, route: formatRouteRow(row) })
+        jsonSend(res, 200, {
+          ok: true,
+          status: 'already_saved',
+          persisted: true,
+          routeId: row.id,
+          route: formatRouteRow(row)
+        })
         return true
       }
 
@@ -1095,7 +1101,14 @@ export function createVeloquestBackend(options = {}) {
         const id = sanitizeInput(String(body.id || ''), 80) || `rt_${Date.now()}_${generateSessionToken(4)}`
         const existingDel = await db.get('SELECT 1 as ok FROM deleted_routes WHERE id = ? AND user_id = ?', id, session.user.id)
         if (existingDel) {
-          jsonSend(res, 200, { ok: true, skipped: true })
+          jsonSend(res, 409, {
+            ok: false,
+            status: 'deleted_conflict',
+            persisted: false,
+            skipped: true,
+            routeId: id,
+            error: 'Поездка с таким ID ранее была удалена в этом аккаунте.'
+          })
           return true
         }
 
@@ -1107,11 +1120,24 @@ export function createVeloquestBackend(options = {}) {
           const existing = await tx.get('SELECT * FROM routes WHERE id = ?', id)
           if (existing) {
             if (existing.user_id !== session.user.id) {
-              return { status: 409, error: 'Идентификатор маршрута занят другой учётной записью.' }
+              return { status: 409, opStatus: 'conflict', error: 'Идентификатор маршрута занят другой учётной записью.' }
+            }
+            const existingCoords = safeJsonParse(existing.coordinates, [])
+            const distDiff = Math.abs((Number(existing.distance) || 0) - distance)
+            const timeDiff = Math.abs(Math.round(Number(existing.time) || 0) - time)
+            const samePointCount = Math.abs(existingCoords.length - coords.length) <= 2
+            const matchesContent = distDiff <= 0.2 && timeDiff <= 2 && samePointCount
+            if (!matchesContent) {
+              return {
+                status: 409,
+                opStatus: 'conflict_mismatch',
+                error: 'Конфликт содержимого: под этим ID уже сохранён другой маршрут.'
+              }
             }
             await syncUserStatsFromRides(session.user.id, tx)
             return {
               status: 200,
+              opStatus: 'already_saved',
               deduplicated: true,
               savedRow: existing,
               stats: await getUserStats(session.user.id, tx)
@@ -1138,19 +1164,37 @@ export function createVeloquestBackend(options = {}) {
             maxSpeed
           )
 
-          await syncUserStatsFromRides(session.user.id, tx)
           const row = await tx.get('SELECT * FROM routes WHERE id = ? AND user_id = ?', id, session.user.id)
-          return { status: 201, deduplicated: false, savedRow: row, stats: await getUserStats(session.user.id, tx) }
+          if (!row || row.id !== id) {
+            throw new Error('Route insert persistence verification failed')
+          }
+          await syncUserStatsFromRides(session.user.id, tx)
+          return {
+            status: 201,
+            opStatus: 'saved',
+            deduplicated: false,
+            savedRow: row,
+            stats: await getUserStats(session.user.id, tx)
+          }
         })
 
         if (outcome.error) {
-          jsonSend(res, outcome.status, { error: outcome.error })
+          jsonSend(res, outcome.status, {
+            ok: false,
+            status: outcome.opStatus || 'conflict',
+            persisted: false,
+            routeId: id,
+            error: outcome.error
+          })
           return true
         }
         jsonSend(res, outcome.status, {
           ok: true,
+          status: outcome.opStatus,
+          persisted: true,
           deduplicated: Boolean(outcome.deduplicated),
-          route: outcome.savedRow ? formatRouteRow(outcome.savedRow) : { id },
+          routeId: outcome.savedRow.id,
+          route: formatRouteRow(outcome.savedRow),
           stats: outcome.stats
         })
         return true

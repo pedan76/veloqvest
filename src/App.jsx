@@ -106,9 +106,10 @@ import {
   enqueueOfflineRideAsync,
   exportOfflineRidesPayload,
   flushOfflineRideQueue,
-  getOfflineRideQueue,
-  getQuarantinedRides,
-  hydrateOfflineQueueFromIdb
+  hydrateOfflineQueueFromIdb,
+  hydrateQuarantinedFromIdb,
+  removeOfflineRideFromQueueAsync,
+  validateSyncPersistenceResponse
 } from './utils/offlineQueue.js'
 import {
   markerIcons,
@@ -557,10 +558,19 @@ function App() {
         }
 
         const validDbRoutes = allDbRoutes.filter(r => !combinedDeletedSet.has(String(r.id)))
-
-        setSavedRoutes(validDbRoutes)
+        let pendingQueued = []
         try {
-          localStorage.setItem('veloquest_saved_routes_' + activeUser.id, JSON.stringify(validDbRoutes))
+          pendingQueued = await hydrateOfflineQueueFromIdb(activeUser.id)
+        } catch { }
+        const dbIds = new Set(validDbRoutes.map(r => String(r.id)))
+        const mergedWithPending = [
+          ...pendingQueued.filter(q => q?.id && !dbIds.has(String(q.id)) && !combinedDeletedSet.has(String(q.id))),
+          ...validDbRoutes
+        ]
+
+        setSavedRoutes(mergedWithPending)
+        try {
+          localStorage.setItem('veloquest_saved_routes_' + activeUser.id, JSON.stringify(mergedWithPending))
         } catch { }
 
         try {
@@ -936,10 +946,13 @@ function App() {
         }
         return
       }
-      const list = await hydrateOfflineQueueFromIdb(uid)
+      const [list, qList] = await Promise.all([
+        hydrateOfflineQueueFromIdb(uid),
+        hydrateQuarantinedFromIdb(uid)
+      ])
       if (!cancelled) {
         setPendingSyncCount(list.length)
-        setQuarantineSyncCount(getQuarantinedRides(uid).length)
+        setQuarantineSyncCount(qList.length)
       }
     }
 
@@ -1298,7 +1311,11 @@ function App() {
     if (currentUser && currentUser.id) {
       try {
         const res = await apiSaveRoute(route)
-        const stored = res?.route || res
+        const syncCheck = validateSyncPersistenceResponse(res, route.id)
+        if (!syncCheck.valid) {
+          throw new Error(syncCheck.reason || 'Сервер не подтвердил сохранение маршрута')
+        }
+        const stored = res?.route || route
         if (stored && stored.id) {
           setSavedRoutes(previous => [stored, ...previous.filter(r => r.id !== stored.id)])
           try {
@@ -1312,7 +1329,7 @@ function App() {
           return
         }
       } catch (err) {
-        console.warn('Ошибка сохранения маршрута в SQLite, сохраняем локально:', err.message)
+        console.warn('Ошибка сохранения маршрута в БД, сохраняем локально:', err.message)
       }
     }
 
@@ -1353,25 +1370,30 @@ function App() {
       }
     } catch { }
 
-    // 2. Немедленно удаляем из локального стейта и из localStorage
+    // 2. Немедленно удаляем из локального стейта и из localStorage соответствующего профиля
     setSavedRoutes(prev => {
       const filtered = prev.filter(r => String(r.id) !== idStr)
       try {
         if (currentUser?.id) {
           localStorage.setItem('veloquest_saved_routes_' + currentUser.id, JSON.stringify(filtered))
+        } else {
+          localStorage.setItem('veloquest_saved_routes_guest', JSON.stringify(filtered))
         }
-        localStorage.setItem('veloquest_saved_routes_guest', JSON.stringify(filtered))
       } catch { }
       return filtered
     })
+    removeOfflineRideFromQueueAsync(idStr, currentUser?.id || 'guest').catch(() => { })
 
-    // 3. Отправляем запрос на удаление в БД SQLite
+    // 3. Отправляем запрос на удаление на сервер
     if (currentUser && currentUser.id) {
       try {
         await apiDeleteRoute(routeId)
         loadUserStats(currentUser)
       } catch (e) {
-        console.warn('Ошибка удаления из SQLite:', e.message)
+        if (e?.status !== 404) {
+          setRouteNotice(e.message || 'Удалено локально, но не удалось удалить с сервера (проверьте сеть).')
+          setTimeout(() => setRouteNotice(''), 5000)
+        }
       }
     }
   }
@@ -2340,17 +2362,16 @@ function App() {
       if (currentUser && currentUser.id) {
         try {
           const dbSaved = await apiSaveRoute(savedRide)
-          const confirmed = Boolean(
-            dbSaved && (dbSaved.ok === true || dbSaved.route?.id || dbSaved.deduplicated === true)
-          )
-          if (!confirmed) {
-            throw new Error('Сервер не подтвердил сохранение поездки')
+          const syncCheck = validateSyncPersistenceResponse(dbSaved, savedRide.id)
+          if (!syncCheck.valid) {
+            throw new Error(syncCheck.reason || 'Сервер не подтвердил сохранение поездки')
           }
           const actualRide = dbSaved?.route || savedRide
           setSavedRoutes(prev => [actualRide, ...prev.filter(r => r.id !== actualRide.id)])
           try {
             const localKey = 'veloquest_saved_routes_' + currentUser.id
-            const currentLocal = JSON.parse(localStorage.getItem(localKey) || '[]')
+            const parsedLocal = JSON.parse(localStorage.getItem(localKey) || '[]')
+            const currentLocal = Array.isArray(parsedLocal) ? parsedLocal : []
             localStorage.setItem(localKey, JSON.stringify([actualRide, ...currentLocal.filter(r => r.id !== actualRide.id)]))
           } catch { }
           clearActiveSnapshot()
@@ -2364,14 +2385,15 @@ function App() {
           })
           return
         } catch (err) {
-          console.warn('Нет связи с сервером — переводим заезд в надёжную офлайн-очередь:', err.message)
+          console.warn('Нет подтверждения сохранения от сервера — переводим заезд в надёжную офлайн-очередь:', err.message)
           const qRes = await enqueueOfflineRideAsync(savedRide, currentUser.id)
           if (qRes.ok && qRes.verified) {
             setPendingSyncCount(qRes.count)
             setSavedRoutes(prev => [savedRide, ...prev.filter(r => r.id !== savedRide.id)])
             try {
               const localKey = 'veloquest_saved_routes_' + currentUser.id
-              const currentLocal = JSON.parse(localStorage.getItem(localKey) || '[]')
+              const parsedLocal = JSON.parse(localStorage.getItem(localKey) || '[]')
+              const currentLocal = Array.isArray(parsedLocal) ? parsedLocal : []
               localStorage.setItem(localKey, JSON.stringify([savedRide, ...currentLocal.filter(r => r.id !== savedRide.id)]))
             } catch { }
             clearActiveSnapshot()
