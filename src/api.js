@@ -65,14 +65,54 @@ async function requestApi(path, options = {}) {
         }
       })
 
-      const data = await res.json().catch(() => ({}))
+      const rawText = await res.text()
+      const contentType = String(res.headers?.get?.('content-type') || '').toLowerCase()
+      let data = null
+
+      if (!rawText || !rawText.trim()) {
+        if (res.ok) {
+          const emptyErr = new Error('Сервер вернул пустой ответ вместо JSON.')
+          emptyErr.status = res.status || 502
+          emptyErr.isInvalidResponse = true
+          throw emptyErr
+        }
+        data = {}
+      } else {
+        try {
+          data = JSON.parse(rawText)
+        } catch {
+          const looksHtml = /^\s*</.test(rawText) || contentType.includes('text/html')
+          const parseErr = new Error(
+            looksHtml
+              ? `Сервер временно вернул HTML вместо API-ответа (${res.status}).`
+              : `Некорректный JSON-ответ сервера (${res.status}).`
+          )
+          parseErr.status = res.ok ? 502 : res.status
+          parseErr.isInvalidResponse = true
+          parseErr.isHtml = looksHtml
+          if (attempt < retries && (res.status >= 500 || looksHtml || res.ok)) {
+            attempt += 1
+            await new Promise((r) => setTimeout(r, attempt === 1 ? 450 : 950))
+            continue
+          }
+          throw parseErr
+        }
+      }
+
       if (!res.ok) {
-        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < retries) {
+        const transientHttp = res.status === 408 || res.status === 429 || res.status === 500 || res.status === 502 || res.status === 503 || res.status === 504
+        if (transientHttp && attempt < retries) {
           attempt += 1
-          await new Promise((r) => setTimeout(r, attempt === 1 ? 450 : 950))
+          const retryAfterHeader = Number(res.headers?.get?.('Retry-After'))
+          const waitMs = res.status === 429 && Number.isFinite(retryAfterHeader) && retryAfterHeader > 0
+            ? Math.min(4000, retryAfterHeader * 1000)
+            : attempt === 1
+              ? 450
+              : 950
+          await new Promise((r) => setTimeout(r, waitMs))
           continue
         }
-        const err = new Error(data.error || `Ошибка сервера (${res.status})`)
+        const err = new Error(data?.error || `Ошибка сервера (${res.status})`)
         err.status = res.status
         err.data = data
         throw err
@@ -168,14 +208,9 @@ export async function apiRegister({ name, username, email, password, phone, bike
 }
 
 export async function apiLogin({ email, password }) {
-  const res = await fetch(`${API_BASE}/auth/login`, {
+  const data = await requestApi('/auth/login', {
     method: 'POST',
-    credentials: 'include',
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Requested-With': 'VeloQuest',
-      'X-Device-Id': getOrCreateDeviceId()
-    },
+    timeoutMs: 15000,
     body: JSON.stringify({
       email,
       password,
@@ -183,8 +218,6 @@ export async function apiLogin({ email, password }) {
       deviceName: getDeviceName()
     })
   })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.error || 'Неверный email или пароль')
 
   if (data.requires2FA) {
     return {
@@ -254,6 +287,21 @@ export async function apiSaveRoute(routeData) {
     timeoutMs: 18000,
     body: JSON.stringify(routeData)
   })
+}
+
+export async function apiVerifyRouteOwned(routeId) {
+  try {
+    const data = await requestApi(`/routes/${encodeURIComponent(routeId)}`, {
+      method: 'GET',
+      retries: 1
+    })
+    return { existsForOwner: Boolean(data?.route?.id === routeId) }
+  } catch (err) {
+    if (err?.status === 404) {
+      return { existsForOwner: false }
+    }
+    throw err
+  }
 }
 
 export async function apiDeleteRoute(routeId) {

@@ -72,6 +72,7 @@ import {
   apiGetRoutes,
   apiGetUserStats,
   apiSaveRoute,
+  apiVerifyRouteOwned,
   apiDeleteRoute
 } from './api.js'
 import { BIKE_TYPES, BISHKEK, POPULAR_ROUTES, ROUTE_MODES } from './data/constants.js'
@@ -102,9 +103,11 @@ import {
 import { evaluateGpsSample } from './utils/gpsFilter.js'
 import {
   clearOfflineRideQueue,
-  enqueueOfflineRide,
+  enqueueOfflineRideAsync,
+  exportOfflineRidesPayload,
   flushOfflineRideQueue,
   getOfflineRideQueue,
+  getQuarantinedRides,
   hydrateOfflineQueueFromIdb
 } from './utils/offlineQueue.js'
 import {
@@ -171,6 +174,9 @@ function App() {
     }
   })
   const [pendingSyncCount, setPendingSyncCount] = useState(0)
+  const [quarantineSyncCount, setQuarantineSyncCount] = useState(0)
+  const [syncAlertMsg, setSyncAlertMsg] = useState('')
+  const [unsavedRideFallback, setUnsavedRideFallback] = useState(null)
 
   const tileErrorStreakRef = useRef(0)
   const routeAbortRef = useRef(null)
@@ -917,22 +923,43 @@ function App() {
     setMapTilesWarning(prev => (prev ? '' : prev))
   }, [])
 
-  // Отслеживание онлайн/офлайн состояния, PWA обновлений и изолированной автосинхронизации поездок
+  // Отслеживание онлайн/офлайн состояния, PWA обновлений и изолированной многовкладочной автосинхронизации поездок
   useEffect(() => {
     const uid = currentUser?.id || null
     let cancelled = false
 
-    const syncPendingRides = async () => {
-      if (uid) {
-        await hydrateOfflineQueueFromIdb(uid)
+    const refreshCounts = async () => {
+      if (!uid) {
+        if (!cancelled) {
+          setPendingSyncCount(0)
+          setQuarantineSyncCount(0)
+        }
+        return
       }
-      if (cancelled) return
-      setPendingSyncCount(uid ? getOfflineRideQueue(uid).length : 0)
-      if (navigator.onLine === false || !uid) return
+      const list = await hydrateOfflineQueueFromIdb(uid)
+      if (!cancelled) {
+        setPendingSyncCount(list.length)
+        setQuarantineSyncCount(getQuarantinedRides(uid).length)
+      }
+    }
+
+    const syncPendingRides = async () => {
+      await refreshCounts()
+      if (cancelled || navigator.onLine === false || !uid) return
       try {
-        const res = await flushOfflineRideQueue(apiSaveRoute, uid)
+        const res = await flushOfflineRideQueue(apiSaveRoute, uid, {
+          verifyRouteExistsFn: apiVerifyRouteOwned
+        })
         if (!cancelled) {
           setPendingSyncCount(res.remaining)
+          setQuarantineSyncCount(res.quarantineCount || 0)
+          if (res.pausedAuth) {
+            setSyncAlertMsg('Сессия истекла — войдите снова для завершения синхронизации поездок.')
+          } else if (res.quarantineCount > 0) {
+            setSyncAlertMsg(`Часть поездок (${res.quarantineCount}) не принята сервером — экспортируйте резервную копию.`)
+          } else if (res.remaining === 0) {
+            setSyncAlertMsg('')
+          }
           if (res.synced > 0) {
             loadUserRoutes(currentUser)
             loadUserStats(currentUser)
@@ -950,10 +977,24 @@ function App() {
       setIsOnline(false)
     }
     const onSwUpdate = () => setSwUpdateAvailable(true)
+    const onQueueChanged = () => refreshCounts()
+    const onStorageSync = (e) => {
+      if (!e.key || e.key.startsWith('vq_offline_')) refreshCounts()
+    }
+
+    let bc = null
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        bc = new BroadcastChannel('vq_offline_sync')
+        bc.onmessage = () => refreshCounts()
+      }
+    } catch { }
 
     window.addEventListener('online', onOnline)
     window.addEventListener('offline', onOffline)
     window.addEventListener('vq-sw-update-ready', onSwUpdate)
+    window.addEventListener('vq-offline-queue-changed', onQueueChanged)
+    window.addEventListener('storage', onStorageSync)
 
     syncPendingRides()
 
@@ -962,6 +1003,9 @@ function App() {
       window.removeEventListener('online', onOnline)
       window.removeEventListener('offline', onOffline)
       window.removeEventListener('vq-sw-update-ready', onSwUpdate)
+      window.removeEventListener('vq-offline-queue-changed', onQueueChanged)
+      window.removeEventListener('storage', onStorageSync)
+      try { bc?.close() } catch { }
     }
   }, [currentUser?.id])
 
@@ -1259,7 +1303,8 @@ function App() {
           setSavedRoutes(previous => [stored, ...previous.filter(r => r.id !== stored.id)])
           try {
             const localKey = 'veloquest_saved_routes_' + currentUser.id
-            const cur = JSON.parse(localStorage.getItem(localKey) || '[]')
+            const parsedCur = JSON.parse(localStorage.getItem(localKey) || '[]')
+            const cur = Array.isArray(parsedCur) ? parsedCur : []
             localStorage.setItem(localKey, JSON.stringify([stored, ...cur.filter(r => r.id !== stored.id)]))
           } catch { }
           setRouteSavedToast(true)
@@ -1271,16 +1316,29 @@ function App() {
       }
     }
 
-    // Резервное сохранение в localStorage
-    setSavedRoutes(previous => {
-      const next = [route, ...previous.filter(r => r.id !== route.id)]
-      try {
-        localStorage.setItem('veloquest_saved_routes_' + (currentUser?.id || 'guest'), JSON.stringify(next))
-      } catch { }
-      return next
-    })
-    setRouteSavedToast(true)
-    setTimeout(() => setRouteSavedToast(false), 3500)
+    // Резервное сохранение в localStorage с обязательной проверкой записи (без ложного подтверждения)
+    const localKey = 'veloquest_saved_routes_' + (currentUser?.id || 'guest')
+    let localSaveOk = false
+    let nextRoutesList = null
+    try {
+      const curRaw = localStorage.getItem(localKey)
+      const curList = curRaw ? JSON.parse(curRaw) : savedRoutes
+      nextRoutesList = [route, ...(Array.isArray(curList) ? curList : []).filter(r => r.id !== route.id)]
+      localStorage.setItem(localKey, JSON.stringify(nextRoutesList))
+      localSaveOk = localStorage.getItem(localKey) !== null
+    } catch {
+      localSaveOk = false
+    }
+
+    if (localSaveOk && nextRoutesList) {
+      setSavedRoutes(nextRoutesList)
+      setRouteSavedToast(true)
+      setTimeout(() => setRouteSavedToast(false), 3500)
+    } else {
+      setIsRouteSaved(false)
+      setRouteNotice('Не удалось сохранить маршрут: сервер недоступен, а память браузера переполнена или заблокирована.')
+      setTimeout(() => setRouteNotice(''), 6000)
+    }
   }
 
   async function deleteSavedRoute(routeId) {
@@ -1288,7 +1346,8 @@ function App() {
 
     // 1. Помещаем в постоянный чёрный список удалённых, чтобы маршрут не воскресал
     try {
-      const deletedList = JSON.parse(localStorage.getItem('veloquest_deleted_routes') || '[]')
+      const parsedDel = JSON.parse(localStorage.getItem('veloquest_deleted_routes') || '[]')
+      const deletedList = Array.isArray(parsedDel) ? parsedDel : []
       if (!deletedList.includes(idStr)) {
         localStorage.setItem('veloquest_deleted_routes', JSON.stringify([...deletedList, idStr]))
       }
@@ -1404,10 +1463,11 @@ function App() {
     setEditBikeModel(bikeToSave)
     try {
       localStorage.setItem('veloquest_user', JSON.stringify(updated))
-    } catch { }
-
-    setProfileSavedMsg('Данные профиля и тип велосипеда сохранены!')
-    setTimeout(() => setProfileSavedMsg(''), 3000)
+      setProfileSavedMsg('Данные профиля и тип велосипеда сохранены!')
+      setTimeout(() => setProfileSavedMsg(''), 3000)
+    } catch {
+      setProfileError('Не удалось сохранить профиль локально: хранилище браузера заполнено или заблокировано.')
+    }
   }
 
   // Обработка регистрации нового велосипедиста (Шаг 1: валидация пароля и отправка кода на Gmail)
@@ -2234,9 +2294,6 @@ function App() {
     setWatchId(null)
     setTracking(false)
     setSpeed(0)
-    try {
-      localStorage.removeItem('veloquest_active_ride')
-    } catch { }
 
     const trackPoints = recordedTrack
     // В статистику и историю идёт ТОЛЬКО реально пройденное в движении GPS расстояние
@@ -2250,6 +2307,12 @@ function App() {
     const nowDateStr = new Date().toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })
     const rideId = activeRideIdRef.current || `ride_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
     activeRideIdRef.current = ''
+
+    const clearActiveSnapshot = () => {
+      try {
+        localStorage.removeItem('veloquest_active_ride')
+      } catch { }
+    }
 
     if (totalDist >= 0.03 && trackPoints.length >= 2) {
       const startP = trackPoints[0] || currentLocation || BISHKEK
@@ -2277,6 +2340,12 @@ function App() {
       if (currentUser && currentUser.id) {
         try {
           const dbSaved = await apiSaveRoute(savedRide)
+          const confirmed = Boolean(
+            dbSaved && (dbSaved.ok === true || dbSaved.route?.id || dbSaved.deduplicated === true)
+          )
+          if (!confirmed) {
+            throw new Error('Сервер не подтвердил сохранение поездки')
+          }
           const actualRide = dbSaved?.route || savedRide
           setSavedRoutes(prev => [actualRide, ...prev.filter(r => r.id !== actualRide.id)])
           try {
@@ -2284,35 +2353,70 @@ function App() {
             const currentLocal = JSON.parse(localStorage.getItem(localKey) || '[]')
             localStorage.setItem(localKey, JSON.stringify([actualRide, ...currentLocal.filter(r => r.id !== actualRide.id)]))
           } catch { }
+          clearActiveSnapshot()
           loadUserStats(currentUser)
+          setRideSavedModal({
+            distance: totalDist,
+            time: totalMinutes,
+            seconds: rideSeconds,
+            maxSpeed: maxSpeed,
+            savedOffline: false
+          })
+          return
         } catch (err) {
-          console.warn('Нет связи с сервером — заезд поставлен в офлайн-очередь:', err.message)
-          const q = enqueueOfflineRide(savedRide, currentUser.id)
-          setPendingSyncCount(q.length)
-          setSavedRoutes(prev => [savedRide, ...prev.filter(r => r.id !== savedRide.id)])
-          try {
-            const localKey = 'veloquest_saved_routes_' + currentUser.id
-            const currentLocal = JSON.parse(localStorage.getItem(localKey) || '[]')
-            localStorage.setItem(localKey, JSON.stringify([savedRide, ...currentLocal.filter(r => r.id !== savedRide.id)]))
-          } catch { }
+          console.warn('Нет связи с сервером — переводим заезд в надёжную офлайн-очередь:', err.message)
+          const qRes = await enqueueOfflineRideAsync(savedRide, currentUser.id)
+          if (qRes.ok && qRes.verified) {
+            setPendingSyncCount(qRes.count)
+            setSavedRoutes(prev => [savedRide, ...prev.filter(r => r.id !== savedRide.id)])
+            try {
+              const localKey = 'veloquest_saved_routes_' + currentUser.id
+              const currentLocal = JSON.parse(localStorage.getItem(localKey) || '[]')
+              localStorage.setItem(localKey, JSON.stringify([savedRide, ...currentLocal.filter(r => r.id !== savedRide.id)]))
+            } catch { }
+            clearActiveSnapshot()
+            setRideSavedModal({
+              distance: totalDist,
+              time: totalMinutes,
+              seconds: rideSeconds,
+              maxSpeed: maxSpeed,
+              savedOffline: true
+            })
+            return
+          }
+          // Оба канала (сервер и локальная очередь) отказали — НЕ показываем ложный успех и НЕ удаляем активную поездку!
+          setUnsavedRideFallback({ ride: savedRide, error: qRes.error || err.message || 'Ошибка записи данных' })
+          return
         }
       } else {
-        setSavedRoutes(prev => [savedRide, ...prev.filter(r => r.id !== savedRide.id)])
+        const qRes = await enqueueOfflineRideAsync(savedRide, 'guest')
+        let localGuestOk = false
         try {
           const localKey = 'veloquest_saved_routes_guest'
           const currentLocal = JSON.parse(localStorage.getItem(localKey) || '[]')
-          localStorage.setItem(localKey, JSON.stringify([savedRide, ...currentLocal.filter(r => r.id !== savedRide.id)]))
-        } catch { }
+          const nextGuest = [savedRide, ...(Array.isArray(currentLocal) ? currentLocal : []).filter(r => r.id !== savedRide.id)]
+          localStorage.setItem(localKey, JSON.stringify(nextGuest))
+          localGuestOk = localStorage.getItem(localKey) !== null
+        } catch {
+          localGuestOk = false
+        }
+        if (qRes.ok || localGuestOk) {
+          setSavedRoutes(prev => [savedRide, ...prev.filter(r => r.id !== savedRide.id)])
+          clearActiveSnapshot()
+          setRideSavedModal({
+            distance: totalDist,
+            time: totalMinutes,
+            seconds: rideSeconds,
+            maxSpeed: maxSpeed,
+            savedOffline: true
+          })
+        } else {
+          setUnsavedRideFallback({ ride: savedRide, error: qRes.error || 'Локальное хранилище переполнено или недоступно' })
+        }
       }
-
-      setRideSavedModal({
-        distance: totalDist,
-        time: totalMinutes,
-        seconds: rideSeconds,
-        maxSpeed: maxSpeed
-      })
     } else {
       // Если движения не было (< 30 м), не засоряем статистику и сбрасываем счётчик поездки
+      clearActiveSnapshot()
       setRideSeconds(0)
       setRideDistanceKm(0)
       setMaxSpeed(0)
@@ -2572,6 +2676,31 @@ function App() {
                     <div className="vq-alert info" style={{ marginBottom: 10 }}>
                       <Loader2 size={14} className="spin" />
                       <span>Ожидает синхронизации поездок: {pendingSyncCount}</span>
+                    </div>
+                  )}
+
+                  {(syncAlertMsg || quarantineSyncCount > 0) && (
+                    <div className="vq-alert error" style={{ marginBottom: 10, flexDirection: 'column', alignItems: 'flex-start', gap: 6 }}>
+                      <span>{syncAlertMsg || `Поездки с ошибкой синхронизации: ${quarantineSyncCount}`}</span>
+                      <button
+                        type="button"
+                        className="grey-button"
+                        style={{ padding: '6px 10px', fontSize: 12 }}
+                        onClick={async () => {
+                          try {
+                            const payload = await exportOfflineRidesPayload(currentUser?.id || 'guest')
+                            const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' })
+                            const url = URL.createObjectURL(blob)
+                            const a = document.createElement('a')
+                            a.href = url
+                            a.download = `veloquest-offline-rides-${Date.now()}.json`
+                            a.click()
+                            setTimeout(() => URL.revokeObjectURL(url), 1000)
+                          } catch { }
+                        }}
+                      >
+                        Скачать несинхронизированные поездки (JSON)
+                      </button>
                     </div>
                   )}
 
@@ -3997,7 +4126,12 @@ function App() {
             <div className="ride-saved-badge-icon">
               <Award size={38} color="#f59e0b" />
             </div>
-            <h3>Поездка сохранена</h3>
+            <h3>{rideSavedModal.savedOffline ? 'Поездка сохранена локально' : 'Поездка сохранена'}</h3>
+            {rideSavedModal.savedOffline && (
+              <p style={{ margin: '4px 0 10px', fontSize: 13, color: '#6b7280', textAlign: 'center' }}>
+                Сервер недоступен — запись в защищённой очереди и синхронизируется автоматически при появлении сети.
+              </p>
+            )}
 
             <div className="ride-saved-metrics-row">
               <div className="saved-metric-cell">
@@ -4032,6 +4166,71 @@ function App() {
                 className="grey-button"
                 style={{ width: '100%', justifyContent: 'center', padding: '10px', fontSize: '13px' }}
                 onClick={() => setRideSavedModal(null)}
+              >
+                Закрыть
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Модальное окно ошибки сохранения поездки (без ложного подтверждения + экспорт JSON) */}
+      {unsavedRideFallback && (
+        <div className="ride-saved-modal-backdrop" onClick={() => setUnsavedRideFallback(null)}>
+          <div className="ride-saved-card" onClick={e => e.stopPropagation()}>
+            <div className="ride-saved-badge-icon">
+              <AlertTriangle size={38} color="#dc2626" />
+            </div>
+            <h3>Не удалось сохранить поездку</h3>
+            <p style={{ margin: '6px 0 12px', fontSize: 13, color: '#6b7280', textAlign: 'center' }}>
+              {unsavedRideFallback.error}. Данные текущей поездки сохранены в памяти — скачайте файл или повторите отправку при появлении связи.
+            </p>
+            <div className="ride-saved-actions">
+              <button
+                type="button"
+                className="green-button"
+                style={{ width: '100%', justifyContent: 'center', padding: '12px', fontSize: 14, fontWeight: 800 }}
+                onClick={() => {
+                  try {
+                    const blob = new Blob([JSON.stringify(unsavedRideFallback.ride, null, 2)], { type: 'application/json' })
+                    const url = URL.createObjectURL(blob)
+                    const a = document.createElement('a')
+                    a.href = url
+                    a.download = `${unsavedRideFallback.ride.id || 'ride'}.json`
+                    a.click()
+                    setTimeout(() => URL.revokeObjectURL(url), 1000)
+                  } catch { }
+                }}
+              >
+                Скачать поездку (JSON)
+              </button>
+              <button
+                type="button"
+                className="grey-button"
+                style={{ width: '100%', justifyContent: 'center', padding: '10px', fontSize: 13 }}
+                onClick={async () => {
+                  try {
+                    const res = await apiSaveRoute(unsavedRideFallback.ride)
+                    if (res && (res.ok || res.route?.id)) {
+                      try { localStorage.removeItem('veloquest_active_ride') } catch { }
+                      setUnsavedRideFallback(null)
+                      setRouteSavedToast(true)
+                      setTimeout(() => setRouteSavedToast(false), 3500)
+                      loadUserRoutes(currentUser)
+                      loadUserStats(currentUser)
+                    }
+                  } catch (retryErr) {
+                    setUnsavedRideFallback(prev => prev ? { ...prev, error: retryErr.message || 'Сервер по-прежнему недоступен' } : null)
+                  }
+                }}
+              >
+                Повторить отправку на сервер
+              </button>
+              <button
+                type="button"
+                className="grey-button"
+                style={{ width: '100%', justifyContent: 'center', padding: '10px', fontSize: 13 }}
+                onClick={() => setUnsavedRideFallback(null)}
               >
                 Закрыть
               </button>

@@ -58,21 +58,28 @@ export function FriendsChatSection({ currentUser, activeRouteMeta = null, onSear
 
   const chatEndRef = useRef(null)
   const shouldScrollBottomRef = useRef(false)
+  const activeFriendIdRef = useRef(selectedFriend?.id || null)
+  activeFriendIdRef.current = selectedFriend?.id || null
+  const activeUserIdRef = useRef(currentUser?.id || null)
+  activeUserIdRef.current = currentUser?.id || null
 
   async function refreshFriends(silent = false) {
-    if (!currentUser) return
+    const reqUserId = currentUser?.id
+    if (!reqUserId) return
     if (!silent) setLoadingFriends(true)
     try {
       const data = await apiGetFriendsData()
+      if (activeUserIdRef.current !== reqUserId) return
       setFriends(data.friends || [])
       setIncomingRequests(data.incomingRequests || [])
       setOutgoingRequests(data.outgoingRequests || [])
     } catch (err) {
+      if (activeUserIdRef.current !== reqUserId) return
       if (!silent) {
         setFriendNotice({ type: 'error', text: err.message || 'Не удалось загрузить друзей' })
       }
     } finally {
-      if (!silent) setLoadingFriends(false)
+      if (activeUserIdRef.current === reqUserId && !silent) setLoadingFriends(false)
     }
   }
 
@@ -81,21 +88,24 @@ export function FriendsChatSection({ currentUser, activeRouteMeta = null, onSear
   }, [currentUser?.id])
 
   async function loadThread(friend, { silent = false } = {}) {
-    if (!friend) return
+    if (!friend?.id) return
+    const targetFriendId = friend.id
     if (!silent) setLoadingMessages(true)
     try {
-      const res = await apiGetMessages(friend.id, { limit: 50 })
+      const res = await apiGetMessages(targetFriendId, { limit: 50 })
+      if (activeFriendIdRef.current !== targetFriendId) return
       setMessages(res.messages || [])
       setHasMore(Boolean(res.hasMore))
       if (!silent) {
         shouldScrollBottomRef.current = true
       }
     } catch (err) {
+      if (activeFriendIdRef.current !== targetFriendId) return
       if (!silent) {
         setFriendNotice({ type: 'error', text: err.message || 'Не удалось загрузить сообщения' })
       }
     } finally {
-      if (!silent) setLoadingMessages(false)
+      if (activeFriendIdRef.current === targetFriendId && !silent) setLoadingMessages(false)
     }
   }
 
@@ -119,10 +129,12 @@ export function FriendsChatSection({ currentUser, activeRouteMeta = null, onSear
 
   async function handleLoadOlder() {
     if (!selectedFriend || loadingOlder || messages.length === 0) return
+    const targetFriendId = selectedFriend.id
     setLoadingOlder(true)
     try {
       const oldest = messages[0]?.createdAt || ''
-      const res = await apiGetMessages(selectedFriend.id, { limit: 50, before: oldest })
+      const res = await apiGetMessages(targetFriendId, { limit: 50, before: oldest })
+      if (activeFriendIdRef.current !== targetFriendId) return
       if (res.messages?.length) {
         setMessages((prev) => {
           const seen = new Set(prev.map((m) => m.id))
@@ -132,9 +144,10 @@ export function FriendsChatSection({ currentUser, activeRouteMeta = null, onSear
       }
       setHasMore(Boolean(res.hasMore))
     } catch (err) {
+      if (activeFriendIdRef.current !== targetFriendId) return
       setFriendNotice({ type: 'error', text: err.message || 'Ошибка подгрузки истории' })
     } finally {
-      setLoadingOlder(false)
+      if (activeFriendIdRef.current === targetFriendId) setLoadingOlder(false)
     }
   }
 

@@ -2731,9 +2731,19 @@ button {
 
   .map-tools {
     display: grid;
-    grid-template-columns: 240px minmax(0, 1fr);
+    grid-template-columns: 292px minmax(0, 1fr);
     height: calc(100dvh - 46px - 56px);
     gap: 10px;
+  }
+
+  .map-panel-header-desktop {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .route-mode-pill {
+    font-size: 10.5px;
+    padding: 6px 4px;
   }
 
   .real-map {

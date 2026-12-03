@@ -1,7 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { DatabaseSync } from 'node:sqlite'
 import {
   hashPasswordAsync,
   verifyPasswordAsync,
@@ -26,7 +25,6 @@ import {
 } from './security.js'
 import { sendVerificationEmail } from './mailer.js'
 import {
-  init2FATables,
   isDeviceTrusted,
   trustUserDevice,
   createOrReuseLogin2FAChallenge,
@@ -34,6 +32,7 @@ import {
 } from './auth2fa.js'
 import { handleGeocodeRoute } from './geocode.js'
 import { createVerifiedBackup, verifySqliteIntegrity } from './dbBackup.js'
+import { createDatabaseAdapter } from './dbAdapter.js'
 import { logStructured } from './logger.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -139,200 +138,77 @@ function validateMessagePayload(type, rawPayload) {
   return null
 }
 
-function initDatabase(dbPath) {
-  if (dbPath !== ':memory:') {
-    fs.mkdirSync(path.dirname(path.resolve(dbPath)), { recursive: true })
-  }
-  const db = new DatabaseSync(dbPath)
-  db.exec('PRAGMA journal_mode = WAL;')
-  db.exec('PRAGMA foreign_keys = ON;')
-  db.exec('PRAGMA busy_timeout = 5000;')
-
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      email TEXT UNIQUE NOT NULL,
-      password TEXT NOT NULL,
-      phone TEXT,
-      bike_model TEXT,
-      registered_at TEXT NOT NULL,
-      username TEXT,
-      total_distance REAL DEFAULT 0,
-      total_rides INTEGER DEFAULT 0,
-      total_minutes INTEGER DEFAULT 0,
-      max_speed REAL DEFAULT 0
-    );
-
-    CREATE TABLE IF NOT EXISTS routes (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      start_point TEXT NOT NULL,
-      finish_point TEXT NOT NULL,
-      distance REAL NOT NULL,
-      time INTEGER NOT NULL,
-      summary TEXT,
-      used_bike_lanes TEXT,
-      bike_lane_distance REAL,
-      coordinates TEXT NOT NULL,
-      steps TEXT,
-      elevation TEXT,
-      created_at TEXT NOT NULL,
-      max_speed REAL DEFAULT 0,
-      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS verification_codes (
-      email TEXT PRIMARY KEY,
-      code TEXT NOT NULL,
-      type TEXT NOT NULL,
-      expires_at INTEGER NOT NULL,
-      attempts INTEGER NOT NULL DEFAULT 0,
-      last_sent_at INTEGER NOT NULL DEFAULT 0,
-      verified INTEGER NOT NULL DEFAULT 0
-    );
-
-    CREATE TABLE IF NOT EXISTS friends (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      friend_id TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      UNIQUE(user_id, friend_id),
-      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY(friend_id) REFERENCES users(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS messages (
-      id TEXT PRIMARY KEY,
-      sender_id TEXT NOT NULL,
-      receiver_id TEXT NOT NULL,
-      text TEXT,
-      type TEXT NOT NULL DEFAULT 'text',
-      payload TEXT,
-      created_at TEXT NOT NULL,
-      FOREIGN KEY(sender_id) REFERENCES users(id) ON DELETE CASCADE,
-      FOREIGN KEY(receiver_id) REFERENCES users(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS deleted_routes (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      deleted_at TEXT NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS sessions (
-      token_hash TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      device_id TEXT,
-      device_name TEXT,
-      ip TEXT,
-      created_at TEXT NOT NULL,
-      expires_at INTEGER NOT NULL,
-      last_seen_at TEXT NOT NULL,
-      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS app_settings (
-      key TEXT PRIMARY KEY,
-      value TEXT NOT NULL
-    );
-  `)
-
-  // Safe additive column migrations for existing databases
-  const safeAlters = [
-    'ALTER TABLE users ADD COLUMN username TEXT',
-    'ALTER TABLE users ADD COLUMN settings_json TEXT',
-    'ALTER TABLE users ADD COLUMN total_distance REAL DEFAULT 0',
-    'ALTER TABLE users ADD COLUMN total_rides INTEGER DEFAULT 0',
-    'ALTER TABLE users ADD COLUMN total_minutes INTEGER DEFAULT 0',
-    'ALTER TABLE users ADD COLUMN max_speed REAL DEFAULT 0',
-    'ALTER TABLE routes ADD COLUMN max_speed REAL DEFAULT 0',
-    'ALTER TABLE verification_codes ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0',
-    'ALTER TABLE verification_codes ADD COLUMN last_sent_at INTEGER NOT NULL DEFAULT 0',
-    'ALTER TABLE verification_codes ADD COLUMN verified INTEGER NOT NULL DEFAULT 0',
-    "ALTER TABLE friends ADD COLUMN status TEXT NOT NULL DEFAULT 'accepted'",
-    'ALTER TABLE friends ADD COLUMN initiator_id TEXT',
-    'ALTER TABLE messages ADD COLUMN client_msg_id TEXT'
-  ]
-  for (const sql of safeAlters) {
-    try {
-      db.exec(sql)
-    } catch {
-      // Column already exists
-    }
-  }
-
-  db.exec(`
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_name_lower ON users(LOWER(name));
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(LOWER(username));
-    CREATE INDEX IF NOT EXISTS idx_routes_user_created ON routes(user_id, created_at DESC);
-    CREATE INDEX IF NOT EXISTS idx_friends_user ON friends(user_id, status);
-    CREATE INDEX IF NOT EXISTS idx_friends_target ON friends(friend_id, status);
-    CREATE INDEX IF NOT EXISTS idx_messages_pair ON messages(sender_id, receiver_id, created_at);
-    CREATE INDEX IF NOT EXISTS idx_messages_receiver_pair ON messages(receiver_id, sender_id, created_at);
-    CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client_dedup ON messages(sender_id, client_msg_id) WHERE client_msg_id IS NOT NULL;
-    CREATE INDEX IF NOT EXISTS idx_deleted_routes_user ON deleted_routes(user_id);
-    CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
-    CREATE INDEX IF NOT EXISTS idx_sessions_exp ON sessions(expires_at);
-  `)
-
-  init2FATables(db)
-  return db
+function isDbTransientError(err) {
+  const code = String(err?.code || '')
+  const msg = String(err?.message || '')
+  return (
+    code === 'SQLITE_BUSY' ||
+    code === 'SQLITE_LOCKED' ||
+    code === 'ECONNREFUSED' ||
+    code === 'ETIMEDOUT' ||
+    code === '57P01' ||
+    code === '57P03' ||
+    code === '08006' ||
+    code === '08001' ||
+    code === '08003' ||
+    /database is locked|connection terminated|connect ECONNREFUSED|timeout expired/i.test(msg)
+  )
 }
 
-function getOrCreateSessionSecret(db) {
-  const envSecret = String(process.env.SESSION_SECRET || '').trim()
-  if (envSecret && envSecret.length >= 24 && !envSecret.startsWith('change-this-to')) {
-    return envSecret
-  }
-  const existing = db.prepare("SELECT value FROM app_settings WHERE key = 'session_secret'").get()
-  if (existing?.value && existing.value.length >= 32) {
-    return existing.value
-  }
-  const generated = generateSessionToken(48)
-  db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('session_secret', ?)").run(generated)
-  return generated
-}
-
-export function createDatabaseBackup(db, dbPath, backupDir = '') {
-  return createVerifiedBackup(db, dbPath, backupDir)
+export function createDatabaseBackup(dbOrAdapter, dbPath, backupDir = '') {
+  const raw = dbOrAdapter?.rawSqlite || dbOrAdapter
+  if (!raw) return null
+  return createVerifiedBackup(raw, dbPath, backupDir)
 }
 
 export function createVeloquestBackend(options = {}) {
-  const dbPath = resolveDatabasePath(options.dbPath)
-  const db = initDatabase(dbPath)
-  const sessionSecret = getOrCreateSessionSecret(db)
+  const databaseUrl = String(options.databaseUrl ?? process.env.DATABASE_URL ?? '').trim()
+  const usePostgres = Boolean(options.pgPool || databaseUrl)
+  const dbPath = usePostgres ? '' : resolveDatabasePath(options.dbPath)
+  const db = createDatabaseAdapter({
+    databaseUrl,
+    dbPath,
+    pgPool: options.pgPool || null
+  })
   const sendMail = options.sendMail || sendVerificationEmail
   const isDev = Boolean(options.isDev)
   const { checkRateLimit, resetRateLimit } = createRateLimiter()
   let backupTimer = null
+  let cachedSessionSecret = ''
 
-  function runInTransaction(fn) {
-    let attempts = 0
-    while (true) {
-      try {
-        db.exec('BEGIN IMMEDIATE')
-        try {
-          const result = fn()
-          db.exec('COMMIT')
-          return result
-        } catch (innerErr) {
-          try {
-            db.exec('ROLLBACK')
-          } catch {}
-          throw innerErr
-        }
-      } catch (err) {
-        if ((err?.code === 'SQLITE_BUSY' || /database is locked/i.test(err?.message || '')) && attempts < 3) {
-          attempts += 1
-          continue
-        }
-        throw err
-      }
-    }
+  const envSecret = String(process.env.SESSION_SECRET || '').trim()
+  if (envSecret && envSecret.length >= 24 && !envSecret.startsWith('change-this-to')) {
+    cachedSessionSecret = envSecret
   }
 
-  if (options.autoBackup !== false && dbPath !== ':memory:') {
+  async function ensureSessionSecret() {
+    if (cachedSessionSecret) return cachedSessionSecret
+    await db.ensureReady()
+    const existing = await db.get("SELECT value FROM app_settings WHERE key = 'session_secret'")
+    if (existing?.value && existing.value.length >= 32) {
+      cachedSessionSecret = existing.value
+      return cachedSessionSecret
+    }
+    const generated = generateSessionToken(48)
+    await db.run(
+      'INSERT INTO app_settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value',
+      'session_secret',
+      generated
+    )
+    cachedSessionSecret = generated
+    return cachedSessionSecret
+  }
+
+  async function ensureBackendReady() {
+    await db.ensureReady()
+    return ensureSessionSecret()
+  }
+
+  async function runInTransaction(fn) {
+    return db.transaction(fn)
+  }
+
+  if (!usePostgres && options.autoBackup !== false && dbPath !== ':memory:' && db.rawSqlite) {
     const resolvedBackupDir = path.resolve(
       options.backupDir || process.env.BACKUP_DIR || path.join(path.dirname(path.resolve(dbPath)), '.backups')
     )
@@ -346,41 +222,46 @@ export function createVeloquestBackend(options = {}) {
         }
       }
     } catch {}
-    if (shouldBackup) createVerifiedBackup(db, dbPath, resolvedBackupDir)
+    if (shouldBackup) createVerifiedBackup(db.rawSqlite, dbPath, resolvedBackupDir)
 
     backupTimer = setInterval(() => {
-      createVerifiedBackup(db, dbPath, resolvedBackupDir)
+      createVerifiedBackup(db.rawSqlite, dbPath, resolvedBackupDir)
     }, 6 * 60 * 60 * 1000)
     if (typeof backupTimer.unref === 'function') backupTimer.unref()
   }
 
-  function syncUserStatsFromRides(userId) {
-    const agg = db
-      .prepare(
-        `SELECT
-           COUNT(*) as rides,
-           COALESCE(SUM(distance), 0) as dist,
-           COALESCE(SUM(time), 0) as mins,
-           COALESCE(MAX(max_speed), 0) as top_speed
-         FROM routes
-         WHERE user_id = ? AND (id LIKE 'ride_%' OR summary LIKE 'Заезд%')`
-      )
-      .get(userId)
+  async function syncUserStatsFromRides(userId, runner = db) {
+    const agg = await runner.get(
+      `SELECT
+         COUNT(*) as rides,
+         COALESCE(SUM(distance), 0) as dist,
+         COALESCE(SUM(time), 0) as mins,
+         COALESCE(MAX(max_speed), 0) as top_speed
+       FROM routes
+       WHERE user_id = ? AND (id LIKE 'ride_%' OR summary LIKE 'Заезд%')`,
+      userId
+    )
 
     const rides = Number(agg?.rides) || 0
     const dist = Math.round((Number(agg?.dist) || 0) * 100) / 100
     const mins = Math.round(Number(agg?.mins) || 0)
     const maxSpeed = Math.round((Number(agg?.top_speed) || 0) * 10) / 10
 
-    db.prepare(
-      'UPDATE users SET total_distance = ?, total_rides = ?, total_minutes = ?, max_speed = ? WHERE id = ?'
-    ).run(dist, rides, mins, maxSpeed, userId)
+    await runner.run(
+      'UPDATE users SET total_distance = ?, total_rides = ?, total_minutes = ?, max_speed = ? WHERE id = ?',
+      dist,
+      rides,
+      mins,
+      maxSpeed,
+      userId
+    )
   }
 
-  function getUserStats(userId) {
-    const row = db
-      .prepare('SELECT total_distance, total_rides, total_minutes, max_speed FROM users WHERE id = ?')
-      .get(userId)
+  async function getUserStats(userId, runner = db) {
+    const row = await runner.get(
+      'SELECT total_distance, total_rides, total_minutes, max_speed FROM users WHERE id = ?',
+      userId
+    )
     return {
       total_distance: Number(row?.total_distance) || 0,
       total_rides: Number(row?.total_rides) || 0,
@@ -445,18 +326,18 @@ export function createVeloquestBackend(options = {}) {
     })
   }
 
-  function issueSession(req, user, { deviceId = '', deviceName = '', extraCookies = [] } = {}) {
+  async function issueSession(req, user, { deviceId = '', deviceName = '', extraCookies = [] } = {}) {
+    const secret = await ensureSessionSecret()
     const nowMs = Date.now()
-    db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(nowMs)
+    await db.run('DELETE FROM sessions WHERE expires_at < ?', nowMs)
 
     const rawToken = generateSessionToken(32)
     const tokenHash = hashToken(rawToken)
     const nowIso = new Date(nowMs).toISOString()
     const expiresAt = nowMs + SESSION_TTL_MS
 
-    db.prepare(
-      'INSERT INTO sessions (token_hash, user_id, device_id, device_name, ip, created_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-    ).run(
+    await db.run(
+      'INSERT INTO sessions (token_hash, user_id, device_id, device_name, ip, created_at, expires_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       tokenHash,
       user.id,
       String(deviceId || '').slice(0, 128),
@@ -467,7 +348,7 @@ export function createVeloquestBackend(options = {}) {
       nowIso
     )
 
-    const signedSession = signValue(rawToken, sessionSecret)
+    const signedSession = signValue(rawToken, secret)
     const sessionCookie = serializeCookie(SESSION_COOKIE, signedSession, {
       maxAge: Math.floor(SESSION_TTL_MS / 1000),
       httpOnly: true,
@@ -480,39 +361,41 @@ export function createVeloquestBackend(options = {}) {
     }
   }
 
-  function getSession(req) {
+  async function getSession(req) {
+    const secret = await ensureSessionSecret()
     let rawToken = null
     const authHeader = String(req.headers.authorization || '')
     if (authHeader.startsWith('Bearer ')) {
       const candidate = authHeader.slice(7).trim()
-      rawToken = verifySignedValue(candidate, sessionSecret) || candidate
+      rawToken = verifySignedValue(candidate, secret) || candidate
     } else {
       const cookies = parseCookies(req)
       if (cookies[SESSION_COOKIE]) {
-        rawToken = verifySignedValue(cookies[SESSION_COOKIE], sessionSecret)
+        rawToken = verifySignedValue(cookies[SESSION_COOKIE], secret)
       }
     }
     if (!rawToken) return null
 
     const tokenHash = hashToken(rawToken)
-    const row = db
-      .prepare('SELECT s.token_hash, s.expires_at, s.last_seen_at, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?')
-      .get(tokenHash)
+    const row = await db.get(
+      'SELECT s.token_hash, s.expires_at, s.last_seen_at, u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token_hash = ?',
+      tokenHash
+    )
 
     if (!row || Date.now() > Number(row.expires_at)) {
-      if (row) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(tokenHash)
+      if (row) await db.run('DELETE FROM sessions WHERE token_hash = ?', tokenHash)
       return null
     }
 
     const lastSeenMs = Date.parse(row.last_seen_at || '') || 0
     if (Date.now() - lastSeenMs > 5 * 60 * 1000) {
-      db.prepare('UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?').run(new Date().toISOString(), tokenHash)
+      await db.run('UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?', new Date().toISOString(), tokenHash)
     }
     return { tokenHash, user: row }
   }
 
-  function requireAuth(req, res) {
-    const session = getSession(req)
+  async function requireAuth(req, res) {
+    const session = await getSession(req)
     if (!session) {
       sendJson(res, 401, { error: 'Требуется авторизация.' }, {}, req)
       return null
@@ -520,14 +403,18 @@ export function createVeloquestBackend(options = {}) {
     return session
   }
 
-  function areMutualFriends(userA, userB) {
+  async function areMutualFriends(userA, userB, runner = db) {
     if (!userA || !userB || userA === userB) return false
-    const fwd = db
-      .prepare("SELECT 1 FROM friends WHERE user_id = ? AND friend_id = ? AND (status = 'accepted' OR status IS NULL)")
-      .get(userA, userB)
-    const rev = db
-      .prepare("SELECT 1 FROM friends WHERE user_id = ? AND friend_id = ? AND (status = 'accepted' OR status IS NULL)")
-      .get(userB, userA)
+    const fwd = await runner.get(
+      "SELECT 1 as ok FROM friends WHERE user_id = ? AND friend_id = ? AND (status = 'accepted' OR status IS NULL)",
+      userA,
+      userB
+    )
+    const rev = await runner.get(
+      "SELECT 1 as ok FROM friends WHERE user_id = ? AND friend_id = ? AND (status = 'accepted' OR status IS NULL)",
+      userB,
+      userA
+    )
     return Boolean(fwd && rev)
   }
 
@@ -561,22 +448,16 @@ export function createVeloquestBackend(options = {}) {
 
   function formatRouteRow(r) {
     const coords = safeJsonParse(r.coordinates, [])
-    const startCoord = parseEndpointCoord(r.start_point, coords[0] || null)
-    const finishCoord = parseEndpointCoord(r.finish_point, coords[coords.length - 1] || null)
-    const startPointLabel = String(r.start_point || '').trim().startsWith('[')
-      ? 'Точка А'
-      : (r.start_point || 'Точка А')
-    const finishPointLabel = String(r.finish_point || '').trim().startsWith('[')
-      ? 'Точка Б'
-      : (r.finish_point || 'Точка Б')
-
+    const start = parseEndpointCoord(r.start_point, coords[0] || null)
+    const finish = parseEndpointCoord(r.finish_point, coords[coords.length - 1] || null)
     return {
       id: r.id,
       userId: r.user_id,
-      start: startCoord,
-      finish: finishCoord,
-      startPoint: startPointLabel,
-      finishPoint: finishPointLabel,
+      startPoint: r.start_point,
+      finishPoint: r.finish_point,
+      start,
+      finish,
+      mid: null,
       distance: Number(r.distance) || 0,
       time: Number(r.time) || 0,
       summary: r.summary || '',
@@ -616,32 +497,6 @@ export function createVeloquestBackend(options = {}) {
     }
 
     try {
-      // Delegate geocode & routing proxy endpoints
-      if (await handleGeocodeRoute({ pathname, url, req, res, sendJson: jsonSend, checkRateLimit, ip })) {
-        return true
-      }
-
-      // Delegate 2FA & trusted device management
-      if (
-        await handleAuth2FARoutes({
-          pathname,
-          req,
-          res,
-          db,
-          ip,
-          secret: sessionSecret,
-          parseBody,
-          sendJson: jsonSend,
-          requireAuth,
-          sanitizeUser,
-          issueSession,
-          syncUserStatsFromRides,
-          getUserStats
-        })
-      ) {
-        return true
-      }
-
       // GET /api/status — fast sanitized liveness check
       if (pathname === '/api/status' && req.method === 'GET') {
         jsonSend(res, 200, {
@@ -652,28 +507,66 @@ export function createVeloquestBackend(options = {}) {
         return true
       }
 
-      // GET /api/health and /api/ready — DB readiness probe without leaking FS paths
+      // Ensure DB connection & schema are ready before DB-backed handlers (never silent fallback to empty SQLite!)
+      try {
+        await ensureBackendReady()
+      } catch (dbErr) {
+        logStructured('error', 'db_readiness_failed', { dialect: db.dialect, error: dbErr?.message })
+        jsonSend(res, 503, {
+          ok: false,
+          dbReady: false,
+          dialect: db.dialect,
+          error: 'База данных временно недоступна.'
+        })
+        return true
+      }
+
+      // GET /api/health and /api/ready — real DB readiness probe without leaking FS paths
       if ((pathname === '/api/health' || pathname === '/api/ready') && req.method === 'GET') {
-        try {
-          const probe = db.prepare('SELECT 1 as ok').get()
-          const tableCheck = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='users'").get()
-          const ready = Boolean(probe?.ok === 1 && tableCheck)
-          if (!ready) {
-            jsonSend(res, 503, { ok: false, dbReady: false, error: 'База данных не готова.' })
-            return true
-          }
-          jsonSend(res, 200, {
-            ok: true,
-            dbReady: true,
-            service: 'VeloQuest API',
-            timestamp: new Date().toISOString()
-          })
-          return true
-        } catch (err) {
-          logStructured('error', 'db_readiness_failed', { error: err.message })
-          jsonSend(res, 503, { ok: false, dbReady: false, error: 'База данных временно недоступна.' })
+        const probe = await db.get('SELECT 1 as ok')
+        await db.get('SELECT id FROM users LIMIT 1')
+        const ready = Boolean(Number(probe?.ok) === 1)
+        if (!ready) {
+          jsonSend(res, 503, { ok: false, dbReady: false, dialect: db.dialect, error: 'База данных не готова.' })
           return true
         }
+        jsonSend(res, 200, {
+          ok: true,
+          dbReady: true,
+          dialect: db.dialect,
+          service: 'VeloQuest API',
+          timestamp: new Date().toISOString()
+        })
+        return true
+      }
+
+      // Delegate geocode & routing proxy endpoints
+      if (await handleGeocodeRoute({ pathname, url, req, res, sendJson: jsonSend, checkRateLimit, ip })) {
+        return true
+      }
+
+      const secret = await ensureSessionSecret()
+
+      // Delegate 2FA & trusted device management
+      if (
+        await handleAuth2FARoutes({
+          pathname,
+          req,
+          res,
+          db,
+          ip,
+          secret,
+          parseBody,
+          sendJson: jsonSend,
+          requireAuth,
+          sanitizeUser,
+          issueSession,
+          syncUserStatsFromRides,
+          getUserStats,
+          sendMail
+        })
+      ) {
+        return true
       }
 
       // POST /api/auth/send-code
@@ -701,7 +594,7 @@ export function createVeloquestBackend(options = {}) {
           return true
         }
 
-        const existingEmail = db.prepare('SELECT id FROM users WHERE LOWER(email) = ?').get(email)
+        const existingEmail = await db.get('SELECT id FROM users WHERE LOWER(email) = ?', email)
         if (type === 'register' && existingEmail) {
           jsonSend(res, 409, { error: 'Пользователь с таким email уже зарегистрирован.' })
           return true
@@ -713,14 +606,18 @@ export function createVeloquestBackend(options = {}) {
 
         if (type === 'register' && (name || username)) {
           if (name) {
-            const dupName = db.prepare('SELECT id FROM users WHERE LOWER(name) = ?').get(name.toLowerCase())
+            const dupName = await db.get('SELECT id FROM users WHERE LOWER(name) = ?', name.toLowerCase())
             if (dupName) {
               jsonSend(res, 409, { error: 'Это имя пользователя уже занято.' })
               return true
             }
           }
           if (username) {
-            const dupNick = db.prepare('SELECT id FROM users WHERE LOWER(username) = ? OR LOWER(name) = ?').get(username.toLowerCase(), username.toLowerCase())
+            const dupNick = await db.get(
+              'SELECT id FROM users WHERE LOWER(username) = ? OR LOWER(name) = ?',
+              username.toLowerCase(),
+              username.toLowerCase()
+            )
             if (dupNick) {
               jsonSend(res, 409, { error: 'Этот никнейм уже занят.' })
               return true
@@ -729,7 +626,7 @@ export function createVeloquestBackend(options = {}) {
         }
 
         const now = Date.now()
-        const prev = db.prepare('SELECT last_sent_at FROM verification_codes WHERE email = ?').get(email)
+        const prev = await db.get('SELECT last_sent_at FROM verification_codes WHERE email = ?', email)
         if (prev && now - Number(prev.last_sent_at || 0) < CODE_RESEND_COOLDOWN_MS) {
           const waitSec = Math.ceil((CODE_RESEND_COOLDOWN_MS - (now - Number(prev.last_sent_at || 0))) / 1000)
           jsonSend(res, 429, { error: `Подождите ${waitSec} сек. перед новой отправкой кода.` })
@@ -748,17 +645,22 @@ export function createVeloquestBackend(options = {}) {
           return true
         }
 
-        db.prepare(
+        await db.run(
           `INSERT INTO verification_codes (email, code, type, expires_at, attempts, last_sent_at, verified)
            VALUES (?, ?, ?, ?, 0, ?, 0)
-           ON CONFLICT(email) DO UPDATE SET
+           ON CONFLICT (email) DO UPDATE SET
              code = excluded.code,
              type = excluded.type,
              expires_at = excluded.expires_at,
              attempts = 0,
              last_sent_at = excluded.last_sent_at,
-             verified = 0`
-        ).run(email, code, type, now + CODE_TTL_MS, now)
+             verified = 0`,
+          email,
+          code,
+          type,
+          now + CODE_TTL_MS,
+          now
+        )
 
         jsonSend(res, 200, { ok: true, message: 'Код отправлен на email.' })
         return true
@@ -780,29 +682,28 @@ export function createVeloquestBackend(options = {}) {
           return true
         }
 
-        const row = db.prepare('SELECT * FROM verification_codes WHERE email = ?').get(email)
+        const row = await db.get('SELECT * FROM verification_codes WHERE email = ?', email)
         if (!row) {
           jsonSend(res, 400, { error: 'Код не найден. Запросите новый код.' })
           return true
         }
         if (Date.now() > Number(row.expires_at)) {
-          db.prepare('DELETE FROM verification_codes WHERE email = ?').run(email)
+          await db.run('DELETE FROM verification_codes WHERE email = ?', email)
           jsonSend(res, 400, { error: 'Срок действия кода истёк.' })
           return true
         }
         if (Number(row.attempts || 0) >= MAX_CODE_ATTEMPTS) {
-          db.prepare('DELETE FROM verification_codes WHERE email = ?').run(email)
+          await db.run('DELETE FROM verification_codes WHERE email = ?', email)
           jsonSend(res, 429, { error: 'Превышено количество неверных попыток.' })
           return true
         }
         if (!timingSafeCompare(row.code, code)) {
-          db.prepare('UPDATE verification_codes SET attempts = attempts + 1 WHERE email = ?').run(email)
+          await db.run('UPDATE verification_codes SET attempts = attempts + 1 WHERE email = ?', email)
           jsonSend(res, 400, { error: 'Неверный код подтверждения.' })
           return true
         }
 
-        db.prepare('UPDATE verification_codes SET verified = 1, expires_at = ? WHERE email = ?')
-          .run(Date.now() + 15 * 60 * 1000, email)
+        await db.run('UPDATE verification_codes SET verified = 1, expires_at = ? WHERE email = ?', Date.now() + 15 * 60 * 1000, email)
         resetRateLimit(`verify_code:${ip}`)
         jsonSend(res, 200, { ok: true })
         return true
@@ -818,20 +719,23 @@ export function createVeloquestBackend(options = {}) {
 
         const body = await parseBody(req)
         const name = sanitizeInput(body.name || '', 80)
-        const rawUsername = sanitizeInput(body.username || body.name || '', 40)
-        const username = rawUsername.replace(/\s+/g, '_')
+        const username = sanitizeInput(body.username || name || '', 40).toLowerCase()
         const email = normalizeEmail(body.email)
         const password = String(body.password || '')
         const phone = sanitizeInput(body.phone || '', 40)
-        const bikeModel = sanitizeInput(body.bikeModel || '', 120)
+        const bikeModel = sanitizeInput(body.bikeModel || 'Горный MTB', 120)
         const code = String(body.code || '').trim()
 
         if (!name || name.length < 2) {
           jsonSend(res, 400, { error: 'Имя должно содержать минимум 2 символа.' })
           return true
         }
+        if (!username || !/^[a-zA-Z0-9_.-]{3,32}$/.test(username)) {
+          jsonSend(res, 400, { error: 'Укажите никнейм из 3–32 латинских символов или цифр.' })
+          return true
+        }
         if (!isValidEmail(email)) {
-          jsonSend(res, 400, { error: 'Укажите корректный email.' })
+          jsonSend(res, 400, { error: 'Некорректный email.' })
           return true
         }
         if (password.length < 8) {
@@ -843,34 +747,34 @@ export function createVeloquestBackend(options = {}) {
           return true
         }
 
-        const codeRow = db.prepare('SELECT * FROM verification_codes WHERE email = ? AND type = ?').get(email, 'register')
+        const codeRow = await db.get('SELECT * FROM verification_codes WHERE email = ? AND type = ?', email, 'register')
         if (!codeRow || Date.now() > Number(codeRow.expires_at)) {
-          if (codeRow) db.prepare('DELETE FROM verification_codes WHERE email = ?').run(email)
+          if (codeRow) await db.run('DELETE FROM verification_codes WHERE email = ?', email)
           jsonSend(res, 400, { error: 'Код подтверждения истёк или не был запрошен.' })
           return true
         }
         if (Number(codeRow.attempts || 0) >= MAX_CODE_ATTEMPTS) {
-          db.prepare('DELETE FROM verification_codes WHERE email = ?').run(email)
+          await db.run('DELETE FROM verification_codes WHERE email = ?', email)
           jsonSend(res, 429, { error: 'Превышено число попыток ввода кода.' })
           return true
         }
         if (!timingSafeCompare(codeRow.code, code)) {
-          db.prepare('UPDATE verification_codes SET attempts = attempts + 1 WHERE email = ?').run(email)
+          await db.run('UPDATE verification_codes SET attempts = attempts + 1 WHERE email = ?', email)
           jsonSend(res, 400, { error: 'Неверный код подтверждения email.' })
           return true
         }
 
-        const existingEmail = db.prepare('SELECT id FROM users WHERE LOWER(email) = ?').get(email)
+        const existingEmail = await db.get('SELECT id FROM users WHERE LOWER(email) = ?', email)
         if (existingEmail) {
           jsonSend(res, 409, { error: 'Пользователь с таким email уже существует.' })
           return true
         }
-        const existingName = db.prepare('SELECT id FROM users WHERE LOWER(name) = ?').get(name.toLowerCase())
+        const existingName = await db.get('SELECT id FROM users WHERE LOWER(name) = ?', name.toLowerCase())
         if (existingName) {
           jsonSend(res, 409, { error: 'Это имя уже занято.' })
           return true
         }
-        const existingUsername = db.prepare('SELECT id FROM users WHERE LOWER(username) = ?').get(username.toLowerCase())
+        const existingUsername = await db.get('SELECT id FROM users WHERE LOWER(username) = ?', username.toLowerCase())
         if (existingUsername) {
           jsonSend(res, 409, { error: 'Этот никнейм уже занят.' })
           return true
@@ -882,32 +786,41 @@ export function createVeloquestBackend(options = {}) {
         const deviceId = body.deviceId || req.headers['x-device-id'] || ''
         const deviceName = body.deviceName || req.headers['x-device-name'] || 'Веб-браузер'
 
-        const { newUser, trusted } = runInTransaction(() => {
-          db.prepare(
+        const { newUser, trusted } = await runInTransaction(async (tx) => {
+          await tx.run(
             `INSERT INTO users (id, name, email, password, phone, bike_model, registered_at, username, total_distance, total_rides, total_minutes, max_speed)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0)`
-          ).run(id, name, email, hashed, phone, bikeModel, nowIso, username)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 0, 0, 0)`,
+            id,
+            name,
+            email,
+            hashed,
+            phone,
+            bikeModel,
+            nowIso,
+            username
+          )
 
-          db.prepare('DELETE FROM verification_codes WHERE email = ?').run(email)
-          const created = db.prepare('SELECT * FROM users WHERE id = ?').get(id)
-          const devTrust = trustUserDevice(db, {
+          await tx.run('DELETE FROM verification_codes WHERE email = ?', email)
+          const created = await tx.get('SELECT * FROM users WHERE id = ?', id)
+          const devTrust = await trustUserDevice(tx, {
             userId: id,
             deviceId,
             deviceName,
             ip,
-            secret: sessionSecret,
+            secret,
             req
           })
           return { newUser: created, trusted: devTrust }
         })
 
-        const { setCookies } = issueSession(req, newUser, {
+        const { setCookies } = await issueSession(req, newUser, {
           deviceId,
           deviceName,
           extraCookies: trusted.cookieHeader ? [trusted.cookieHeader] : []
         })
 
-        jsonSend(res, 201, { ok: true, user: { ...sanitizeUser(newUser), ...getUserStats(id) } }, { 'Set-Cookie': setCookies })
+        const stats = await getUserStats(id)
+        jsonSend(res, 201, { ok: true, user: { ...sanitizeUser(newUser), ...stats } }, { 'Set-Cookie': setCookies })
         return true
       }
 
@@ -934,28 +847,29 @@ export function createVeloquestBackend(options = {}) {
           return true
         }
 
-        const user = db
-          .prepare('SELECT * FROM users WHERE LOWER(email) = ? OR LOWER(username) = ?')
-          .get(identifier, identifier)
+        const user = await db.get(
+          'SELECT * FROM users WHERE LOWER(email) = ? OR LOWER(username) = ?',
+          identifier,
+          identifier
+        )
 
         if (!user || !(await verifyPasswordAsync(password, user.password))) {
           jsonSend(res, 401, { error: 'Неверный email или пароль.' })
           return true
         }
 
-        // Seamless upgrade of legacy password storage
         if (needsPasswordRehash(user.password)) {
           const upgradedHash = await hashPasswordAsync(password)
-          db.prepare('UPDATE users SET password = ? WHERE id = ?').run(upgradedHash, user.id)
+          await db.run('UPDATE users SET password = ? WHERE id = ?', upgradedHash, user.id)
         }
 
         const deviceId = body.deviceId || req.headers['x-device-id'] || ''
         const deviceName = body.deviceName || req.headers['x-device-name'] || 'Веб-браузер'
-        const skip2FAForTrusted = isDeviceTrusted(db, {
+        const skip2FAForTrusted = await isDeviceTrusted(db, {
           req,
           userId: user.id,
           deviceId,
-          secret: sessionSecret,
+          secret,
           ip
         })
 
@@ -964,7 +878,8 @@ export function createVeloquestBackend(options = {}) {
             user,
             deviceId,
             deviceName,
-            ip
+            ip,
+            sendMail
           })
           if (!challenge.ok) {
             jsonSend(res, 503, { error: challenge.error })
@@ -982,18 +897,18 @@ export function createVeloquestBackend(options = {}) {
 
         resetRateLimit(`login_ip:${ip}`)
         resetRateLimit(`login_acct:${identifier}`)
-        syncUserStatsFromRides(user.id)
-        const stats = getUserStats(user.id)
-        const { setCookies } = issueSession(req, user, { deviceId, deviceName })
+        await syncUserStatsFromRides(user.id)
+        const stats = await getUserStats(user.id)
+        const { setCookies } = await issueSession(req, user, { deviceId, deviceName })
         jsonSend(res, 200, { ok: true, user: { ...sanitizeUser(user), ...stats } }, { 'Set-Cookie': setCookies })
         return true
       }
 
       // POST /api/auth/logout
       if (pathname === '/api/auth/logout' && req.method === 'POST') {
-        const session = getSession(req)
+        const session = await getSession(req)
         if (session) {
-          db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(session.tokenHash)
+          await db.run('DELETE FROM sessions WHERE token_hash = ?', session.tokenHash)
         }
         const cleared = serializeCookie(SESSION_COOKIE, '', {
           maxAge: 0,
@@ -1007,10 +922,10 @@ export function createVeloquestBackend(options = {}) {
 
       // GET /api/auth/me
       if (pathname === '/api/auth/me' && req.method === 'GET') {
-        const session = requireAuth(req, res)
+        const session = await requireAuth(req, res)
         if (!session) return true
-        syncUserStatsFromRides(session.user.id)
-        const stats = getUserStats(session.user.id)
+        await syncUserStatsFromRides(session.user.id)
+        const stats = await getUserStats(session.user.id)
         jsonSend(res, 200, { ok: true, user: { ...sanitizeUser(session.user), ...stats } })
         return true
       }
@@ -1032,34 +947,34 @@ export function createVeloquestBackend(options = {}) {
           return true
         }
 
-        const codeRow = db.prepare('SELECT * FROM verification_codes WHERE email = ? AND type = ?').get(email, 'reset')
+        const codeRow = await db.get('SELECT * FROM verification_codes WHERE email = ? AND type = ?', email, 'reset')
         if (!codeRow || Date.now() > Number(codeRow.expires_at)) {
-          if (codeRow) db.prepare('DELETE FROM verification_codes WHERE email = ?').run(email)
+          if (codeRow) await db.run('DELETE FROM verification_codes WHERE email = ?', email)
           jsonSend(res, 400, { error: 'Код сброса истёк или не найден.' })
           return true
         }
         if (Number(codeRow.attempts || 0) >= MAX_CODE_ATTEMPTS) {
-          db.prepare('DELETE FROM verification_codes WHERE email = ?').run(email)
+          await db.run('DELETE FROM verification_codes WHERE email = ?', email)
           jsonSend(res, 429, { error: 'Превышено количество попыток ввода кода.' })
           return true
         }
         if (!timingSafeCompare(codeRow.code, code)) {
-          db.prepare('UPDATE verification_codes SET attempts = attempts + 1 WHERE email = ?').run(email)
+          await db.run('UPDATE verification_codes SET attempts = attempts + 1 WHERE email = ?', email)
           jsonSend(res, 400, { error: 'Неверный код подтверждения.' })
           return true
         }
 
-        const user = db.prepare('SELECT id FROM users WHERE LOWER(email) = ?').get(email)
+        const user = await db.get('SELECT id FROM users WHERE LOWER(email) = ?', email)
         if (!user) {
           jsonSend(res, 404, { error: 'Пользователь не найден.' })
           return true
         }
 
         const upgradedResetHash = await hashPasswordAsync(newPassword)
-        runInTransaction(() => {
-          db.prepare('UPDATE users SET password = ? WHERE id = ?').run(upgradedResetHash, user.id)
-          db.prepare('DELETE FROM verification_codes WHERE email = ?').run(email)
-          db.prepare('DELETE FROM sessions WHERE user_id = ?').run(user.id)
+        await runInTransaction(async (tx) => {
+          await tx.run('UPDATE users SET password = ? WHERE id = ?', upgradedResetHash, user.id)
+          await tx.run('DELETE FROM verification_codes WHERE email = ?', email)
+          await tx.run('DELETE FROM sessions WHERE user_id = ?', user.id)
         })
         jsonSend(res, 200, { ok: true, message: 'Пароль обновлён. Выполните вход с новым паролем.' })
         return true
@@ -1070,7 +985,7 @@ export function createVeloquestBackend(options = {}) {
         (pathname === '/api/auth/profile' || pathname === '/api/account/settings') &&
         (req.method === 'PUT' || req.method === 'POST')
       ) {
-        const session = requireAuth(req, res)
+        const session = await requireAuth(req, res)
         if (!session) return true
         const body = await parseBody(req)
         const name = pathname === '/api/account/settings'
@@ -1083,7 +998,7 @@ export function createVeloquestBackend(options = {}) {
           jsonSend(res, 400, { error: 'Имя должно содержать минимум 2 символа.' })
           return true
         }
-        const dup = db.prepare('SELECT id FROM users WHERE LOWER(name) = ? AND id != ?').get(name.toLowerCase(), session.user.id)
+        const dup = await db.get('SELECT id FROM users WHERE LOWER(name) = ? AND id != ?', name.toLowerCase(), session.user.id)
         if (dup) {
           jsonSend(res, 409, { error: 'Это имя уже занято другим пользователем.' })
           return true
@@ -1098,38 +1013,60 @@ export function createVeloquestBackend(options = {}) {
             : (prevSettings?.routeMode || 'comfortable')
         }
 
-        db.prepare('UPDATE users SET name = ?, phone = ?, bike_model = ?, settings_json = ? WHERE id = ?')
-          .run(name, phone, bikeModel, JSON.stringify(nextSettings), session.user.id)
+        await db.run(
+          'UPDATE users SET name = ?, phone = ?, bike_model = ?, settings_json = ? WHERE id = ?',
+          name,
+          phone,
+          bikeModel,
+          JSON.stringify(nextSettings),
+          session.user.id
+        )
 
-        const updated = db.prepare('SELECT * FROM users WHERE id = ?').get(session.user.id)
-        const stats = getUserStats(session.user.id)
+        const updated = await db.get('SELECT * FROM users WHERE id = ?', session.user.id)
+        const stats = await getUserStats(session.user.id)
         jsonSend(res, 200, { ok: true, user: { ...sanitizeUser(updated), ...stats } })
         return true
       }
 
-      // GET /api/user/stats — strictly authenticated
+      // GET /api/user/stats — strictly authenticated own stats
       if (pathname === '/api/user/stats' && req.method === 'GET') {
-        const session = requireAuth(req, res)
+        const session = await requireAuth(req, res)
         if (!session) return true
-        syncUserStatsFromRides(session.user.id)
-        jsonSend(res, 200, { ok: true, stats: getUserStats(session.user.id) })
+        await syncUserStatsFromRides(session.user.id)
+        jsonSend(res, 200, { ok: true, stats: await getUserStats(session.user.id) })
         return true
       }
 
       // GET /api/routes — strictly authenticated own routes
       if (pathname === '/api/routes' && req.method === 'GET') {
-        const session = requireAuth(req, res)
+        const session = await requireAuth(req, res)
         if (!session) return true
-        const rows = db
-          .prepare('SELECT * FROM routes WHERE user_id = ? ORDER BY created_at DESC LIMIT 500')
-          .all(session.user.id)
+        const rows = await db.all('SELECT * FROM routes WHERE user_id = ? ORDER BY created_at DESC LIMIT 500', session.user.id)
         jsonSend(res, 200, { ok: true, routes: rows.map(formatRouteRow) })
         return true
       }
 
-      // POST /api/routes — strictly authenticated, coordinate validation
+      // GET /api/routes/:id — strictly authenticated single route ownership check (used for 409 verification)
+      if (pathname.startsWith('/api/routes/') && req.method === 'GET') {
+        const session = await requireAuth(req, res)
+        if (!session) return true
+        const routeId = decodeURIComponent(pathname.split('/').pop() || '')
+        if (!routeId) {
+          jsonSend(res, 400, { error: 'Не указан ID маршрута.' })
+          return true
+        }
+        const row = await db.get('SELECT * FROM routes WHERE id = ? AND user_id = ?', routeId, session.user.id)
+        if (!row) {
+          jsonSend(res, 404, { error: 'Маршрут не найден.' })
+          return true
+        }
+        jsonSend(res, 200, { ok: true, route: formatRouteRow(row) })
+        return true
+      }
+
+      // POST /api/routes — strictly authenticated, coordinate validation, idempotent deduplication
       if (pathname === '/api/routes' && req.method === 'POST') {
-        const session = requireAuth(req, res)
+        const session = await requireAuth(req, res)
         if (!session) return true
         const body = await parseBody(req, LARGE_BODY_LIMIT)
         const coords = validateCoordinatesArray(body.coordinates)
@@ -1156,9 +1093,7 @@ export function createVeloquestBackend(options = {}) {
         const elevation = body.elevation && typeof body.elevation === 'object' ? body.elevation : null
 
         const id = sanitizeInput(String(body.id || ''), 80) || `rt_${Date.now()}_${generateSessionToken(4)}`
-        const existingDel = db
-          .prepare('SELECT 1 FROM deleted_routes WHERE id = ? AND user_id = ?')
-          .get(id, session.user.id)
+        const existingDel = await db.get('SELECT 1 as ok FROM deleted_routes WHERE id = ? AND user_id = ?', id, session.user.id)
         if (existingDel) {
           jsonSend(res, 200, { ok: true, skipped: true })
           return true
@@ -1168,26 +1103,25 @@ export function createVeloquestBackend(options = {}) {
           ? new Date(body.createdAt).toISOString()
           : new Date().toISOString()
 
-        const outcome = runInTransaction(() => {
-          const existing = db.prepare('SELECT * FROM routes WHERE id = ?').get(id)
+        const outcome = await runInTransaction(async (tx) => {
+          const existing = await tx.get('SELECT * FROM routes WHERE id = ?', id)
           if (existing) {
             if (existing.user_id !== session.user.id) {
               return { status: 409, error: 'Идентификатор маршрута занят другой учётной записью.' }
             }
-            syncUserStatsFromRides(session.user.id)
+            await syncUserStatsFromRides(session.user.id, tx)
             return {
               status: 200,
               deduplicated: true,
               savedRow: existing,
-              stats: getUserStats(session.user.id)
+              stats: await getUserStats(session.user.id, tx)
             }
           }
 
-          db.prepare(
+          await tx.run(
             `INSERT INTO routes
              (id, user_id, start_point, finish_point, distance, time, summary, used_bike_lanes, bike_lane_distance, coordinates, steps, elevation, created_at, max_speed)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-          ).run(
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
             id,
             session.user.id,
             startPoint,
@@ -1204,10 +1138,11 @@ export function createVeloquestBackend(options = {}) {
             maxSpeed
           )
 
-          syncUserStatsFromRides(session.user.id)
-          const row = db.prepare('SELECT * FROM routes WHERE id = ? AND user_id = ?').get(id, session.user.id)
-          return { status: 201, deduplicated: false, savedRow: row, stats: getUserStats(session.user.id) }
+          await syncUserStatsFromRides(session.user.id, tx)
+          const row = await tx.get('SELECT * FROM routes WHERE id = ? AND user_id = ?', id, session.user.id)
+          return { status: 201, deduplicated: false, savedRow: row, stats: await getUserStats(session.user.id, tx) }
         })
+
         if (outcome.error) {
           jsonSend(res, outcome.status, { error: outcome.error })
           return true
@@ -1223,22 +1158,24 @@ export function createVeloquestBackend(options = {}) {
 
       // DELETE /api/routes/:id — strict ownership (never supports userId='all')
       if (pathname.startsWith('/api/routes/') && req.method === 'DELETE') {
-        const session = requireAuth(req, res)
+        const session = await requireAuth(req, res)
         if (!session) return true
         const routeId = decodeURIComponent(pathname.split('/').pop() || '')
         if (!routeId) {
           jsonSend(res, 400, { error: 'Не указан ID маршрута.' })
           return true
         }
-        const deleted = runInTransaction(() => {
-          const info = db
-            .prepare('DELETE FROM routes WHERE id = ? AND user_id = ?')
-            .run(routeId, session.user.id)
+        const deleted = await runInTransaction(async (tx) => {
+          const info = await tx.run('DELETE FROM routes WHERE id = ? AND user_id = ?', routeId, session.user.id)
           if (!info.changes) return null
-          db.prepare('INSERT OR REPLACE INTO deleted_routes (id, user_id, deleted_at) VALUES (?, ?, ?)')
-            .run(routeId, session.user.id, new Date().toISOString())
-          syncUserStatsFromRides(session.user.id)
-          return getUserStats(session.user.id)
+          await tx.run(
+            'INSERT INTO deleted_routes (id, user_id, deleted_at) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET user_id = excluded.user_id, deleted_at = excluded.deleted_at',
+            routeId,
+            session.user.id,
+            new Date().toISOString()
+          )
+          await syncUserStatsFromRides(session.user.id, tx)
+          return getUserStats(session.user.id, tx)
         })
         if (!deleted) {
           jsonSend(res, 404, { error: 'Маршрут не найден или нет прав на удаление.' })
@@ -1250,55 +1187,55 @@ export function createVeloquestBackend(options = {}) {
 
       // GET /api/account/export — versioned v2.1 full user backup archive
       if (pathname === '/api/account/export' && req.method === 'GET') {
-        const session = requireAuth(req, res)
+        const session = await requireAuth(req, res)
         if (!session) return true
-        syncUserStatsFromRides(session.user.id)
-        const routes = db
-          .prepare('SELECT * FROM routes WHERE user_id = ? ORDER BY created_at DESC')
-          .all(session.user.id)
+        await syncUserStatsFromRides(session.user.id)
+        const routes = (await db.all('SELECT * FROM routes WHERE user_id = ? ORDER BY created_at DESC', session.user.id))
           .map(formatRouteRow)
-        const acceptedFriends = db
-          .prepare(
+        const acceptedFriends = (
+          await db.all(
             `SELECT u.id, u.name, u.username, u.bike_model, f.created_at
              FROM friends f
              JOIN users u ON u.id = f.friend_id
              WHERE f.user_id = ? AND (f.status = 'accepted' OR f.status IS NULL)
-             ORDER BY LOWER(u.name) ASC`
+             ORDER BY LOWER(u.name) ASC`,
+            session.user.id
           )
-          .all(session.user.id)
-          .map((f) => ({
-            friendId: f.id,
-            name: f.name,
-            username: f.username || f.name,
-            bikeModel: f.bike_model || '',
-            since: f.created_at
-          }))
-        const userMessages = db
-          .prepare(
+        ).map((f) => ({
+          friendId: f.id,
+          name: f.name,
+          username: f.username || f.name,
+          bikeModel: f.bike_model || '',
+          since: f.created_at
+        }))
+        const userMessages = (
+          await db.all(
             `SELECT id, sender_id, receiver_id, text, type, payload, client_msg_id, created_at
              FROM messages
              WHERE sender_id = ? OR receiver_id = ?
              ORDER BY created_at ASC
-             LIMIT 2000`
+             LIMIT 2000`,
+            session.user.id,
+            session.user.id
           )
-          .all(session.user.id, session.user.id)
-          .map((m) => ({
-            id: m.id,
-            senderId: m.sender_id,
-            receiverId: m.receiver_id,
-            text: m.text || '',
-            type: m.type || 'text',
-            payload: safeJsonParse(m.payload, null),
-            clientMessageId: m.client_msg_id || null,
-            createdAt: m.created_at
-          }))
+        ).map((m) => ({
+          id: m.id,
+          senderId: m.sender_id,
+          receiverId: m.receiver_id,
+          text: m.text || '',
+          type: m.type || 'text',
+          payload: safeJsonParse(m.payload, null),
+          clientMessageId: m.client_msg_id || null,
+          createdAt: m.created_at
+        }))
 
         const safeUser = sanitizeUser(session.user)
+        const stats = await getUserStats(session.user.id)
         const backupPayload = {
           app: 'VeloQuest',
           version: '2.1',
           exportedAt: new Date().toISOString(),
-          user: { ...safeUser, ...getUserStats(session.user.id) },
+          user: { ...safeUser, ...stats },
           settings: safeUser.settings,
           routes,
           friends: acceptedFriends,
@@ -1312,7 +1249,7 @@ export function createVeloquestBackend(options = {}) {
 
       // POST /api/account/import — restore user routes, settings and safe personal history inside transaction
       if (pathname === '/api/account/import' && req.method === 'POST') {
-        const session = requireAuth(req, res)
+        const session = await requireAuth(req, res)
         if (!session) return true
         const body = await parseBody(req, LARGE_BODY_LIMIT)
 
@@ -1327,7 +1264,7 @@ export function createVeloquestBackend(options = {}) {
           return true
         }
 
-        const result = runInTransaction(() => {
+        const result = await runInTransaction(async (tx) => {
           let importedRoutes = 0
           let skippedDeleted = 0
           let restoredMessages = 0
@@ -1341,21 +1278,19 @@ export function createVeloquestBackend(options = {}) {
                 ? incomingSettings.routeMode
                 : 'comfortable'
             }
-            db.prepare('UPDATE users SET settings_json = ? WHERE id = ?')
-              .run(JSON.stringify(safeSettings), session.user.id)
+            await tx.run('UPDATE users SET settings_json = ? WHERE id = ?', JSON.stringify(safeSettings), session.user.id)
             restoredSettings = true
           }
 
           if (body.user?.bikeModel) {
-            db.prepare('UPDATE users SET bike_model = ? WHERE id = ?')
-              .run(sanitizeInput(body.user.bikeModel, 120), session.user.id)
+            await tx.run('UPDATE users SET bike_model = ? WHERE id = ?', sanitizeInput(body.user.bikeModel, 120), session.user.id)
           }
 
           for (const rt of incomingRoutes) {
             const coords = validateCoordinatesArray(rt?.coordinates)
             if (!coords) continue
             const id = sanitizeInput(String(rt.id || ''), 80) || `rt_${Date.now()}_${generateSessionToken(4)}`
-            const isDeleted = db.prepare('SELECT 1 FROM deleted_routes WHERE id = ? AND user_id = ?').get(id, session.user.id)
+            const isDeleted = await tx.get('SELECT 1 as ok FROM deleted_routes WHERE id = ? AND user_id = ?', id, session.user.id)
             if (isDeleted) {
               skippedDeleted += 1
               continue
@@ -1367,11 +1302,11 @@ export function createVeloquestBackend(options = {}) {
               ? JSON.stringify([Number(rt.finish[0]), Number(rt.finish[1])])
               : sanitizeInput(rt.finishPoint || 'Точка Б', 180)
 
-            const info = db.prepare(
-              `INSERT OR IGNORE INTO routes
+            const info = await tx.run(
+              `INSERT INTO routes
                (id, user_id, start_point, finish_point, distance, time, summary, used_bike_lanes, bike_lane_distance, coordinates, steps, elevation, created_at, max_speed)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-            ).run(
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+               ON CONFLICT (id) DO NOTHING`,
               id,
               session.user.id,
               startPoint,
@@ -1390,32 +1325,41 @@ export function createVeloquestBackend(options = {}) {
             if (info.changes) importedRoutes += 1
           }
 
-          // Re-send friend requests only (never auto-accept consent from backup file)
           let sentFriendRequests = 0
           if (Array.isArray(body.friends)) {
             for (const f of body.friends.slice(0, 100)) {
               const targetId = sanitizeInput(String(f?.friendId || f?.id || ''), 80)
               if (!targetId || targetId === session.user.id) continue
-              const targetUser = db.prepare('SELECT id FROM users WHERE id = ?').get(targetId)
+              const targetUser = await tx.get('SELECT id FROM users WHERE id = ?', targetId)
               if (!targetUser) continue
-              const existingRel = db
-                .prepare('SELECT id FROM friends WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)')
-                .get(session.user.id, targetId, targetId, session.user.id)
+              const existingRel = await tx.get(
+                'SELECT id FROM friends WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)',
+                session.user.id,
+                targetId,
+                targetId,
+                session.user.id
+              )
               if (!existingRel) {
-                db.prepare('INSERT OR IGNORE INTO friends (id, user_id, friend_id, initiator_id, status, created_at) VALUES (?, ?, ?, ?, ?, ?)')
-                  .run(`fr_${generateSessionToken(8)}`, session.user.id, targetId, session.user.id, 'pending', new Date().toISOString())
+                await tx.run(
+                  'INSERT INTO friends (id, user_id, friend_id, initiator_id, status, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (user_id, friend_id) DO NOTHING',
+                  `fr_${generateSessionToken(8)}`,
+                  session.user.id,
+                  targetId,
+                  session.user.id,
+                  'pending',
+                  new Date().toISOString()
+                )
                 sentFriendRequests += 1
               }
             }
           }
 
-          // Restore messages ONLY if current user is the sender AND mutual active friendship exists
           if (Array.isArray(body.messages)) {
             for (const msg of body.messages.slice(0, 1500)) {
               const senderId = sanitizeInput(String(msg?.senderId || ''), 80)
               const receiverId = sanitizeInput(String(msg?.receiverId || ''), 80)
               if (senderId !== session.user.id || !receiverId || receiverId === session.user.id) continue
-              if (!areMutualFriends(session.user.id, receiverId)) continue
+              if (!(await areMutualFriends(session.user.id, receiverId, tx))) continue
               const msgType = ['text', 'route', 'stats'].includes(msg.type) ? msg.type : 'text'
               const msgText = sanitizeInput(msg.text || '', 2000)
               const msgPayload = validateMessagePayload(msgType, msg.payload)
@@ -1424,21 +1368,29 @@ export function createVeloquestBackend(options = {}) {
               const msgId = sanitizeInput(String(msg.id || ''), 80) || `msg_${Date.now()}_${generateSessionToken(5)}`
               const clientMsgId = msg.clientMessageId ? sanitizeInput(String(msg.clientMessageId), 80) : null
               const createdAt = msg.createdAt && !Number.isNaN(Date.parse(msg.createdAt)) ? new Date(msg.createdAt).toISOString() : new Date().toISOString()
-              const info = db.prepare(
-                'INSERT OR IGNORE INTO messages (id, sender_id, receiver_id, text, type, payload, client_msg_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-              ).run(msgId, session.user.id, receiverId, msgText, msgType, msgPayload ? JSON.stringify(msgPayload) : null, clientMsgId, createdAt)
+              const info = await tx.run(
+                'INSERT INTO messages (id, sender_id, receiver_id, text, type, payload, client_msg_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING',
+                msgId,
+                session.user.id,
+                receiverId,
+                msgText,
+                msgType,
+                msgPayload ? JSON.stringify(msgPayload) : null,
+                clientMsgId,
+                createdAt
+              )
               if (info.changes) restoredMessages += 1
             }
           }
 
-          syncUserStatsFromRides(session.user.id)
+          await syncUserStatsFromRides(session.user.id, tx)
           return {
             imported: importedRoutes,
             skippedDeleted,
             restoredSettings,
             sentFriendRequests,
             restoredMessages,
-            stats: getUserStats(session.user.id)
+            stats: await getUserStats(session.user.id, tx)
           }
         })
 
@@ -1448,37 +1400,34 @@ export function createVeloquestBackend(options = {}) {
 
       // GET /api/friends — accepted friends, incoming requests, outgoing requests
       if (pathname === '/api/friends' && req.method === 'GET') {
-        const session = requireAuth(req, res)
+        const session = await requireAuth(req, res)
         if (!session) return true
-        const acceptedRows = db
-          .prepare(
-            `SELECT u.id, u.name, u.username, u.bike_model, u.total_distance, u.total_rides, u.total_minutes, u.max_speed
-             FROM friends f
-             JOIN users u ON u.id = f.friend_id
-             WHERE f.user_id = ? AND (f.status = 'accepted' OR f.status IS NULL)
-             ORDER BY LOWER(u.name) ASC`
-          )
-          .all(session.user.id)
+        const acceptedRows = await db.all(
+          `SELECT u.id, u.name, u.username, u.bike_model, u.total_distance, u.total_rides, u.total_minutes, u.max_speed
+           FROM friends f
+           JOIN users u ON u.id = f.friend_id
+           WHERE f.user_id = ? AND (f.status = 'accepted' OR f.status IS NULL)
+           ORDER BY LOWER(u.name) ASC`,
+          session.user.id
+        )
 
-        const incomingRows = db
-          .prepare(
-            `SELECT u.id, u.name, u.username, u.bike_model, u.total_distance, u.total_rides, u.total_minutes, u.max_speed, f.created_at
-             FROM friends f
-             JOIN users u ON u.id = f.user_id
-             WHERE f.friend_id = ? AND f.status = 'pending'
-             ORDER BY f.created_at DESC`
-          )
-          .all(session.user.id)
+        const incomingRows = await db.all(
+          `SELECT u.id, u.name, u.username, u.bike_model, u.total_distance, u.total_rides, u.total_minutes, u.max_speed, f.created_at
+           FROM friends f
+           JOIN users u ON u.id = f.user_id
+           WHERE f.friend_id = ? AND f.status = 'pending'
+           ORDER BY f.created_at DESC`,
+          session.user.id
+        )
 
-        const outgoingRows = db
-          .prepare(
-            `SELECT u.id, u.name, u.username, u.bike_model, u.total_distance, u.total_rides, u.total_minutes, u.max_speed, f.created_at
-             FROM friends f
-             JOIN users u ON u.id = f.friend_id
-             WHERE f.user_id = ? AND f.status = 'pending'
-             ORDER BY f.created_at DESC`
-          )
-          .all(session.user.id)
+        const outgoingRows = await db.all(
+          `SELECT u.id, u.name, u.username, u.bike_model, u.total_distance, u.total_rides, u.total_minutes, u.max_speed, f.created_at
+           FROM friends f
+           JOIN users u ON u.id = f.friend_id
+           WHERE f.user_id = ? AND f.status = 'pending'
+           ORDER BY f.created_at DESC`,
+          session.user.id
+        )
 
         jsonSend(res, 200, {
           ok: true,
@@ -1491,7 +1440,7 @@ export function createVeloquestBackend(options = {}) {
 
       // POST /api/friends/request (or legacy alias /api/friends/add) — sends friend request requiring consent
       if ((pathname === '/api/friends/request' || pathname === '/api/friends/add') && req.method === 'POST') {
-        const session = requireAuth(req, res)
+        const session = await requireAuth(req, res)
         if (!session) return true
         const rl = checkRateLimit(`friend_add:${session.user.id}`, 20, 5 * 60 * 1000)
         if (!rl.allowed) {
@@ -1505,9 +1454,11 @@ export function createVeloquestBackend(options = {}) {
           return true
         }
 
-        const target = db
-          .prepare('SELECT id, name, username, bike_model, total_distance, total_rides, total_minutes, max_speed FROM users WHERE LOWER(username) = ? OR LOWER(name) = ?')
-          .get(nickname, nickname)
+        const target = await db.get(
+          'SELECT id, name, username, bike_model, total_distance, total_rides, total_minutes, max_speed FROM users WHERE LOWER(username) = ? OR LOWER(name) = ?',
+          nickname,
+          nickname
+        )
 
         if (!target) {
           jsonSend(res, 404, { error: 'Пользователь с таким ником не найден.' })
@@ -1518,34 +1469,49 @@ export function createVeloquestBackend(options = {}) {
           return true
         }
 
-        const outcome = runInTransaction(() => {
-          if (areMutualFriends(session.user.id, target.id)) {
+        const outcome = await runInTransaction(async (tx) => {
+          if (await areMutualFriends(session.user.id, target.id, tx)) {
             return { code: 409, error: 'Этот пользователь уже в списке ваших друзей.' }
           }
-          const alreadySent = db
-            .prepare("SELECT id FROM friends WHERE user_id = ? AND friend_id = ? AND status = 'pending'")
-            .get(session.user.id, target.id)
+          const alreadySent = await tx.get(
+            "SELECT id FROM friends WHERE user_id = ? AND friend_id = ? AND status = 'pending'",
+            session.user.id,
+            target.id
+          )
           if (alreadySent) {
             return { code: 409, error: 'Запрос в друзья этому пользователю уже отправлен.' }
           }
 
-          // If target already requested us, auto-accept both sides
-          const incomingPending = db
-            .prepare("SELECT id FROM friends WHERE user_id = ? AND friend_id = ? AND status = 'pending'")
-            .get(target.id, session.user.id)
+          const incomingPending = await tx.get(
+            "SELECT id FROM friends WHERE user_id = ? AND friend_id = ? AND status = 'pending'",
+            target.id,
+            session.user.id
+          )
           const now = new Date().toISOString()
 
           if (incomingPending) {
-            db.prepare("UPDATE friends SET status = 'accepted' WHERE id = ?").run(incomingPending.id)
-            db.prepare(
-              "INSERT OR REPLACE INTO friends (id, user_id, friend_id, initiator_id, status, created_at) VALUES (?, ?, ?, ?, 'accepted', ?)"
-            ).run(`fr_${generateSessionToken(8)}`, session.user.id, target.id, target.id, now)
+            await tx.run("UPDATE friends SET status = 'accepted' WHERE id = ?", incomingPending.id)
+            await tx.run(
+              `INSERT INTO friends (id, user_id, friend_id, initiator_id, status, created_at)
+               VALUES (?, ?, ?, ?, 'accepted', ?)
+               ON CONFLICT (user_id, friend_id) DO UPDATE SET status = 'accepted', initiator_id = excluded.initiator_id`,
+              `fr_${generateSessionToken(8)}`,
+              session.user.id,
+              target.id,
+              target.id,
+              now
+            )
             return { code: 200, status: 'accepted', friend: sanitizePublicFriend(target) }
           }
 
-          db.prepare(
-            "INSERT INTO friends (id, user_id, friend_id, initiator_id, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)"
-          ).run(`fr_${generateSessionToken(8)}`, session.user.id, target.id, session.user.id, now)
+          await tx.run(
+            "INSERT INTO friends (id, user_id, friend_id, initiator_id, status, created_at) VALUES (?, ?, ?, ?, 'pending', ?)",
+            `fr_${generateSessionToken(8)}`,
+            session.user.id,
+            target.id,
+            session.user.id,
+            now
+          )
           return { code: 201, status: 'pending', request: sanitizePublicFriend(target) }
         })
 
@@ -1559,7 +1525,7 @@ export function createVeloquestBackend(options = {}) {
 
       // POST /api/friends/accept — accept incoming friend request
       if (pathname === '/api/friends/accept' && req.method === 'POST') {
-        const session = requireAuth(req, res)
+        const session = await requireAuth(req, res)
         if (!session) return true
         const body = await parseBody(req)
         const requesterId = sanitizeInput(body.friendId || body.requesterId || '', 80)
@@ -1568,19 +1534,29 @@ export function createVeloquestBackend(options = {}) {
           return true
         }
 
-        const accepted = runInTransaction(() => {
-          const reqRow = db
-            .prepare("SELECT id FROM friends WHERE user_id = ? AND friend_id = ? AND status = 'pending'")
-            .get(requesterId, session.user.id)
+        const accepted = await runInTransaction(async (tx) => {
+          const reqRow = await tx.get(
+            "SELECT id FROM friends WHERE user_id = ? AND friend_id = ? AND status = 'pending'",
+            requesterId,
+            session.user.id
+          )
           if (!reqRow) return null
           const now = new Date().toISOString()
-          db.prepare("UPDATE friends SET status = 'accepted' WHERE id = ?").run(reqRow.id)
-          db.prepare(
-            "INSERT OR REPLACE INTO friends (id, user_id, friend_id, initiator_id, status, created_at) VALUES (?, ?, ?, ?, 'accepted', ?)"
-          ).run(`fr_${generateSessionToken(8)}`, session.user.id, requesterId, requesterId, now)
-          const u = db
-            .prepare('SELECT id, name, username, bike_model, total_distance, total_rides, total_minutes, max_speed FROM users WHERE id = ?')
-            .get(requesterId)
+          await tx.run("UPDATE friends SET status = 'accepted' WHERE id = ?", reqRow.id)
+          await tx.run(
+            `INSERT INTO friends (id, user_id, friend_id, initiator_id, status, created_at)
+             VALUES (?, ?, ?, ?, 'accepted', ?)
+             ON CONFLICT (user_id, friend_id) DO UPDATE SET status = 'accepted', initiator_id = excluded.initiator_id`,
+            `fr_${generateSessionToken(8)}`,
+            session.user.id,
+            requesterId,
+            requesterId,
+            now
+          )
+          const u = await tx.get(
+            'SELECT id, name, username, bike_model, total_distance, total_rides, total_minutes, max_speed FROM users WHERE id = ?',
+            requesterId
+          )
           return u ? sanitizePublicFriend(u) : { id: requesterId }
         })
 
@@ -1594,7 +1570,7 @@ export function createVeloquestBackend(options = {}) {
 
       // POST /api/friends/reject — decline incoming friend request
       if (pathname === '/api/friends/reject' && req.method === 'POST') {
-        const session = requireAuth(req, res)
+        const session = await requireAuth(req, res)
         if (!session) return true
         const body = await parseBody(req)
         const requesterId = sanitizeInput(body.friendId || body.requesterId || '', 80)
@@ -1602,9 +1578,11 @@ export function createVeloquestBackend(options = {}) {
           jsonSend(res, 400, { error: 'Не указан отправитель запроса.' })
           return true
         }
-        const info = db
-          .prepare("DELETE FROM friends WHERE user_id = ? AND friend_id = ? AND status = 'pending'")
-          .run(requesterId, session.user.id)
+        const info = await db.run(
+          "DELETE FROM friends WHERE user_id = ? AND friend_id = ? AND status = 'pending'",
+          requesterId,
+          session.user.id
+        )
         if (!info.changes) {
           jsonSend(res, 404, { error: 'Запрос не найден.' })
           return true
@@ -1615,12 +1593,14 @@ export function createVeloquestBackend(options = {}) {
 
       // DELETE /api/friends/request/:targetId — cancel outgoing pending friend request
       if (pathname.startsWith('/api/friends/request/') && req.method === 'DELETE') {
-        const session = requireAuth(req, res)
+        const session = await requireAuth(req, res)
         if (!session) return true
         const targetId = decodeURIComponent(pathname.split('/').pop() || '')
-        const info = db
-          .prepare("DELETE FROM friends WHERE user_id = ? AND friend_id = ? AND status = 'pending'")
-          .run(session.user.id, targetId)
+        const info = await db.run(
+          "DELETE FROM friends WHERE user_id = ? AND friend_id = ? AND status = 'pending'",
+          session.user.id,
+          targetId
+        )
         if (!info.changes) {
           jsonSend(res, 404, { error: 'Исходящий запрос не найден.' })
           return true
@@ -1631,29 +1611,34 @@ export function createVeloquestBackend(options = {}) {
 
       // DELETE /api/friends/:friendId — strictly authenticated
       if (pathname.startsWith('/api/friends/') && req.method === 'DELETE') {
-        const session = requireAuth(req, res)
+        const session = await requireAuth(req, res)
         if (!session) return true
         const friendId = decodeURIComponent(pathname.split('/').pop() || '')
         if (!friendId) {
           jsonSend(res, 400, { error: 'Не указан ID друга.' })
           return true
         }
-        db.prepare('DELETE FROM friends WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)')
-          .run(session.user.id, friendId, friendId, session.user.id)
+        await db.run(
+          'DELETE FROM friends WHERE (user_id = ? AND friend_id = ?) OR (user_id = ? AND friend_id = ?)',
+          session.user.id,
+          friendId,
+          friendId,
+          session.user.id
+        )
         jsonSend(res, 200, { ok: true })
         return true
       }
 
       // GET /api/messages — strict auth + mutual accepted friendship + newest-first pagination
       if (pathname === '/api/messages' && req.method === 'GET') {
-        const session = requireAuth(req, res)
+        const session = await requireAuth(req, res)
         if (!session) return true
         const friendId = sanitizeInput(url.searchParams.get('friendId') || '', 80)
         if (!friendId) {
           jsonSend(res, 400, { error: 'Не указан собеседник.' })
           return true
         }
-        if (!areMutualFriends(session.user.id, friendId)) {
+        if (!(await areMutualFriends(session.user.id, friendId))) {
           jsonSend(res, 403, { error: 'Просмотр переписки доступен только для друзей.' })
           return true
         }
@@ -1662,26 +1647,33 @@ export function createVeloquestBackend(options = {}) {
         const before = url.searchParams.get('before')
         let rows
         if (before && !Number.isNaN(Date.parse(before))) {
-          rows = db
-            .prepare(
-              `SELECT rowid, id, sender_id, receiver_id, text, type, payload, client_msg_id, created_at
-               FROM messages
-               WHERE ((sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?))
-                 AND created_at < ?
-               ORDER BY created_at DESC, rowid DESC
-               LIMIT ?`
-            )
-            .all(session.user.id, friendId, friendId, session.user.id, before, limit + 1)
+          rows = await db.all(
+            `SELECT id, sender_id, receiver_id, text, type, payload, client_msg_id, created_at
+             FROM messages
+             WHERE ((sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?))
+               AND created_at < ?
+             ORDER BY created_at DESC, id DESC
+             LIMIT ?`,
+            session.user.id,
+            friendId,
+            friendId,
+            session.user.id,
+            before,
+            limit + 1
+          )
         } else {
-          rows = db
-            .prepare(
-              `SELECT rowid, id, sender_id, receiver_id, text, type, payload, client_msg_id, created_at
-               FROM messages
-               WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
-               ORDER BY created_at DESC, rowid DESC
-               LIMIT ?`
-            )
-            .all(session.user.id, friendId, friendId, session.user.id, limit + 1)
+          rows = await db.all(
+            `SELECT id, sender_id, receiver_id, text, type, payload, client_msg_id, created_at
+             FROM messages
+             WHERE (sender_id = ? AND receiver_id = ?) OR (sender_id = ? AND receiver_id = ?)
+             ORDER BY created_at DESC, id DESC
+             LIMIT ?`,
+            session.user.id,
+            friendId,
+            friendId,
+            session.user.id,
+            limit + 1
+          )
         }
 
         const hasMore = rows.length > limit
@@ -1702,7 +1694,7 @@ export function createVeloquestBackend(options = {}) {
 
       // POST /api/messages — strict auth + mutual friendship + idempotent clientMessageId deduplication
       if (pathname === '/api/messages' && req.method === 'POST') {
-        const session = requireAuth(req, res)
+        const session = await requireAuth(req, res)
         if (!session) return true
         const rl = checkRateLimit(`msg:${session.user.id}`, 45, 60 * 1000)
         if (!rl.allowed) {
@@ -1721,7 +1713,7 @@ export function createVeloquestBackend(options = {}) {
           jsonSend(res, 400, { error: 'Укажите корректного получателя.' })
           return true
         }
-        if (!areMutualFriends(session.user.id, receiverId)) {
+        if (!(await areMutualFriends(session.user.id, receiverId))) {
           jsonSend(res, 403, { error: 'Сообщения можно отправлять только подтверждённым друзьям.' })
           return true
         }
@@ -1735,9 +1727,11 @@ export function createVeloquestBackend(options = {}) {
         }
 
         if (clientMessageId) {
-          const existingMsg = db
-            .prepare('SELECT id, sender_id, receiver_id, text, type, payload, client_msg_id, created_at FROM messages WHERE sender_id = ? AND client_msg_id = ?')
-            .get(session.user.id, clientMessageId)
+          const existingMsg = await db.get(
+            'SELECT id, sender_id, receiver_id, text, type, payload, client_msg_id, created_at FROM messages WHERE sender_id = ? AND client_msg_id = ?',
+            session.user.id,
+            clientMessageId
+          )
           if (existingMsg) {
             jsonSend(res, 200, {
               ok: true,
@@ -1759,9 +1753,17 @@ export function createVeloquestBackend(options = {}) {
 
         const id = `msg_${Date.now()}_${generateSessionToken(5)}`
         const createdAt = new Date().toISOString()
-        db.prepare(
-          'INSERT INTO messages (id, sender_id, receiver_id, text, type, payload, client_msg_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-        ).run(id, session.user.id, receiverId, text, type, payload ? JSON.stringify(payload) : null, clientMessageId, createdAt)
+        await db.run(
+          'INSERT INTO messages (id, sender_id, receiver_id, text, type, payload, client_msg_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          id,
+          session.user.id,
+          receiverId,
+          text,
+          type,
+          payload ? JSON.stringify(payload) : null,
+          clientMessageId,
+          createdAt
+        )
 
         jsonSend(res, 201, {
           ok: true,
@@ -1790,9 +1792,9 @@ export function createVeloquestBackend(options = {}) {
         jsonSend(res, 400, { error: 'Некорректный JSON в теле запроса.' })
         return true
       }
-      if (err?.code === 'SQLITE_BUSY' || err?.code === 'SQLITE_LOCKED' || /database is locked/i.test(err?.message || '')) {
-        logStructured('error', 'db_busy_unavailable', { pathname, code: err.code })
-        jsonSend(res, 503, { error: 'База данных временно перегружена. Повторите запрос.' })
+      if (isDbTransientError(err)) {
+        logStructured('error', 'db_transient_unavailable', { dialect: db.dialect, pathname, code: err.code })
+        jsonSend(res, 503, { error: 'База данных временно недоступна. Повторите запрос.' })
         return true
       }
       logStructured('error', 'api_unhandled_error', { pathname, method: req.method, error: err?.message })
@@ -1804,19 +1806,24 @@ export function createVeloquestBackend(options = {}) {
   return {
     db,
     dbPath,
+    dialect: db.dialect,
+    ready: ensureBackendReady,
     handleApiRequest,
     syncUserStatsFromRides,
     getUserStats,
     checkIntegrity() {
+      if (db.dialect === 'postgres') {
+        return { ok: true, dialect: 'postgres' }
+      }
       return verifySqliteIntegrity(dbPath)
     },
-    close() {
+    async close() {
       if (backupTimer) {
         clearInterval(backupTimer)
         backupTimer = null
       }
       try {
-        db.close()
+        await db.close()
       } catch {}
     }
   }

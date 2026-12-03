@@ -18,8 +18,8 @@ const RESEND_COOLDOWN_MS = 45 * 1000
 const MAX_2FA_ATTEMPTS = 5
 export const DEVICE_TRUST_COOKIE = 'vq_device'
 
-export function init2FATables(db) {
-  db.exec(`
+export async function init2FATables(db) {
+  await db.exec(`
     CREATE TABLE IF NOT EXISTS trusted_devices (
       id TEXT PRIMARY KEY,
       user_id TEXT NOT NULL,
@@ -40,9 +40,9 @@ export function init2FATables(db) {
       device_id TEXT NOT NULL,
       device_name TEXT,
       code TEXT NOT NULL,
-      expires_at INTEGER NOT NULL,
+      expires_at BIGINT NOT NULL,
       attempts INTEGER NOT NULL DEFAULT 0,
-      last_sent_at INTEGER NOT NULL DEFAULT 0,
+      last_sent_at BIGINT NOT NULL DEFAULT 0,
       FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
     );
     CREATE INDEX IF NOT EXISTS idx_login_2fa_user_dev ON login_2fa_challenges(user_id, device_id);
@@ -72,7 +72,7 @@ export function maskEmail(email) {
  * issued by the server and a matching record inside trusted_devices.
  * Never trusts an unsigned client-controlled deviceId alone.
  */
-export function isDeviceTrusted(db, { req, userId, deviceId, secret, ip = '' }) {
+export async function isDeviceTrusted(db, { req, userId, deviceId, secret, ip = '' }) {
   const normDev = normalizeDeviceId(deviceId)
   if (!userId || !normDev || !secret) return false
 
@@ -92,34 +92,54 @@ export function isDeviceTrusted(db, { req, userId, deviceId, secret, ip = '' }) 
     return false
   }
 
-  const row = db
-    .prepare('SELECT id FROM trusted_devices WHERE user_id = ? AND device_id = ?')
-    .get(userId, normDev)
+  const row = await db.get(
+    'SELECT id FROM trusted_devices WHERE user_id = ? AND device_id = ?',
+    userId,
+    normDev
+  )
   if (!row) return false
 
-  db.prepare('UPDATE trusted_devices SET last_used_at = ?, ip = ? WHERE id = ?')
-    .run(new Date().toISOString(), String(ip || '').slice(0, 80), row.id)
+  await db.run(
+    'UPDATE trusted_devices SET last_used_at = ?, ip = ? WHERE id = ?',
+    new Date().toISOString(),
+    String(ip || '').slice(0, 80),
+    row.id
+  )
   return true
 }
 
-export function trustUserDevice(db, { userId, deviceId, deviceName = '', ip = '', secret = '', req = null }) {
+export async function trustUserDevice(db, { userId, deviceId, deviceName = '', ip = '', secret = '', req = null }) {
   const normDev = normalizeDeviceId(deviceId)
   if (!userId || !normDev) return { cookieHeader: null }
   const now = new Date().toISOString()
   const cleanName = sanitizeInput(deviceName || 'Неизвестное устройство', 120)
   const cleanIp = String(ip || '').slice(0, 80)
-  const existing = db
-    .prepare('SELECT id FROM trusted_devices WHERE user_id = ? AND device_id = ?')
-    .get(userId, normDev)
+  const existing = await db.get(
+    'SELECT id FROM trusted_devices WHERE user_id = ? AND device_id = ?',
+    userId,
+    normDev
+  )
 
   if (existing) {
-    db.prepare('UPDATE trusted_devices SET device_name = ?, ip = ?, last_used_at = ? WHERE id = ?')
-      .run(cleanName, cleanIp, now, existing.id)
+    await db.run(
+      'UPDATE trusted_devices SET device_name = ?, ip = ?, last_used_at = ? WHERE id = ?',
+      cleanName,
+      cleanIp,
+      now,
+      existing.id
+    )
   } else {
     const id = `dev_${generateSessionToken(10)}`
-    db.prepare(
-      'INSERT INTO trusted_devices (id, user_id, device_id, device_name, ip, last_used_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
-    ).run(id, userId, normDev, cleanName, cleanIp, now, now)
+    await db.run(
+      'INSERT INTO trusted_devices (id, user_id, device_id, device_name, ip, last_used_at, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      id,
+      userId,
+      normDev,
+      cleanName,
+      cleanIp,
+      now,
+      now
+    )
   }
 
   if (!secret) return { cookieHeader: null }
@@ -133,16 +153,22 @@ export function trustUserDevice(db, { userId, deviceId, deviceName = '', ip = ''
   return { cookieHeader }
 }
 
-export async function createOrReuseLogin2FAChallenge(db, { user, deviceId, deviceName = '', ip = '' }) {
+export async function createOrReuseLogin2FAChallenge(
+  db,
+  { user, deviceId, deviceName = '', ip = '', sendMail = sendVerificationEmail }
+) {
   const normDev = normalizeDeviceId(deviceId) || `sess_${generateSessionToken(8)}`
   const cleanName = sanitizeInput(deviceName || 'Веб-браузер', 120)
   const now = Date.now()
 
-  db.prepare('DELETE FROM login_2fa_challenges WHERE expires_at < ?').run(now)
+  await db.run('DELETE FROM login_2fa_challenges WHERE expires_at < ?', now)
 
-  const existing = db
-    .prepare('SELECT * FROM login_2fa_challenges WHERE user_id = ? AND device_id = ? AND expires_at > ?')
-    .get(user.id, normDev, now)
+  const existing = await db.get(
+    'SELECT * FROM login_2fa_challenges WHERE user_id = ? AND device_id = ? AND expires_at > ?',
+    user.id,
+    normDev,
+    now
+  )
 
   if (existing && now - Number(existing.last_sent_at || 0) < RESEND_COOLDOWN_MS) {
     return {
@@ -158,7 +184,7 @@ export async function createOrReuseLogin2FAChallenge(db, { user, deviceId, devic
   const token = existing ? existing.token : `2fa_${generateSessionToken(24)}`
   const expiresAt = now + CHALLENGE_TTL_MS
 
-  const mailRes = await sendVerificationEmail({
+  const mailRes = await sendMail({
     to: user.email,
     code,
     type: 'login_2fa',
@@ -175,13 +201,26 @@ export async function createOrReuseLogin2FAChallenge(db, { user, deviceId, devic
   }
 
   if (existing) {
-    db.prepare(
-      'UPDATE login_2fa_challenges SET code = ?, expires_at = ?, attempts = 0, last_sent_at = ?, device_name = ? WHERE token = ?'
-    ).run(code, expiresAt, now, cleanName, token)
+    await db.run(
+      'UPDATE login_2fa_challenges SET code = ?, expires_at = ?, attempts = 0, last_sent_at = ?, device_name = ? WHERE token = ?',
+      code,
+      expiresAt,
+      now,
+      cleanName,
+      token
+    )
   } else {
-    db.prepare(
-      'INSERT INTO login_2fa_challenges (token, user_id, email, device_id, device_name, code, expires_at, attempts, last_sent_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)'
-    ).run(token, user.id, user.email, normDev, cleanName, code, expiresAt, now)
+    await db.run(
+      'INSERT INTO login_2fa_challenges (token, user_id, email, device_id, device_name, code, expires_at, attempts, last_sent_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)',
+      token,
+      user.id,
+      user.email,
+      normDev,
+      cleanName,
+      code,
+      expiresAt,
+      now
+    )
   }
 
   return {
@@ -192,28 +231,28 @@ export async function createOrReuseLogin2FAChallenge(db, { user, deviceId, devic
   }
 }
 
-export function verifyLogin2FAChallenge(db, { challengeToken, code, ip = '', trustDevice = true, secret = '', req = null }) {
+export async function verifyLogin2FAChallenge(db, { challengeToken, code, ip = '', trustDevice = true, secret = '', req = null }) {
   const token = String(challengeToken || '').trim()
   const enteredCode = String(code || '').trim()
   if (!token || !enteredCode) {
     return { ok: false, status: 400, error: 'Укажите токен входа и код подтверждения.' }
   }
 
-  const challenge = db.prepare('SELECT * FROM login_2fa_challenges WHERE token = ?').get(token)
+  const challenge = await db.get('SELECT * FROM login_2fa_challenges WHERE token = ?', token)
   if (!challenge) {
     return { ok: false, status: 400, error: 'Сессия подтверждения не найдена или истекла.' }
   }
   if (Date.now() > Number(challenge.expires_at)) {
-    db.prepare('DELETE FROM login_2fa_challenges WHERE token = ?').run(token)
+    await db.run('DELETE FROM login_2fa_challenges WHERE token = ?', token)
     return { ok: false, status: 400, error: 'Срок действия кода истёк. Войдите снова.' }
   }
   if (Number(challenge.attempts || 0) >= MAX_2FA_ATTEMPTS) {
-    db.prepare('DELETE FROM login_2fa_challenges WHERE token = ?').run(token)
+    await db.run('DELETE FROM login_2fa_challenges WHERE token = ?', token)
     return { ok: false, status: 429, error: 'Превышено количество попыток ввода кода 2FA.' }
   }
 
   if (!timingSafeCompare(challenge.code, enteredCode)) {
-    db.prepare('UPDATE login_2fa_challenges SET attempts = attempts + 1 WHERE token = ?').run(token)
+    await db.run('UPDATE login_2fa_challenges SET attempts = attempts + 1 WHERE token = ?', token)
     const remaining = MAX_2FA_ATTEMPTS - (Number(challenge.attempts || 0) + 1)
     return {
       ok: false,
@@ -222,15 +261,15 @@ export function verifyLogin2FAChallenge(db, { challengeToken, code, ip = '', tru
     }
   }
 
-  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(challenge.user_id)
+  const user = await db.get('SELECT * FROM users WHERE id = ?', challenge.user_id)
   if (!user) {
-    db.prepare('DELETE FROM login_2fa_challenges WHERE token = ?').run(token)
+    await db.run('DELETE FROM login_2fa_challenges WHERE token = ?', token)
     return { ok: false, status: 404, error: 'Пользователь не найден.' }
   }
 
-  let extraCookies = []
+  const extraCookies = []
   if (trustDevice) {
-    const trusted = trustUserDevice(db, {
+    const trusted = await trustUserDevice(db, {
       userId: user.id,
       deviceId: challenge.device_id,
       deviceName: challenge.device_name,
@@ -241,7 +280,7 @@ export function verifyLogin2FAChallenge(db, { challengeToken, code, ip = '', tru
     if (trusted.cookieHeader) extraCookies.push(trusted.cookieHeader)
   }
 
-  db.prepare('DELETE FROM login_2fa_challenges WHERE token = ?').run(token)
+  await db.run('DELETE FROM login_2fa_challenges WHERE token = ?', token)
   return {
     ok: true,
     user,
@@ -251,11 +290,11 @@ export function verifyLogin2FAChallenge(db, { challengeToken, code, ip = '', tru
   }
 }
 
-export async function resendLogin2FAChallenge(db, { challengeToken, ip = '' }) {
+export async function resendLogin2FAChallenge(db, { challengeToken, ip = '', sendMail = sendVerificationEmail }) {
   const token = String(challengeToken || '').trim()
   if (!token) return { ok: false, status: 400, error: 'Не указан токен входа.' }
 
-  const challenge = db.prepare('SELECT * FROM login_2fa_challenges WHERE token = ?').get(token)
+  const challenge = await db.get('SELECT * FROM login_2fa_challenges WHERE token = ?', token)
   if (!challenge) {
     return { ok: false, status: 400, error: 'Сессия подтверждения не найдена.' }
   }
@@ -266,11 +305,11 @@ export async function resendLogin2FAChallenge(db, { challengeToken, ip = '' }) {
     return { ok: false, status: 429, error: `Подождите ${waitSec} сек. перед повторной отправкой.` }
   }
 
-  const user = db.prepare('SELECT id, name, email FROM users WHERE id = ?').get(challenge.user_id)
+  const user = await db.get('SELECT id, name, email FROM users WHERE id = ?', challenge.user_id)
   if (!user) return { ok: false, status: 404, error: 'Пользователь не найден.' }
 
   const newCode = generateSecureCode(6)
-  const mailRes = await sendVerificationEmail({
+  const mailRes = await sendMail({
     to: user.email,
     code: newCode,
     type: 'login_2fa',
@@ -283,9 +322,13 @@ export async function resendLogin2FAChallenge(db, { challengeToken, ip = '' }) {
     return { ok: false, status: 500, error: mailRes.error || 'Не удалось повторно отправить код.' }
   }
 
-  db.prepare(
-    'UPDATE login_2fa_challenges SET code = ?, expires_at = ?, attempts = 0, last_sent_at = ? WHERE token = ?'
-  ).run(newCode, now + CHALLENGE_TTL_MS, now, token)
+  await db.run(
+    'UPDATE login_2fa_challenges SET code = ?, expires_at = ?, attempts = 0, last_sent_at = ? WHERE token = ?',
+    newCode,
+    now + CHALLENGE_TTL_MS,
+    now,
+    token
+  )
 
   return { ok: true, maskedEmail: maskEmail(user.email) }
 }
@@ -303,7 +346,8 @@ export async function handleAuth2FARoutes({
   sanitizeUser,
   issueSession,
   syncUserStatsFromRides,
-  getUserStats
+  getUserStats,
+  sendMail = sendVerificationEmail
 }) {
   // POST /api/auth/2fa/verify
   if (pathname === '/api/auth/2fa/verify' && req.method === 'POST') {
@@ -319,7 +363,7 @@ export async function handleAuth2FARoutes({
       return sendJson(res, 429, { error: `Повторите через ${rlToken.retryAfterSec} сек.` }), true
     }
 
-    const result = verifyLogin2FAChallenge(db, {
+    const result = await verifyLogin2FAChallenge(db, {
       challengeToken: body.challengeToken,
       code: body.code,
       ip,
@@ -336,9 +380,9 @@ export async function handleAuth2FARoutes({
     resetRateLimit(`2fa_verify:${ip}`)
     resetRateLimit(tokenKey)
 
-    syncUserStatsFromRides(result.user.id)
-    const stats = getUserStats(result.user.id)
-    const { setCookies } = issueSession(req, result.user, {
+    await syncUserStatsFromRides(result.user.id)
+    const stats = await getUserStats(result.user.id)
+    const { setCookies } = await issueSession(req, result.user, {
       deviceId: result.deviceId,
       deviceName: result.deviceName,
       extraCookies: result.extraCookies
@@ -366,7 +410,8 @@ export async function handleAuth2FARoutes({
     const body = await parseBody(req)
     const result = await resendLogin2FAChallenge(db, {
       challengeToken: body.challengeToken,
-      ip
+      ip,
+      sendMail
     })
     if (!result.ok) {
       sendJson(res, result.status || 400, { error: result.error })
@@ -378,23 +423,26 @@ export async function handleAuth2FARoutes({
 
   // GET /api/auth/devices — strict authenticated ownership
   if (pathname === '/api/auth/devices' && req.method === 'GET') {
-    const session = requireAuth(req, res)
+    const session = await requireAuth(req, res)
     if (!session) return true
-    const devices = db
-      .prepare('SELECT id, device_id, device_name, ip, last_used_at, created_at FROM trusted_devices WHERE user_id = ? ORDER BY last_used_at DESC')
-      .all(session.user.id)
+    const devices = await db.all(
+      'SELECT id, device_id, device_name, ip, last_used_at, created_at FROM trusted_devices WHERE user_id = ? ORDER BY last_used_at DESC',
+      session.user.id
+    )
     sendJson(res, 200, { ok: true, devices })
     return true
   }
 
   // DELETE /api/auth/devices/:id — strict authenticated ownership
   if (pathname.startsWith('/api/auth/devices/') && req.method === 'DELETE') {
-    const session = requireAuth(req, res)
+    const session = await requireAuth(req, res)
     if (!session) return true
     const recordId = decodeURIComponent(pathname.split('/').pop() || '')
-    const info = db
-      .prepare('DELETE FROM trusted_devices WHERE id = ? AND user_id = ?')
-      .run(recordId, session.user.id)
+    const info = await db.run(
+      'DELETE FROM trusted_devices WHERE id = ? AND user_id = ?',
+      recordId,
+      session.user.id
+    )
     if (!info.changes) {
       sendJson(res, 404, { error: 'Устройство не найдено.' })
       return true

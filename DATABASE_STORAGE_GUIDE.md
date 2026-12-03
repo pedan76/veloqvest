@@ -29,6 +29,7 @@
 3. **Примените сгенерированный SQL** на новую PostgreSQL-базу через `psql "$DATABASE_URL" -f ./.backups/veloquest-pg-migration.sql` или SQL Editor в панели Neon/Supabase.
 4. **Проверьте перенос строк** (`SELECT COUNT(*) FROM users;`, `routes`, `friends`, `messages`). Все `id`, хеши паролей (`scrypt`), маршруты и настройки перенесутся 1-в-1.
 5. **Добавьте `DATABASE_URL`** в настройки окружения сервиса на Render (вместе с `SESSION_SECRET` длиной от 32 символов и ключами почты `BREVO_API_KEY` / `RESEND_API_KEY`).
+   Начиная с **VeloQuest 2.3**, модуль [`dbAdapter.js`](dbAdapter.js) автоматически распознаёт `DATABASE_URL` и переводит весь бэкенд (`backend.js`, `auth2fa.js`, `server.js`) на прямой асинхронный пул PostgreSQL (`pg.Pool` с поддержкой TLS). Тихий откат на SQLite при сбое PostgreSQL отключён — при недоступности БД `/api/ready` возвращает HTTP `503`.
 
 ---
 

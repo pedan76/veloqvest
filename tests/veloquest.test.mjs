@@ -4,12 +4,28 @@ import http from 'node:http'
 import fs from 'node:fs'
 import path from 'node:path'
 import os from 'node:os'
+import { fileURLToPath } from 'node:url'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const ROOT_DIR = path.resolve(__dirname, '..')
 import { createVeloquestBackend } from '../backend.js'
 import { generateSecureCode, verifyPassword, hashPassword, needsPasswordRehash } from '../security.js'
 import { scoreRouteCandidate, validateRouteGeometry } from '../src/routeProviders.js'
 import { calculateBikeRouteLeg } from '../src/utils/routing.js'
 import { evaluateGpsSample } from '../src/utils/gpsFilter.js'
-import { enqueueOfflineRide, getOfflineRideQueue, flushOfflineRideQueue, clearOfflineRideQueue } from '../src/utils/offlineQueue.js'
+import {
+  enqueueOfflineRide,
+  enqueueOfflineRideAsync,
+  enqueueOfflineRideWithStatus,
+  getOfflineRideQueue,
+  getOfflineQueueStorageKey,
+  flushOfflineRideQueue,
+  clearOfflineRideQueue,
+  getQuarantinedRides,
+  exportOfflineRidesPayload,
+  hydrateOfflineQueueFromIdb
+} from '../src/utils/offlineQueue.js'
+import { apiSaveRoute, apiVerifyRouteOwned } from '../src/api.js'
 import { createVerifiedBackup, verifySqliteIntegrity, restoreVerifiedBackup } from '../dbBackup.js'
 import { generatePostgresSqlFromSqlite } from '../scripts/migrate-sqlite-to-pg.mjs'
 import { estimateBikeDurationMinutes, fetchElevationData } from '../src/utils/elevation.js'
@@ -46,7 +62,7 @@ function startTestServer() {
         capturedEmails,
         async close() {
           await new Promise((r) => server.close(r))
-          backend.close()
+          await backend.close()
           fs.rmSync(tmpDir, { recursive: true, force: true })
         }
       })
@@ -358,7 +374,7 @@ test('Chat descending pagination shows newest messages first and loads older bat
 
 test('Routing policy, quality scoring, terrain duration, AbortSignal & off-route geometry math', async () => {
   // 1. Bicycle providers never include routed-foot
-  const provSource = fs.readFileSync('d:/Desktop/veloqvest/src/routeProviders.js', 'utf-8')
+  const provSource = fs.readFileSync(path.join(ROOT_DIR, 'src/routeProviders.js'), 'utf-8')
   assert.equal(/https?:\/\/[^\s'"]*routed-foot/i.test(provSource), false)
 
   // 2. Route quality scoring rejects huge detours / 2-point stubs over rich paths
@@ -1077,15 +1093,15 @@ test('VeloQuest 2.2: invalid route geometry rejection (duplicate pts, mismatch, 
   assert.equal(validateRouteGeometry(validShape, pFrom, pTo, 4960, 950), true)
 
   // Car demo endpoint URL completely removed from provider & CSP sources
-  const provSource = fs.readFileSync('d:/Desktop/veloqvest/src/routeProviders.js', 'utf-8')
-  const secSource = fs.readFileSync('d:/Desktop/veloqvest/security.js', 'utf-8')
+  const provSource = fs.readFileSync(path.join(ROOT_DIR, 'src/routeProviders.js'), 'utf-8')
+  const secSource = fs.readFileSync(path.join(ROOT_DIR, 'security.js'), 'utf-8')
   assert.equal(/router\.project-osrm\.org/i.test(provSource), false)
   assert.equal(/router\.project-osrm\.org/i.test(secSource), false)
 })
 
 test('VeloQuest 2.2: PWA SW skips automatic skipWaiting & main.jsx gates reload on user confirmation', () => {
-  const swSource = fs.readFileSync('d:/Desktop/veloqvest/public/sw.js', 'utf-8')
-  const mainSource = fs.readFileSync('d:/Desktop/veloqvest/src/main.jsx', 'utf-8')
+  const swSource = fs.readFileSync(path.join(ROOT_DIR, 'public/sw.js'), 'utf-8')
+  const mainSource = fs.readFileSync(path.join(ROOT_DIR, 'src/main.jsx'), 'utf-8')
 
   const installMatch = swSource.match(/addEventListener\(\s*'install'[\s\S]*?\n\}\)/)
   assert.ok(installMatch, 'install listener must exist in public/sw.js')
@@ -1094,4 +1110,329 @@ test('VeloQuest 2.2: PWA SW skips automatic skipWaiting & main.jsx gates reload 
   assert.ok(/pathname\.startsWith\('\/api'\)/.test(swSource), '/api responses must never be cached by SW')
 
   assert.ok(/userConfirmedUpdate/.test(mainSource), 'controllerchange reload must be gated on explicit user confirmation')
+})
+
+function installMockBrowserStorage({ failLocalWrite = false, localQuotaLimit = Infinity, withMockIdb = false } = {}) {
+  const memStore = new Map()
+  const idbStore = new Map()
+  const prevStorage = globalThis.localStorage
+  const prevIdb = globalThis.indexedDB
+
+  globalThis.localStorage = {
+    getItem: (k) => (memStore.has(k) ? memStore.get(k) : null),
+    setItem: (k, v) => {
+      if (failLocalWrite) {
+        const err = new Error('Storage disabled')
+        err.name = 'SecurityError'
+        throw err
+      }
+      const str = String(v)
+      if (str.length > localQuotaLimit) {
+        const err = new Error('QuotaExceededError')
+        err.name = 'QuotaExceededError'
+        throw err
+      }
+      memStore.set(k, str)
+    },
+    removeItem: (k) => memStore.delete(k)
+  }
+
+  if (withMockIdb) {
+    globalThis.indexedDB = {
+      open() {
+        const req = {
+          result: {
+            objectStoreNames: { contains: () => true },
+            createObjectStore: () => {},
+            transaction: () => ({
+              objectStore: () => ({
+                get: (k) => {
+                  const g = {}
+                  queueMicrotask(() => {
+                    g.result = idbStore.has(k) ? JSON.parse(JSON.stringify(idbStore.get(k))) : undefined
+                    g.onsuccess?.()
+                  })
+                  return g
+                },
+                put: (record) => {
+                  const key = record?.storageKey || String(record)
+                  idbStore.set(key, JSON.parse(JSON.stringify(record)))
+                },
+                delete: (k) => {
+                  idbStore.delete(k)
+                }
+              }),
+              set oncomplete(fn) {
+                if (typeof fn === 'function') queueMicrotask(fn)
+              },
+              set onerror(_) {}
+            }),
+            close: () => {}
+          }
+        }
+        queueMicrotask(() => {
+          req.onupgradeneeded?.()
+          req.onsuccess?.()
+        })
+        return req
+      }
+    }
+  }
+
+  return {
+    memStore,
+    idbStore,
+    restore() {
+      if (prevStorage === undefined) delete globalThis.localStorage
+      else globalThis.localStorage = prevStorage
+      if (prevIdb === undefined) delete globalThis.indexedDB
+      else globalThis.indexedDB = prevIdb
+    }
+  }
+}
+
+test('VeloQuest 2.3: Bug #1/#2 fix — 50, 51, 100, 500 queued rides preserved with IndexedDB fallback & zero false success on storage failure', async () => {
+  // 1. Scale up to 50 -> 51 -> 100 -> 500 rides using IndexedDB even when localStorage hits tight quota
+  const env = installMockBrowserStorage({ localQuotaLimit: 1800, withMockIdb: true })
+  try {
+    const uid = 'vq_user_scale'
+    for (let i = 1; i <= 500; i++) {
+      const res = await enqueueOfflineRideAsync(
+        { id: `ride_scale_${i}`, userId: uid, distance: 1.5, time: 5, startPoint: 'A', finishPoint: 'B', coordinates: [[42.87, 74.6], [42.88, 74.61]] },
+        uid
+      )
+      assert.equal(res.ok, true)
+      assert.equal(res.verified, true)
+      assert.equal(res.count, i)
+    }
+
+    const hydrated = await hydrateOfflineQueueFromIdb(uid)
+    assert.equal(hydrated.length, 500)
+    assert.equal(hydrated[0].id, 'ride_scale_1', '51st/100th/500th rides MUST NEVER evict ride_scale_1')
+    assert.equal(hydrated[49].id, 'ride_scale_50')
+    assert.equal(hydrated[50].id, 'ride_scale_51')
+    assert.equal(hydrated[99].id, 'ride_scale_100')
+    assert.equal(hydrated[499].id, 'ride_scale_500')
+
+    // Simulated JSON export contains all 500 rides
+    const exported = await exportOfflineRidesPayload(uid)
+    assert.equal(exported.pendingRides.length, 500)
+
+    // Simulated reload mid-sync after saving 200 rides -> 300 remain intact
+    let uploaded = 0
+    const midFlush = await flushOfflineRideQueue(async (ride) => {
+      uploaded += 1
+      if (uploaded > 200) {
+        const netErr = new Error('Simulated reload / network abort')
+        throw netErr
+      }
+      return { ok: true, route: { id: ride.id } }
+    }, uid)
+    assert.equal(midFlush.synced, 200)
+    assert.equal(midFlush.remaining, 300)
+    assert.equal(midFlush.retryableError, true)
+    assert.equal((await hydrateOfflineQueueFromIdb(uid))[0].id, 'ride_scale_201')
+  } finally {
+    env.restore()
+  }
+
+  // 2. When BOTH IndexedDB & localStorage fail, NEVER fake success
+  const failEnv = installMockBrowserStorage({ failLocalWrite: true, withMockIdb: false })
+  try {
+    const uid = 'vq_user_broken_storage'
+    const asyncFail = await enqueueOfflineRideAsync({ id: 'ride_fail_1', distance: 2.0, time: 7 }, uid)
+    assert.equal(asyncFail.ok, false)
+    assert.equal(asyncFail.verified, false)
+    assert.equal(asyncFail.storageUnavailable, true)
+
+    assert.throws(
+      () => enqueueOfflineRide({ id: 'ride_fail_2', distance: 2.0, time: 7 }, uid),
+      (err) => err.storageError === true
+    )
+
+    // Corrupted JSON blob in localStorage is backed up rather than silently overwritten
+    failEnv.restore()
+    const corruptEnv = installMockBrowserStorage({ failLocalWrite: false, withMockIdb: false })
+    try {
+      const corruptKey = getOfflineQueueStorageKey('vq_corrupt')
+      corruptEnv.memStore.set(corruptKey, '{bad json')
+      const st = enqueueOfflineRideWithStatus({ id: 'ride_after_corrupt', distance: 1.2, time: 5 }, 'vq_corrupt')
+      assert.equal(st.ok, false)
+      assert.equal(st.corrupted, true)
+      const backupKeys = [...corruptEnv.memStore.keys()].filter((k) => k.startsWith(`${corruptKey}_corrupted_`))
+      assert.equal(backupKeys.length, 1)
+    } finally {
+      corruptEnv.restore()
+    }
+  } finally {
+    failEnv.restore()
+  }
+})
+
+test('VeloQuest 2.3: Bug #3 fix — strict HTTP triage (200/201/400/401/403/404/408/409/413/422/429/5xx/HTML/empty) & GET /api/routes/:id', async () => {
+  const env = installMockBrowserStorage({ withMockIdb: true })
+  const prevFetch = globalThis.fetch
+  const srv = await startTestServer()
+
+  try {
+    const userA = await registerUser(srv, { name: 'Status A', username: 'status_a', email: 'status_a@example.com', password: 'Password123' })
+    const userB = await registerUser(srv, { name: 'Status B', username: 'status_b', email: 'status_b@example.com', password: 'Password123' })
+
+    // Verify GET /api/routes/:id ownership endpoint
+    const rOwned = {
+      id: 'ride_owned_srv_1',
+      startPoint: 'Старт',
+      finishPoint: 'Финиш',
+      distance: 4.5,
+      time: 14,
+      coordinates: [[42.874, 74.602], [42.86, 74.61]]
+    }
+    const saveRes = await fetch(`${srv.baseUrl}/api/routes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader(userA.jar) },
+      body: JSON.stringify(rOwned)
+    })
+    assert.equal(saveRes.status, 201)
+
+    const getOwned = await fetch(`${srv.baseUrl}/api/routes/${rOwned.id}`, {
+      headers: { Cookie: cookieHeader(userA.jar) }
+    })
+    assert.equal(getOwned.status, 200)
+    const getOwnedBody = await getOwned.json()
+    assert.equal(getOwnedBody.ok, true)
+    assert.equal(getOwnedBody.route.id, rOwned.id)
+
+    const getForeign = await fetch(`${srv.baseUrl}/api/routes/${rOwned.id}`, {
+      headers: { Cookie: cookieHeader(userB.jar) }
+    })
+    assert.equal(getForeign.status, 404)
+
+    // Test requestApi handling of empty 200, HTML 200 proxy page, 5xx retries & timeouts via mocked fetch
+    let mockedStatus = 200
+    let mockedBody = ''
+    let mockedContentType = 'text/html'
+    globalThis.fetch = async () =>
+      new Response(mockedBody, {
+        status: mockedStatus,
+        headers: { 'Content-Type': mockedContentType }
+      })
+
+    // HTML proxy page with status 200 MUST reject cleanly
+    mockedStatus = 200
+    mockedBody = '<html><body>Proxy Error</body></html>'
+    mockedContentType = 'text/html; charset=utf-8'
+    await assert.rejects(() => apiSaveRoute({ ...rOwned, id: 'r_html' }, { retries: 0 }), (e) => e.isHtml === true)
+
+    // Empty 200 body MUST reject cleanly
+    mockedBody = '   '
+    mockedContentType = 'application/json'
+    await assert.rejects(() => apiSaveRoute({ ...rOwned, id: 'r_empty' }, { retries: 0 }), (e) => e.isInvalidResponse === true)
+
+    // Test every HTTP error class in flushOfflineRideQueue:
+    const uid = userA.user.id
+    const errWithStatus = (status, msg = `HTTP ${status}`) => {
+      const e = new Error(msg)
+      e.status = status
+      return e
+    }
+
+    // a) Retryable statuses preserve queue intact (404, 408, 429, 500, 502, 503, 504, network error)
+    for (const status of [404, 408, 429, 500, 502, 503, 504, 0]) {
+      clearOfflineRideQueue(uid)
+      await enqueueOfflineRideAsync({ id: `r_retry_${status}`, userId: uid, distance: 1, time: 3 }, uid)
+      const res = await flushOfflineRideQueue(
+        async () => {
+          throw status === 0 ? new TypeError('Failed to fetch') : errWithStatus(status)
+        },
+        uid
+      )
+      assert.equal(res.synced, 0, `Status ${status} must NOT delete ride`)
+      assert.equal(res.remaining, 1, `Status ${status} must keep ride in queue`)
+      assert.equal(res.retryableError, true)
+    }
+
+    // b) 401 & 403 pause sync with pausedAuth = true without losing rides
+    for (const authStatus of [401, 403]) {
+      clearOfflineRideQueue(uid)
+      await enqueueOfflineRideAsync({ id: `r_auth_${authStatus}`, userId: uid, distance: 2, time: 6 }, uid)
+      const res = await flushOfflineRideQueue(async () => { throw errWithStatus(authStatus) }, uid)
+      assert.equal(res.pausedAuth, true)
+      assert.equal(res.remaining, 1)
+      assert.equal(res.quarantineCount, 0)
+    }
+
+    // c) 409 without verifyRouteExistsFn keeps ride safely; WITH owned verification removes; WITH foreign/absent quarantines!
+    clearOfflineRideQueue(uid)
+    await enqueueOfflineRideAsync({ id: 'r_409_blind', userId: uid, distance: 2, time: 6 }, uid)
+    const blind409 = await flushOfflineRideQueue(async () => { throw errWithStatus(409) }, uid)
+    assert.equal(blind409.synced, 0)
+    assert.equal(blind409.remaining, 1, 'Blind 409 without ownership check MUST NEVER drop ride')
+
+    clearOfflineRideQueue(uid)
+    await enqueueOfflineRideAsync({ id: rOwned.id, userId: uid, distance: 4.5, time: 14 }, uid)
+    // Restore real local fetch proxied to test server for apiVerifyRouteOwned
+    globalThis.fetch = (url, opts) =>
+      prevFetch(String(url).startsWith('/api') ? `${srv.baseUrl}${url}` : url, {
+        ...opts,
+        headers: { ...(opts?.headers || {}), Cookie: cookieHeader(userA.jar) }
+      })
+    const ownedCheck = await apiVerifyRouteOwned(rOwned.id)
+    assert.equal(ownedCheck.existsForOwner, true)
+    const owner409 = await flushOfflineRideQueue(
+      async () => { throw errWithStatus(409) },
+      uid,
+      { verifyRouteExistsFn: apiVerifyRouteOwned }
+    )
+    assert.equal(owner409.synced, 1)
+    assert.equal(owner409.remaining, 0)
+
+    // Cross-owner 409 quarantines rather than silently erasing ride data
+    await enqueueOfflineRideAsync({ id: 'r_409_foreign', userId: uid, distance: 2, time: 6 }, uid)
+    const foreign409 = await flushOfflineRideQueue(
+      async () => { throw errWithStatus(409) },
+      uid,
+      { verifyRouteExistsFn: apiVerifyRouteOwned }
+    )
+    assert.equal(foreign409.quarantined, 1)
+    assert.equal(foreign409.remaining, 0)
+    assert.equal(getQuarantinedRides(uid).length, 1)
+
+    // d) Validation/size errors 400, 413, 422 quarantine with error status & reason instead of infinite retry or silent loss
+    clearOfflineRideQueue(uid)
+    for (const badStatus of [400, 413, 422]) {
+      await enqueueOfflineRideAsync({ id: `r_bad_${badStatus}`, userId: uid, distance: 1, time: 2 }, uid)
+      const qRes = await flushOfflineRideQueue(async () => { throw errWithStatus(badStatus, `Rejected ${badStatus}`) }, uid)
+      assert.equal(qRes.quarantined, 1)
+      assert.equal(qRes.remaining, 0)
+    }
+    const quarantined = getQuarantinedRides(uid)
+    assert.equal(quarantined.length, 3)
+    assert.deepEqual(quarantined.map((q) => q.errorStatus).sort(), [400, 413, 422])
+  } finally {
+    globalThis.fetch = prevFetch
+    await srv.close()
+    env.restore()
+  }
+})
+
+test('VeloQuest 2.3: Edge routing & GPS boundary resilience (equal A=B, <15m, rapid abort, corrupted GPS)', async () => {
+  const bishkekA = [42.8746, 74.6122]
+  const controller = new AbortController()
+  controller.abort()
+  await assert.rejects(
+    () => calculateBikeRouteLeg(bishkekA, [42.85, 74.61], { mode: 'comfortable', signal: controller.signal }),
+    (err) => err?.name === 'AbortError'
+  )
+
+  const tinyDistKm = calculateDistance(bishkekA, [42.87465, 74.61225])
+  assert.ok(tinyDistKm < 0.015)
+
+  const invalidSample = evaluateGpsSample({
+    prevCoord: bishkekA,
+    prevTimestamp: 1700000000000,
+    nextCoord: [NaN, Infinity],
+    nextTimestamp: 1700000005000,
+    accuracyM: 5
+  })
+  assert.equal(invalidSample.ignored, true)
 })

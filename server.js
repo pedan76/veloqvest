@@ -27,6 +27,8 @@ const MIME_TYPES = {
 export function createProductionServer(options = {}) {
   const backend = createVeloquestBackend({
     dbPath: options.dbPath,
+    databaseUrl: options.databaseUrl,
+    pgPool: options.pgPool,
     backupDir: options.backupDir,
     sendMail: options.sendMail,
     autoBackup: options.autoBackup,
@@ -99,15 +101,27 @@ export function createProductionServer(options = {}) {
   server.keepAliveTimeout = 61000
   server.headersTimeout = 65000
 
-  server.on('close', () => backend.close())
+  server.on('close', () => {
+    void Promise.resolve(backend.close()).catch(() => {})
+  })
   return { server, backend }
 }
 
 const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 if (isDirectRun) {
   const { server, backend } = createProductionServer()
+  backend.ready().catch((err) => {
+    logStructured('error', 'database_startup_init_failed', {
+      dialect: backend.dialect,
+      error: err?.message
+    })
+  })
   server.listen(PORT, '0.0.0.0', () => {
-    logStructured('info', 'server_started', { port: PORT, dbFile: path.basename(backend.dbPath) })
+    logStructured('info', 'server_started', {
+      port: PORT,
+      dbDialect: backend.dialect,
+      dbFile: backend.dialect === 'sqlite' ? path.basename(backend.dbPath) : 'postgres'
+    })
   })
 
   let shuttingDown = false
@@ -116,13 +130,16 @@ if (isDirectRun) {
     shuttingDown = true
     logStructured('info', 'server_shutting_down', { signal })
     const forceTimer = setTimeout(() => {
-      backend.close()
-      process.exit(1)
+      Promise.resolve(backend.close())
+        .catch(() => {})
+        .finally(() => process.exit(1))
     }, 5000)
     if (typeof forceTimer.unref === 'function') forceTimer.unref()
     server.close(() => {
       clearTimeout(forceTimer)
-      process.exit(0)
+      Promise.resolve(backend.close())
+        .catch(() => {})
+        .finally(() => process.exit(0))
     })
   }
   process.on('SIGINT', () => shutdown('SIGINT'))

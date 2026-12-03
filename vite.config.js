@@ -26,8 +26,9 @@ function veloquestDatabasePlugin() {
       })
       server.httpServer?.once('close', () => {
         if (backend) {
-          backend.close()
+          const closing = backend
           backend = null
+          void Promise.resolve(closing.close()).catch(() => {})
         }
       })
     }
