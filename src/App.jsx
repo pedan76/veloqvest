@@ -101,9 +101,11 @@ import {
 } from './utils/tileCache.js'
 import { evaluateGpsSample } from './utils/gpsFilter.js'
 import {
+  clearOfflineRideQueue,
   enqueueOfflineRide,
   flushOfflineRideQueue,
-  getOfflineRideQueue
+  getOfflineRideQueue,
+  hydrateOfflineQueueFromIdb
 } from './utils/offlineQueue.js'
 import {
   markerIcons,
@@ -160,7 +162,15 @@ function App() {
   const [tileProviderId, setTileProviderId] = useState('osm')
   const [mapTilesWarning, setMapTilesWarning] = useState('')
   const [swUpdateAvailable, setSwUpdateAvailable] = useState(false)
-  const [pendingSyncCount, setPendingSyncCount] = useState(() => getOfflineRideQueue().length)
+  const [swUpdateBlockedMsg, setSwUpdateBlockedMsg] = useState('')
+  const [showOnboardingHint, setShowOnboardingHint] = useState(() => {
+    try {
+      return localStorage.getItem('vq_onboarding_done') !== '1'
+    } catch {
+      return false
+    }
+  })
+  const [pendingSyncCount, setPendingSyncCount] = useState(0)
 
   const tileErrorStreakRef = useRef(0)
   const routeAbortRef = useRef(null)
@@ -907,17 +917,28 @@ function App() {
     setMapTilesWarning(prev => (prev ? '' : prev))
   }, [])
 
-  // Отслеживание онлайн/офлайн состояния, PWA обновлений и автосинхронизации отложенных поездок
+  // Отслеживание онлайн/офлайн состояния, PWA обновлений и изолированной автосинхронизации поездок
   useEffect(() => {
-    const syncPendingRides = () => {
-      if (navigator.onLine === false || !currentUser?.id) return
-      flushOfflineRideQueue(apiSaveRoute).then(res => {
-        setPendingSyncCount(res.remaining)
-        if (res.synced > 0) {
-          loadUserRoutes(currentUser)
-          loadUserStats(currentUser)
+    const uid = currentUser?.id || null
+    let cancelled = false
+
+    const syncPendingRides = async () => {
+      if (uid) {
+        await hydrateOfflineQueueFromIdb(uid)
+      }
+      if (cancelled) return
+      setPendingSyncCount(uid ? getOfflineRideQueue(uid).length : 0)
+      if (navigator.onLine === false || !uid) return
+      try {
+        const res = await flushOfflineRideQueue(apiSaveRoute, uid)
+        if (!cancelled) {
+          setPendingSyncCount(res.remaining)
+          if (res.synced > 0) {
+            loadUserRoutes(currentUser)
+            loadUserStats(currentUser)
+          }
         }
-      }).catch(() => { })
+      } catch { }
     }
 
     const onOnline = () => {
@@ -934,11 +955,10 @@ function App() {
     window.addEventListener('offline', onOffline)
     window.addEventListener('vq-sw-update-ready', onSwUpdate)
 
-    if (navigator.onLine !== false && currentUser?.id) {
-      syncPendingRides()
-    }
+    syncPendingRides()
 
     return () => {
+      cancelled = true
       window.removeEventListener('online', onOnline)
       window.removeEventListener('offline', onOffline)
       window.removeEventListener('vq-sw-update-ready', onSwUpdate)
@@ -1717,11 +1737,15 @@ function App() {
     try {
       localStorage.removeItem('veloquest_user')
       localStorage.removeItem('veloquest_active_ride')
+      localStorage.removeItem('veloquest_deleted_routes')
       localStorage.removeItem('vq_offline_rides_queue')
       if (exitingUserId) {
         localStorage.removeItem('veloquest_saved_routes_' + exitingUserId)
         localStorage.removeItem('veloquest_stats_' + exitingUserId)
+        // Очередь отложенной синхронизации при наличии неподтверждённых записей изолируется за аккаунтом,
+        // а гостевые и прочие приватные кэши очищаются
       }
+      clearOfflineRideQueue('guest')
       setPendingSyncCount(0)
     } catch { }
     setRestoredRideToast(false)
@@ -1814,6 +1838,7 @@ function App() {
             const coords = [pos.coords.latitude, pos.coords.longitude]
             const accuracy = typeof pos.coords.accuracy === 'number' ? pos.coords.accuracy : 0
             const now = Date.now()
+            const fixTs = Number.isFinite(pos.timestamp) && pos.timestamp > 0 && pos.timestamp <= now + 5000 ? pos.timestamp : now
             const lastPos = prevPosRef.current
             const lastTime = prevTimeRef.current
 
@@ -1823,10 +1848,11 @@ function App() {
               prevCoord: lastPos,
               prevTimestamp: lastTime,
               nextCoord: coords,
-              nextTimestamp: now,
+              nextTimestamp: fixTs,
               accuracyM: accuracy,
               sensorSpeedMs: pos.coords.speed,
-              recentSpeedsKmh: recentSpeedsRef.current
+              recentSpeedsKmh: recentSpeedsRef.current,
+              nowMs: now
             })
 
             setGpsAccuracyM(accuracy > 0 ? accuracy : null)
@@ -1858,8 +1884,6 @@ function App() {
             }
 
             if (sample.isSpike) {
-              // Не сбрасываем lastPos на телепорт-скачке, чтобы следующая валидная точка считалась верно
-              prevTimeRef.current = now
               setSpeed(0)
               isMovingNowRef.current = false
               return
@@ -1902,10 +1926,14 @@ function App() {
               setSpeed(0)
             }
 
-            prevPosRef.current = coords
-            prevTimeRef.current = now
-            setPrevPos(coords)
-            setPrevTime(now)
+            // Продвигаем опорную точку только когда накоплено реальное смещение или подтверждена холодная/долгая пауза;
+            // иначе удерживаем якорь, чтобы медленное движение (~3..16 км/ч без coords.speed) не терялось
+            if (sample.advanceAnchor !== false) {
+              prevPosRef.current = coords
+              prevTimeRef.current = fixTs
+              setPrevPos(coords)
+              setPrevTime(fixTs)
+            }
           },
           err => {
             if (highAccuracy && (err?.code === 2 || err?.code === 3)) {
@@ -2259,7 +2287,7 @@ function App() {
           loadUserStats(currentUser)
         } catch (err) {
           console.warn('Нет связи с сервером — заезд поставлен в офлайн-очередь:', err.message)
-          const q = enqueueOfflineRide(savedRide)
+          const q = enqueueOfflineRide(savedRide, currentUser.id)
           setPendingSyncCount(q.length)
           setSavedRoutes(prev => [savedRide, ...prev.filter(r => r.id !== savedRide.id)])
           try {
@@ -2604,20 +2632,45 @@ function App() {
                   </div>
 
                   {!finishPoint && !routeLoading && !routeError && (
-                    <div className="map-empty-guide">
-                      <p>Нажмите на карту или найдите улицу и дом через поиск сверху — мы построим оптимальный веломаршрут с учётом велодорожек и рельефа.</p>
-                      <button
-                        type="button"
-                        className="vq-btn-secondary map-open-search-btn"
-                        onClick={() => {
-                          setSearchOpen(true)
-                          setTimeout(() => searchInputRef.current?.focus(), 60)
-                        }}
-                      >
-                        <Search size={15} />
-                        <span>Найти адрес в Бишкеке</span>
-                      </button>
-                    </div>
+                    <>
+                      {showOnboardingHint && (
+                        <div className="vq-onboarding-hint" role="region" aria-label="Быстрый старт">
+                          <div className="vq-onboarding-head">
+                            <strong>Как построить веломаршрут</strong>
+                            <button
+                              type="button"
+                              className="vq-onboarding-dismiss"
+                              onClick={() => {
+                                setShowOnboardingHint(false)
+                                try { localStorage.setItem('vq_onboarding_done', '1') } catch { }
+                              }}
+                              aria-label="Скрыть подсказку"
+                            >
+                              Понятно
+                            </button>
+                          </div>
+                          <ol className="vq-onboarding-steps">
+                            <li>Нажмите на карту или найдите дом в поиске</li>
+                            <li>Выберите профиль: Велодорожки, Комфортный или Быстрый</li>
+                            <li>Нажмите «Поехали» — регистрация не требуется</li>
+                          </ol>
+                        </div>
+                      )}
+                      <div className="map-empty-guide">
+                        <p>Нажмите на карту или найдите улицу и дом через поиск сверху — мы построим оптимальный веломаршрут с учётом велодорожек и рельефа.</p>
+                        <button
+                          type="button"
+                          className="vq-btn-secondary map-open-search-btn"
+                          onClick={() => {
+                            setSearchOpen(true)
+                            setTimeout(() => searchInputRef.current?.focus(), 60)
+                          }}
+                        >
+                          <Search size={15} />
+                          <span>Найти адрес в Бишкеке</span>
+                        </button>
+                      </div>
+                    </>
                   )}
 
                   {/* Кнопка добавления или удаления 3-й точки при готовом маршруте */}
@@ -3804,6 +3857,22 @@ function App() {
                     <span className="meta-item-label">МАКС.</span>
                     <span className="meta-item-val text-amber">{maxSpeed} км/ч</span>
                   </div>
+                  {routeCoordinates.length > 1 && routeDuration > 0 && (() => {
+                    const remKmVal = currentLocation
+                      ? Number(getRemainingDistanceKm(routeCoordinates, currentLocation, routeDistance))
+                      : Number(routeDistance)
+                    const totalKmVal = Math.max(0.1, Number(routeDistance) || 1)
+                    const estEtaMin = speed >= 5 && remKmVal > 0
+                      ? Math.max(1, Math.round((remKmVal / Math.max(8, speed)) * 60))
+                      : Math.max(1, Math.round(Number(routeDuration) * Math.min(1, Math.max(0.05, remKmVal / totalKmVal))))
+                    const etaTimeStr = new Date(Date.now() + estEtaMin * 60000).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
+                    return (
+                      <div className="cockpit-meta-item">
+                        <span className="meta-item-label">ПРИБЫТИЕ</span>
+                        <span className="meta-item-val">~{estEtaMin} м ({etaTimeStr})</span>
+                      </div>
+                    )
+                  })()}
                   {routeElevation && routeElevation.ascent > 0 && (
                     <div className="cockpit-meta-item">
                       <span className="meta-item-label">ПОДЪЁМ</span>
@@ -3984,13 +4053,21 @@ function App() {
         <div className="restored-ride-banner" style={{ bottom: restoredRideToast ? '148px' : '84px' }}>
           <div className="restored-ride-content">
             <span className="restored-ride-badge">Обновление VeloQuest</span>
-            <span className="restored-ride-desc">Доступна новая стабильная версия приложения</span>
+            <span className="restored-ride-desc">
+              {swUpdateBlockedMsg || 'Доступна новая стабильная версия приложения'}
+            </span>
           </div>
           <div className="restored-ride-actions">
             <button
               type="button"
               className="restored-ride-btn open"
+              disabled={tracking || finishingRideRef.current}
               onClick={() => {
+                if (tracking || finishingRideRef.current) {
+                  setSwUpdateBlockedMsg('Сначала завершите или остановите текущий заезд')
+                  return
+                }
+                setSwUpdateBlockedMsg('')
                 window.dispatchEvent(new CustomEvent('vq-sw-apply-update'))
                 setSwUpdateAvailable(false)
               }}
@@ -4000,7 +4077,10 @@ function App() {
             <button
               type="button"
               className="restored-ride-close"
-              onClick={() => setSwUpdateAvailable(false)}
+              onClick={() => {
+                setSwUpdateBlockedMsg('')
+                setSwUpdateAvailable(false)
+              }}
               aria-label="Скрыть уведомление об обновлении"
             >
               <X size={15} />

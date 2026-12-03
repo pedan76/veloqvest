@@ -279,7 +279,7 @@ export function getAppHtmlCsp(isDev = false) {
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "font-src 'self' data: https://fonts.gstatic.com",
     "img-src 'self' data: blob: https://*.tile.openstreetmap.org https://*.tile-cyclosm.openstreetmap.fr https://server.arcgisonline.com https://tiles.stadiamaps.com",
-    "connect-src 'self' https://api.open-meteo.com https://valhalla1.openstreetmap.de https://routing.openstreetmap.de https://router.project-osrm.org https://brouter.de https://*.tile.openstreetmap.org https://*.tile-cyclosm.openstreetmap.fr https://server.arcgisonline.com ws://localhost:* ws://127.0.0.1:*",
+    "connect-src 'self' https://api.open-meteo.com https://valhalla1.openstreetmap.de https://routing.openstreetmap.de https://brouter.de https://*.tile.openstreetmap.org https://*.tile-cyclosm.openstreetmap.fr https://server.arcgisonline.com ws://localhost:* ws://127.0.0.1:*",
     "worker-src 'self'",
     "manifest-src 'self'",
     "object-src 'none'",

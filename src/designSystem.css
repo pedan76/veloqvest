@@ -1394,6 +1394,110 @@ button:disabled {
   border-color: var(--vq-yellow);
 }
 
+/* ── VeloQuest 2.2 Visual, Accessibility, Onboarding & Cockpit Polish ── */
+button:focus-visible,
+a:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2.5px solid var(--vq-yellow);
+  outline-offset: 2px;
+}
+
+.topbar-search-toggle-btn,
+.topbar-theme-btn {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.locate-compact-btn,
+.cockpit-exit-btn,
+.cockpit-wake-btn,
+.cockpit-compass-btn,
+.tile-provider-btn,
+.chat-retry-btn,
+.vq-onboarding-dismiss {
+  min-height: 44px;
+}
+
+.route-mode-switch {
+  display: grid;
+  grid-template-columns: 1.25fr 1.25fr 0.95fr;
+  gap: 4px;
+}
+
+.route-mode-pill {
+  min-height: 40px;
+  font-size: 11.5px;
+  padding: 6px 4px;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.route-provider-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 5px 10px;
+  border-radius: 9999px;
+  background: var(--vq-surface-subtle);
+  border: 1px solid var(--vq-border);
+  color: var(--vq-text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.vq-onboarding-hint {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: rgba(255, 199, 44, 0.14);
+  border: 1px solid rgba(255, 199, 44, 0.45);
+}
+
+.vq-onboarding-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13.5px;
+  color: var(--vq-text);
+}
+
+.vq-onboarding-dismiss {
+  min-height: 36px;
+  padding: 4px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--vq-border);
+  background: var(--vq-surface);
+  color: var(--vq-text);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.vq-onboarding-steps {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--vq-text-secondary);
+}
+
+.speedo-value,
+.cockpit-speed-number,
+.cockpit-meta-item .meta-item-val,
+.metric-val,
+.route-metrics h2 {
+  font-variant-numeric: tabular-nums;
+}
+
+.cockpit-overlay {
+  height: 100dvh;
+}
+
 /* ── Cockpit GPS Indicator ── */
 .cockpit-gps-dot {
   display: inline-flex;
@@ -1445,5 +1549,19 @@ button:disabled {
   .vq-card {
     padding: 15px;
     border-radius: 16px;
+  }
+  .bottom-nav-item {
+    min-height: 48px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

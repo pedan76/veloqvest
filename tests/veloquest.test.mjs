@@ -9,11 +9,11 @@ import { generateSecureCode, verifyPassword, hashPassword, needsPasswordRehash }
 import { scoreRouteCandidate, validateRouteGeometry } from '../src/routeProviders.js'
 import { calculateBikeRouteLeg } from '../src/utils/routing.js'
 import { evaluateGpsSample } from '../src/utils/gpsFilter.js'
-import { enqueueOfflineRide, getOfflineRideQueue, flushOfflineRideQueue } from '../src/utils/offlineQueue.js'
+import { enqueueOfflineRide, getOfflineRideQueue, flushOfflineRideQueue, clearOfflineRideQueue } from '../src/utils/offlineQueue.js'
 import { createVerifiedBackup, verifySqliteIntegrity, restoreVerifiedBackup } from '../dbBackup.js'
 import { generatePostgresSqlFromSqlite } from '../scripts/migrate-sqlite-to-pg.mjs'
 import { estimateBikeDurationMinutes, fetchElevationData } from '../src/utils/elevation.js'
-import { getClosestDistanceToRouteKm, getRemainingDistanceKm } from '../src/utils/geo.js'
+import { calculateDistance, getClosestDistanceToRouteKm, getRemainingDistanceKm } from '../src/utils/geo.js'
 
 function startTestServer() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vq-test-'))
@@ -367,7 +367,9 @@ test('Routing policy, quality scoring, terrain duration, AbortSignal & off-route
   const goodScore = scoreRouteCandidate(
     {
       provider: 'valhalla',
+      profileVerified: 'bicycle',
       distance: 5200,
+      duration: 950,
       coordinates: Array.from({ length: 40 }, (_, i) => [42.8746 - i * 0.0011, 74.6122]),
       steps: [{ maneuver: { type: 'depart' } }, { maneuver: { type: 'turn' } }, { maneuver: { type: 'arrive' } }]
     },
@@ -377,8 +379,10 @@ test('Routing policy, quality scoring, terrain duration, AbortSignal & off-route
   )
   const stubScore = scoreRouteCandidate(
     {
-      provider: 'osrm-bicycle',
+      provider: 'fossgis-bike',
+      profileVerified: 'bicycle',
       distance: 25000,
+      duration: 3600,
       coordinates: [pFrom, pTo],
       steps: []
     },
@@ -386,7 +390,20 @@ test('Routing policy, quality scoring, terrain duration, AbortSignal & off-route
     pTo,
     { withSteps: true, mode: 'bikelanes' }
   )
+  const unverifiedCarScore = scoreRouteCandidate(
+    {
+      provider: 'car-fallback',
+      distance: 5000,
+      duration: 600,
+      coordinates: Array.from({ length: 40 }, (_, i) => [42.8746 - i * 0.0011, 74.6122]),
+      steps: []
+    },
+    pFrom,
+    pTo,
+    { withSteps: true, mode: 'bikelanes' }
+  )
   assert.ok(goodScore > stubScore)
+  assert.equal(unverifiedCarScore, -Infinity)
 
   // 3. Slope-aware duration: uphill climb South takes noticeably longer than downhill North over same path
   const southCoords = [
@@ -817,4 +834,264 @@ test('VeloQuest 2.1: GPS drift/spike filtering & offline ride queue deduplicatio
     if (prevStorage === undefined) delete globalThis.localStorage
     else globalThis.localStorage = prevStorage
   }
+})
+
+test('VeloQuest 2.2: offlineQueue preserves concurrent enqueues, isolates accounts, compacts quota & server deduplicates', async () => {
+  const memStore = new Map()
+  const prevStorage = globalThis.localStorage
+  let throwQuotaOnce = false
+  globalThis.localStorage = {
+    getItem: (k) => (memStore.has(k) ? memStore.get(k) : null),
+    setItem: (k, v) => {
+      if (throwQuotaOnce && String(v).length > 4000) {
+        throwQuotaOnce = false
+        const err = new Error('QuotaExceededError')
+        err.name = 'QuotaExceededError'
+        throw err
+      }
+      memStore.set(k, String(v))
+    },
+    removeItem: (k) => memStore.delete(k)
+  }
+
+  const srv = await startTestServer()
+  try {
+    const uA = await registerUser(srv, { name: 'Queue A', username: 'qa_user', email: 'qa@example.com', password: 'Password123' })
+    const uB = await registerUser(srv, { name: 'Queue B', username: 'qb_user', email: 'qb@example.com', password: 'Password123' })
+
+    // 1. Concurrent enqueue during active sync MUST NOT lose newly added ride
+    enqueueOfflineRide({ id: 'ride_sync_1', userId: uA.user.id, distance: 3.1, time: 11 }, uA.user.id)
+    let releaseFirst
+    const firstInFlight = new Promise((r) => { releaseFirst = r })
+    let enteredFirst = false
+
+    const flushPromise = flushOfflineRideQueue(async (ride) => {
+      if (ride.id === 'ride_sync_1') {
+        enteredFirst = true
+        await firstInFlight
+      }
+    }, uA.user.id)
+
+    while (!enteredFirst) await new Promise((r) => setTimeout(r, 5))
+    // Enqueue a brand-new ride WHILE ride_sync_1 is in flight over network
+    enqueueOfflineRide({ id: 'ride_concurrent_new', userId: uA.user.id, distance: 6.4, time: 20 }, uA.user.id)
+    releaseFirst()
+
+    const resFlush = await flushPromise
+    assert.equal(resFlush.synced, 1)
+    assert.equal(resFlush.remaining, 1)
+    assert.deepEqual(getOfflineRideQueue(uA.user.id).map((r) => r.id), ['ride_concurrent_new'])
+
+    // 2. Account isolation: User B never sees or flushes User A's rides
+    assert.equal(getOfflineRideQueue(uB.user.id).length, 0)
+    const bFlush = await flushOfflineRideQueue(async () => { throw new Error('Should not upload user A ride') }, uB.user.id)
+    assert.equal(bFlush.synced, 0)
+
+    // 3. Simultaneous multi-ride enqueue + simulated QuotaExceededError compaction
+    throwQuotaOnce = true
+    const hugeCoords = Array.from({ length: 600 }, (_, i) => [42.87 - i * 0.0001, 74.61])
+    enqueueOfflineRide({ id: 'ride_huge_2', userId: uA.user.id, distance: 5.2, time: 15, coordinates: hugeCoords }, uA.user.id)
+    assert.equal(getOfflineRideQueue(uA.user.id).length, 2)
+    const compactedHuge = getOfflineRideQueue(uA.user.id).find((r) => r.id === 'ride_huge_2')
+    assert.ok(compactedHuge.coordinates.length <= 251, 'Quota recovery compacts oversized coordinates cleanly')
+
+    // 4. Server-side idempotency & cross-user collision guard (POST /api/routes)
+    const rideBody = {
+      id: 'ride_idem_99',
+      startPoint: 'Точка А',
+      finishPoint: 'Точка Б',
+      distance: 4.4,
+      time: 14,
+      maxSpeed: 28,
+      summary: 'Заезд (3 дек. в 18:00) · макс. 28 км/ч',
+      coordinates: [[42.874, 74.602], [42.860, 74.610]]
+    }
+    const save1 = await fetch(`${srv.baseUrl}/api/routes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader(uA.jar) },
+      body: JSON.stringify(rideBody)
+    })
+    assert.equal(save1.status, 201)
+
+    // Simulated retry after network dropped response must return 200 deduplicated: true without inflating stats
+    const saveRetry = await fetch(`${srv.baseUrl}/api/routes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader(uA.jar) },
+      body: JSON.stringify(rideBody)
+    })
+    assert.equal(saveRetry.status, 200)
+    const retryJson = await saveRetry.json()
+    assert.equal(retryJson.deduplicated, true)
+    assert.equal(retryJson.stats.total_rides, 1)
+
+    // Cross-user route ID collision rejected cleanly with 409
+    const crossSave = await fetch(`${srv.baseUrl}/api/routes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Cookie: cookieHeader(uB.jar) },
+      body: JSON.stringify(rideBody)
+    })
+    assert.equal(crossSave.status, 409)
+
+    clearOfflineRideQueue(uA.user.id)
+    assert.equal(getOfflineRideQueue(uA.user.id).length, 0)
+  } finally {
+    await srv.close()
+    if (prevStorage === undefined) delete globalThis.localStorage
+    else globalThis.localStorage = prevStorage
+  }
+})
+
+test('VeloQuest 2.2: GPS simulation (0..60 km/h with & without coords.speed, anchored 16 km/h, stale & outage recovery)', () => {
+  function runGpsTrackSimulation(speedKmh, useSensorSpeed) {
+    const t0 = 1700000000000
+    const startLat = 42.8700
+    const startLon = 74.6100
+    const metersPerSec = speedKmh / 3.6
+    // ~111320 m per deg latitude
+    const dLatPerSec = metersPerSec / 111320
+    let anchorCoord = [startLat, startLon]
+    let anchorTs = t0
+    let totalKm = 0
+    let maxMeasuredKmh = 0
+    let movingTicks = 0
+    let recent = []
+    let prevTruth = [startLat, startLon]
+    let trueKm = 0
+
+    for (let s = 1; s <= 30; s++) {
+      // At 0 km/h, inject realistic +/- 2.5m stationary GPS wobble
+      const jitterLat = speedKmh === 0 ? ((s % 2 === 0 ? 1 : -1) * 0.000022) : 0
+      const jitterLon = speedKmh === 0 ? ((s % 3 === 0 ? 1 : -1) * 0.000018) : 0
+      const coord = [startLat + s * dLatPerSec + jitterLat, startLon + jitterLon]
+      const ts = t0 + s * 1000
+      if (speedKmh > 0) {
+        trueKm += calculateDistance(prevTruth, coord)
+        prevTruth = coord
+      }
+
+      const sample = evaluateGpsSample({
+        prevCoord: anchorCoord,
+        prevTimestamp: anchorTs,
+        nextCoord: coord,
+        nextTimestamp: ts,
+        accuracyM: 10,
+        sensorSpeedMs: useSensorSpeed ? metersPerSec : null,
+        recentSpeedsKmh: recent,
+        nowMs: ts
+      })
+      assert.equal(sample.ignored, false)
+      assert.equal(sample.isSpike, false)
+
+      if (sample.isMoving) movingTicks += 1
+      if (sample.deltaKm > 0) totalKm += sample.deltaKm
+      if (sample.speedKmh > 0) {
+        recent = [...recent.slice(-4), sample.speedKmh]
+        maxMeasuredKmh = Math.max(maxMeasuredKmh, sample.speedKmh)
+      }
+      if (sample.advanceAnchor !== false) {
+        anchorCoord = coord
+        anchorTs = ts
+      }
+    }
+    return { trueKm, totalKm, maxMeasuredKmh, movingTicks }
+  }
+
+  // 0 km/h stationary noise -> 0 km and 0 speed both with & without speed sensor
+  for (const withSensor of [true, false]) {
+    const idle = runGpsTrackSimulation(0, withSensor)
+    assert.equal(idle.totalKm, 0, `Idle drift must stay 0 km (sensor=${withSensor})`)
+    assert.equal(idle.maxMeasuredKmh, 0)
+  }
+
+  // Explicitly reproduce & verify the 16 km/h without coords.speed scenario
+  const sim16NoSensor = runGpsTrackSimulation(16, false)
+  assert.ok(sim16NoSensor.movingTicks >= 6, '16 km/h without sensor speed must register moving ticks')
+  assert.ok(
+    Math.abs(sim16NoSensor.totalKm - sim16NoSensor.trueKm) / sim16NoSensor.trueKm < 0.06,
+    `16 km/h distance (${sim16NoSensor.totalKm.toFixed(4)}) must match true (${sim16NoSensor.trueKm.toFixed(4)}) within 6%`
+  )
+  assert.ok(sim16NoSensor.maxMeasuredKmh >= 14 && sim16NoSensor.maxMeasuredKmh <= 18)
+
+  // Full range: 3, 5, 10, 25, 40, 60 km/h both with & without coords.speed
+  for (const targetKmh of [3, 5, 10, 25, 40, 60]) {
+    for (const withSensor of [true, false]) {
+      const sim = runGpsTrackSimulation(targetKmh, withSensor)
+      const relErr = Math.abs(sim.totalKm - sim.trueKm) / sim.trueKm
+      assert.ok(
+        relErr < 0.09,
+        `Speed ${targetKmh} km/h (sensor=${withSensor}) distance ${sim.totalKm.toFixed(4)} vs true ${sim.trueKm.toFixed(4)} err=${(relErr * 100).toFixed(1)}%`
+      )
+      assert.ok(sim.maxMeasuredKmh >= targetKmh - 2 && sim.maxMeasuredKmh <= targetKmh + 3)
+    }
+  }
+
+  // Stale timestamp & >45s tunnel/outage anchor reset without adding jump distance
+  const base = [42.8746, 74.6122]
+  const tNow = 1700000500000
+  assert.equal(
+    evaluateGpsSample({
+      prevCoord: base,
+      prevTimestamp: tNow,
+      nextCoord: [42.875, 74.6122],
+      nextTimestamp: tNow - 1000,
+      nowMs: tNow
+    }).ignored,
+    true
+  )
+  const outage = evaluateGpsSample({
+    prevCoord: base,
+    prevTimestamp: tNow - 60000,
+    nextCoord: [42.880, 74.6122], // ~600m jump over 60s
+    nextTimestamp: tNow,
+    accuracyM: 12,
+    nowMs: tNow
+  })
+  assert.equal(outage.resetAnchor, true)
+  assert.equal(outage.deltaKm, 0)
+})
+
+test('VeloQuest 2.2: invalid route geometry rejection (duplicate pts, mismatch, 350m gap) & verified bike providers', () => {
+  const pFrom = [42.8746, 74.6122]
+  const pTo = [42.8300, 74.6122]
+
+  // Bug repro: 3 identical coords claiming reportedDistanceM = 1000 MUST be rejected!
+  assert.equal(validateRouteGeometry([pFrom, pFrom, pFrom], pFrom, pTo, 1000, 300), false)
+
+  // Tightened endpoint gap: 350m off endpoint rejected (previously allowed up to 650m)
+  const offStart = [42.8778, 74.6122] // ~355m north
+  const offCoords = Array.from({ length: 20 }, (_, i) => [offStart[0] - i * ((offStart[0] - pTo[0]) / 19), pFrom[1]])
+  assert.equal(validateRouteGeometry(offCoords, pFrom, pTo, 5200, 900), false)
+
+  // Large 1500m air-line gap inside route rejected
+  assert.equal(
+    validateRouteGeometry([pFrom, [42.855, 74.6122], [42.838, 74.6122], pTo], pFrom, pTo, 5000, 900),
+    false
+  )
+
+  // Unrealistic duration (0s or >90km/h) rejected
+  const validShape = Array.from({ length: 30 }, (_, i) => [pFrom[0] - i * ((pFrom[0] - pTo[0]) / 29), pFrom[1]])
+  assert.equal(validateRouteGeometry(validShape, pFrom, pTo, 4960, 0), false)
+  assert.equal(validateRouteGeometry(validShape, pFrom, pTo, 4960, 60), false) // ~297 km/h rejected
+
+  // Valid route passes cleanly
+  assert.equal(validateRouteGeometry(validShape, pFrom, pTo, 4960, 950), true)
+
+  // Car demo endpoint URL completely removed from provider & CSP sources
+  const provSource = fs.readFileSync('d:/Desktop/veloqvest/src/routeProviders.js', 'utf-8')
+  const secSource = fs.readFileSync('d:/Desktop/veloqvest/security.js', 'utf-8')
+  assert.equal(/router\.project-osrm\.org/i.test(provSource), false)
+  assert.equal(/router\.project-osrm\.org/i.test(secSource), false)
+})
+
+test('VeloQuest 2.2: PWA SW skips automatic skipWaiting & main.jsx gates reload on user confirmation', () => {
+  const swSource = fs.readFileSync('d:/Desktop/veloqvest/public/sw.js', 'utf-8')
+  const mainSource = fs.readFileSync('d:/Desktop/veloqvest/src/main.jsx', 'utf-8')
+
+  const installMatch = swSource.match(/addEventListener\(\s*'install'[\s\S]*?\n\}\)/)
+  assert.ok(installMatch, 'install listener must exist in public/sw.js')
+  assert.equal(/skipWaiting/.test(installMatch[0]), false, 'install handler must NEVER auto-call skipWaiting()')
+  assert.ok(/type === 'SKIP_WAITING'/.test(swSource), 'explicit SKIP_WAITING message handler required')
+  assert.ok(/pathname\.startsWith\('\/api'\)/.test(swSource), '/api responses must never be cached by SW')
+
+  assert.ok(/userConfirmedUpdate/.test(mainSource), 'controllerchange reload must be gated on explicit user confirmation')
 })

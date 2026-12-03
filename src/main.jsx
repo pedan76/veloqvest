@@ -6,8 +6,11 @@ import './index.css'
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     let refreshing = false
+    let userConfirmedUpdate = false
+
     navigator.serviceWorker.addEventListener('controllerchange', () => {
-      if (refreshing) return
+      // Never unexpectedly reload unless user explicitly confirmed applying an update
+      if (!userConfirmedUpdate || refreshing) return
       refreshing = true
       window.location.reload()
     })
@@ -29,6 +32,7 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
         })
 
         window.addEventListener('vq-sw-apply-update', () => {
+          userConfirmedUpdate = true
           if (registration.waiting) {
             registration.waiting.postMessage({ type: 'SKIP_WAITING' })
           } else {

@@ -92,7 +92,7 @@ export function MapClick({ onPick }) {
 
 
 export function fitMapToRouteBounds(map, coordinates, fitPad = 50, animate = true) {
-  if (!map || !Array.isArray(coordinates) || coordinates.length < 2) return
+  if (!map || !map._loaded || !map._mapPane || !Array.isArray(coordinates) || coordinates.length < 2) return
   try {
     map.invalidateSize({ animate: false, pan: false })
     const mapSize = map.getSize()
@@ -103,6 +103,15 @@ export function fitMapToRouteBounds(map, coordinates, fitPad = 50, animate = tru
     const rawZoom = map.getBoundsZoom(bounds, false, L.point(safePad * 2, safePad * 2))
     const safeZoom = Number.isFinite(rawZoom) ? Math.max(11, Math.min(16, rawZoom)) : 14
     map.setView(bounds.getCenter(), safeZoom, { animate })
+  } catch { }
+}
+
+function safelyQuiesceMapOnUnmount(map) {
+  if (!map) return
+  try {
+    map.stop()
+    map._zoomAnimated = false
+    map._animatingZoom = false
   } catch { }
 }
 
@@ -227,10 +236,12 @@ export function MapCenter({ position, trigger, followActive = false, hasRoute = 
     map.on('dragstart', onDragStart)
     return () => {
       map.off('dragstart', onDragStart)
+      safelyQuiesceMapOnUnmount(map)
     }
   }, [map])
 
   useEffect(() => {
+    if (!map || !map._loaded || !map._mapPane) return
     const followJustStarted = followActive && !prevFollowRef.current
     prevFollowRef.current = followActive
 
@@ -311,6 +322,7 @@ export function MapController({ mapRef, expanded }) {
   useEffect(() => {
     mapRef.current = map
     return () => {
+      safelyQuiesceMapOnUnmount(map)
       if (mapRef.current === map) {
         mapRef.current = null
       }
@@ -318,9 +330,12 @@ export function MapController({ mapRef, expanded }) {
   }, [map, mapRef])
 
   useEffect(() => {
+    let visTimer = null
     const syncSize = () => {
       try {
-        map.invalidateSize({ animate: false })
+        if (map && map._loaded && map._mapPane) {
+          map.invalidateSize({ animate: false })
+        }
       } catch {}
     }
 
@@ -328,7 +343,8 @@ export function MapController({ mapRef, expanded }) {
     const onResize = () => syncSize()
     const onVisibility = () => {
       if (document.visibilityState === 'visible') {
-        setTimeout(syncSize, 120)
+        clearTimeout(visTimer)
+        visTimer = setTimeout(syncSize, 120)
       }
     }
 
@@ -336,8 +352,10 @@ export function MapController({ mapRef, expanded }) {
     document.addEventListener('visibilitychange', onVisibility)
     return () => {
       clearTimeout(timer)
+      clearTimeout(visTimer)
       window.removeEventListener('resize', onResize)
       document.removeEventListener('visibilitychange', onVisibility)
+      safelyQuiesceMapOnUnmount(map)
     }
   }, [expanded, map])
 

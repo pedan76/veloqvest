@@ -80,3 +80,16 @@
 - **Маршрутизация и OSM:** максимальный порог прямого соединения с велодорожкой снижен со `120 м` до **25 м**, добавлена проверка геометрии `validateRouteGeometry`, удалён массовый предзагрузчик тайлов OSM, возвращена обязательная атрибуция OpenStreetMap и добавлен резервный велослой **CyclOSM**.
 - **GPS, сеть и друзья:** добавлены фильтрация GPS-дрейфа/скачков (`gpsFilter.js`), раздельный таймер движения/пауз, подтверждение запросов в друзья (`pending` / `accept` / `reject` / `cancel`), идемпотентность сообщений (`clientMessageId`), офлайн-очередь заездов (`offlineQueue.js`) и уведомление об обновлении SW.
 - **Проверки после правок 2.1:** `npm audit` (`0` уязвимостей), `npm test` (`9/9` пройдено), `npm run lint` (`0` ошибок), `npm run build` (`839 ms`), `node tests/load-benchmark.mjs` (`10/25/50/100` VU — `0%` ошибок), браузерный прогон Edge headless (`0` консольных и страничных ошибок).
+
+---
+
+## 6. Дополнение VeloQuest 2.2 — Финальная стабилизация и полировка (03.12.2026)
+
+Полный разбор багов, таблица GPS-симуляций и сравнение оценок 2.1 → 2.2 приведены в [`RELEASE_2_2_REPORT.md`](RELEASE_2_2_REPORT.md), чек-лист уличных тестов — в [`FIELD_TEST_CHECKLIST.md`](FIELD_TEST_CHECKLIST.md), инструкция постоянного облачного хранения БД — в [`DATABASE_STORAGE_GUIDE.md`](DATABASE_STORAGE_GUIDE.md). Ключевые итоги:
+
+- Устранена потеря поездок в [`offlineQueue.js`](src/utils/offlineQueue.js) при параллельном добавлении во время синхронизации, введена изоляция по `userId`, IndexedDB-резерв, восстановление после `QuotaExceededError` и серверная идемпотентность `POST /api/routes` (`200 deduplicated` / `409`).
+- Исправлен баг [`gpsFilter.js`](src/utils/gpsFilter.js) + `App.jsx`, из-за которого движение `~16 км/ч` без `coords.speed` считалось остановкой (удержание якоря `advanceAnchor`), пройдены симуляции `0..60 км/ч`.
+- Из [`src/routeProviders.js`](src/routeProviders.js) и CSP удалён неподтверждённый car-fallback `router.project-osrm.org`; усилена `validateRouteGeometry` (отказ дубликатов `[p,p,p]`, скачков `> 1200 м` и снижение допуска концов с `650 м` до `90–220 м`).
+- Устранён авто-перезапуск PWA при установке (`self.skipWaiting()` убран из `install` в [`public/sw.js`](public/sw.js), обновление только с подтверждением пользователя и защитой активного заезда в [`src/main.jsx`](src/main.jsx)).
+- Исправлено исключение Leaflet `_onZoomTransitionEnd` (`safelyQuiesceMapOnUnmount` в [`MapViewport.jsx`](src/components/MapViewport.jsx)), добавлены индексы БД, ETA в кокпите, 44 px тап-зоны, `:focus-visible`, `prefers-reduced-motion` и выравнивание переключателя профилей.
+- **Финальные проверки 2.2:** `npm audit` (`0`), `npm test` (`13/13`), `npm run lint` (`0` ошибок), `vite build` (`904 ms`), нагрузочный прогон (`10/25/50/100` VU — `0%` ошибок), Edge E2E по 9 разрешениям (`320–1920 px`, `0 px` overflow, `0` консольных и страничных ошибок).

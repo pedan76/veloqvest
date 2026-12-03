@@ -188,6 +188,27 @@ export async function calculateBikeRouteLeg(pFrom, pTo, { signal = null, mode = 
         }
         const activeUsedLanes = [...new Set(activeBikePoints.map((p) => p.laneName))]
         const steps = buildBikeRouteSteps(pFrom, pTo, activeBikePoints)
+        const providersUsed = [
+          'bike-lanes',
+          appRoute?.provider,
+          exitRoute?.provider
+        ].filter(Boolean)
+
+        if (steps.length > 0 && distToEntry > MAX_DIRECT_SNAP_KM) {
+          steps[0] = {
+            ...steps[0],
+            instruction: `Велоподход (${Math.round(distToEntry * 1000)} м — при необходимости пройдите пешком по тротуару) к: ${activeBikePoints[0]?.laneName || 'велодорожке'}`,
+            isUnverifiedConnector: true
+          }
+        }
+        if (steps.length > 1 && distFromExit > MAX_DIRECT_SNAP_KM) {
+          const lastIdx = steps.length - 1
+          steps[lastIdx] = {
+            ...steps[lastIdx],
+            instruction: `Съезд с велодорожки к финишу (${Math.round(distFromExit * 1000)} м — ведите/пройдите аккуратно по тротуару)`,
+            isUnverifiedConnector: true
+          }
+        }
 
         return {
           coords: cleanCoords,
@@ -195,7 +216,7 @@ export async function calculateBikeRouteLeg(pFrom, pTo, { signal = null, mode = 
           usedLanes: activeUsedLanes,
           bikeLaneDist: Number(actualBikeLaneDist.toFixed(2)),
           summary: activeUsedLanes.join(' → '),
-          provider: 'bike-lanes'
+          provider: providersUsed.join(' + ')
         }
       }
     }

@@ -63,11 +63,17 @@ npm run dev
 ---
 
 ## 🛠️ Стек технологий
-- **Фронтенд:** React 19, Leaflet, React-Leaflet, Lucide React, Vite.
-- **Бэкенд & БД:** Встроенный SQLite API в Vite dev-сервер (`node:sqlite`), файл `veloquest.sqlite`.
-- **Маршрутизация & Высоты:** Open-Meteo Elevation API + локальная топографическая модель Бишкека + OSRM bicycle engine.
+- **Фронтенд:** React 19, Leaflet, React-Leaflet, Lucide React, Vite (PWA, Светлая и Тёмная темы).
+- **Бэкенд & БД:** Единый backend (`backend.js`, `server.js`) на встроенной SQLite (`node:sqlite`, файл `veloquest.sqlite`) с автобэкапами (`dbBackup.js`) и скриптом миграции в PostgreSQL (`scripts/migrate-sqlite-to-pg.mjs` — см. [DATABASE_STORAGE_GUIDE.md](./DATABASE_STORAGE_GUIDE.md)).
+- **Маршрутизация & Высоты:** Подтверждённые велопровайдеры (Valhalla `bicycle`, BRouter bike, FOSSGIS `routed-bike`) + сеть велодорожек Бишкека + Open-Meteo Elevation API и топографическая модель Бишкека.
 
 ---
+
+## 🧪 Тестирование и документация
+- `npm test` — автотесты безопасности, БД, офлайн-очереди, GPS-симуляций, маршрутизации и PWA.
+- `npm run test:load` — локальный нагрузочный стенд (`10 / 25 / 50 / 100` виртуальных пользователей).
+- [RELEASE_2_2_REPORT.md](./RELEASE_2_2_REPORT.md) — отчёт по стабилизации и полировке VeloQuest 2.2.
+- [FIELD_TEST_CHECKLIST.md](./FIELD_TEST_CHECKLIST.md) — сценарии уличных велосипедных испытаний в Бишкеке.
 
 ## 🤖 Для ИИ-разработчиков
 Подробная техническая спецификация, правила архитектуры и ограничения описаны в файле [AGENTS.md](./AGENTS.md). Обязательно ознакомьтесь с ним перед внесением изменений.

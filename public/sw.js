@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'vq-static-v3'
+const CACHE_VERSION = 'vq-static-v4'
 const PRECACHE_URLS = [
   '/',
   '/index.html',
@@ -14,7 +14,6 @@ self.addEventListener('install', (event) => {
     caches
       .open(CACHE_VERSION)
       .then((cache) => cache.addAll(PRECACHE_URLS).catch(() => {}))
-      .then(() => self.skipWaiting())
   )
 })
 

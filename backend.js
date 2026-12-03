@@ -265,9 +265,11 @@ function initDatabase(dbPath) {
   db.exec(`
     CREATE UNIQUE INDEX IF NOT EXISTS idx_users_name_lower ON users(LOWER(name));
     CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(LOWER(username));
+    CREATE INDEX IF NOT EXISTS idx_routes_user_created ON routes(user_id, created_at DESC);
     CREATE INDEX IF NOT EXISTS idx_friends_user ON friends(user_id, status);
     CREATE INDEX IF NOT EXISTS idx_friends_target ON friends(friend_id, status);
     CREATE INDEX IF NOT EXISTS idx_messages_pair ON messages(sender_id, receiver_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_messages_receiver_pair ON messages(receiver_id, sender_id, created_at);
     CREATE UNIQUE INDEX IF NOT EXISTS idx_messages_client_dedup ON messages(sender_id, client_msg_id) WHERE client_msg_id IS NOT NULL;
     CREATE INDEX IF NOT EXISTS idx_deleted_routes_user ON deleted_routes(user_id);
     CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
@@ -1166,9 +1168,23 @@ export function createVeloquestBackend(options = {}) {
           ? new Date(body.createdAt).toISOString()
           : new Date().toISOString()
 
-        const { savedRow, stats } = runInTransaction(() => {
+        const outcome = runInTransaction(() => {
+          const existing = db.prepare('SELECT * FROM routes WHERE id = ?').get(id)
+          if (existing) {
+            if (existing.user_id !== session.user.id) {
+              return { status: 409, error: 'Идентификатор маршрута занят другой учётной записью.' }
+            }
+            syncUserStatsFromRides(session.user.id)
+            return {
+              status: 200,
+              deduplicated: true,
+              savedRow: existing,
+              stats: getUserStats(session.user.id)
+            }
+          }
+
           db.prepare(
-            `INSERT OR IGNORE INTO routes
+            `INSERT INTO routes
              (id, user_id, start_point, finish_point, distance, time, summary, used_bike_lanes, bike_lane_distance, coordinates, steps, elevation, created_at, max_speed)
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
           ).run(
@@ -1190,12 +1206,17 @@ export function createVeloquestBackend(options = {}) {
 
           syncUserStatsFromRides(session.user.id)
           const row = db.prepare('SELECT * FROM routes WHERE id = ? AND user_id = ?').get(id, session.user.id)
-          return { savedRow: row, stats: getUserStats(session.user.id) }
+          return { status: 201, deduplicated: false, savedRow: row, stats: getUserStats(session.user.id) }
         })
-        jsonSend(res, 201, {
+        if (outcome.error) {
+          jsonSend(res, outcome.status, { error: outcome.error })
+          return true
+        }
+        jsonSend(res, outcome.status, {
           ok: true,
-          route: savedRow ? formatRouteRow(savedRow) : { id },
-          stats
+          deduplicated: Boolean(outcome.deduplicated),
+          route: outcome.savedRow ? formatRouteRow(outcome.savedRow) : { id },
+          stats: outcome.stats
         })
         return true
       }

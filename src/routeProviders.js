@@ -71,34 +71,65 @@ function haversineMeters(a, b) {
   return 2 * R * Math.atan2(Math.sqrt(h), Math.sqrt(1 - h))
 }
 
-function computePolylineMeters(coords) {
+function computePolylineStats(coords) {
   let total = 0
+  let maxSegmentM = 0
+  let uniqueCount = coords.length > 0 ? 1 : 0
+  let lastDistinct = coords[0]
+
   for (let i = 1; i < coords.length; i++) {
-    total += haversineMeters(coords[i - 1], coords[i])
+    const seg = haversineMeters(coords[i - 1], coords[i])
+    total += seg
+    if (seg > maxSegmentM) maxSegmentM = seg
+    if (lastDistinct && haversineMeters(lastDistinct, coords[i]) >= 3) {
+      uniqueCount += 1
+      lastDistinct = coords[i]
+    }
   }
-  return total
+  return { totalMeters: total, maxSegmentM, uniqueCount }
 }
 
 /**
- * Validates that returned route geometry actually matches requested endpoints,
- * contains only valid coordinates, has non-zero length, and is not a 2-point air line.
+ * Strictly validates route geometry integrity:
+ * - all points finite within [-90..90, -180..180]
+ * - at least 2 distinct points (>= 3m apart)
+ * - real polyline length (not spoofed by reportedDistanceM)
+ * - consistent reportedDistanceM vs actual geometry
+ * - no giant air-line segment jumps (> 1200m)
+ * - realistic travel duration (no 0s or >90 km/h speeds)
+ * - tight adaptive start/end tolerance (90m..220m, eliminating 650m leeway)
  */
-export function validateRouteGeometry(coords, pFrom, pTo, reportedDistanceM = 0) {
+export function validateRouteGeometry(coords, pFrom, pTo, reportedDistanceM = 0, durationSec = null) {
   if (!Array.isArray(coords) || coords.length < 2) return false
+  if (!isValidCoordPair(pFrom) || !isValidCoordPair(pTo)) return false
   for (const pt of coords) {
     if (!isValidCoordPair(pt)) return false
   }
+
   const directM = haversineMeters(pFrom, pTo)
-  const polyM = computePolylineMeters(coords)
-  const distM = Math.max(Number(reportedDistanceM) || 0, polyM)
+  const { totalMeters: polyM, maxSegmentM, uniqueCount } = computePolylineStats(coords)
 
-  if (directM > 25 && distM < 15) return false
-  if (coords.length === 2 && directM > 180) return false
+  if (uniqueCount < 2) return false
+  if (polyM < 12 && directM > 20) return false
+  if (polyM < 5) return false
 
-  // Ensure route starts and ends reasonably close to requested origin and destination
+  const reported = Number(reportedDistanceM) || 0
+  if (reported > 80 && polyM < reported * 0.45) return false
+  if (polyM > 120 && reported > polyM * 2.5) return false
+
+  if (coords.length === 2 && directM > 140) return false
+  if (maxSegmentM > 1200) return false
+
+  if (durationSec !== null && durationSec !== undefined && polyM > 150) {
+    const dur = Number(durationSec)
+    if (!Number.isFinite(dur) || dur <= 0) return false
+    if (polyM / dur > 25) return false
+  }
+
+  const maxEndpointGapM = Math.min(220, Math.max(90, directM * 0.25))
   const startGapM = haversineMeters(pFrom, coords[0])
   const endGapM = haversineMeters(pTo, coords[coords.length - 1])
-  if (startGapM > 650 || endGapM > 650) return false
+  if (startGapM > maxEndpointGapM || endGapM > maxEndpointGapM) return false
 
   return true
 }
@@ -231,8 +262,10 @@ async function fetchOsrmStyle(url, providerName, pFrom, pTo, timeoutMs = 6500, s
     throw new Error(`${providerName} empty geometry`)
   }
   const coords = rawCoords.map(([lon, lat]) => [lat, lon])
-  const distM = Number(route.distance) || computePolylineMeters(coords)
-  if (!validateRouteGeometry(coords, pFrom, pTo, distM)) {
+  const polyDist = computePolylineStats(coords).totalMeters
+  const distM = Number(route.distance) || polyDist
+  const durSec = Number(route.duration) || 0
+  if (!validateRouteGeometry(coords, pFrom, pTo, distM, durSec || null)) {
     throw new Error(`${providerName} invalid route geometry`)
   }
 
@@ -243,8 +276,8 @@ async function fetchOsrmStyle(url, providerName, pFrom, pTo, timeoutMs = 6500, s
     provider: providerName,
     profileVerified: 'bicycle',
     coordinates: coords,
-    distance: distM,
-    duration: Number(route.duration) || 0,
+    distance: polyDist,
+    duration: durSec,
     steps
   }
 }
@@ -294,8 +327,10 @@ async function fetchValhallaRoute(pFrom, pTo, withSteps = false, timeoutMs = 650
   const leg = data?.trip?.legs?.[0]
   if (!leg?.shape) throw new Error('Valhalla empty shape')
   const coords = decodePolyline6(leg.shape)
-  const distM = (Number(leg.summary?.length) || 0) * 1000 || computePolylineMeters(coords)
-  if (!validateRouteGeometry(coords, pFrom, pTo, distM)) {
+  const polyDist = computePolylineStats(coords).totalMeters
+  const distM = (Number(leg.summary?.length) || 0) * 1000 || polyDist
+  const durSec = Number(leg.summary?.time) || 0
+  if (!validateRouteGeometry(coords, pFrom, pTo, distM, durSec || null)) {
     throw new Error('Valhalla invalid route geometry')
   }
 
@@ -307,8 +342,8 @@ async function fetchValhallaRoute(pFrom, pTo, withSteps = false, timeoutMs = 650
     provider: 'valhalla',
     profileVerified: 'bicycle',
     coordinates: coords,
-    distance: distM,
-    duration: Number(leg.summary?.time) || 0,
+    distance: polyDist,
+    duration: durSec,
     steps
   }
 }
@@ -337,26 +372,31 @@ async function fetchBRouterRoute(pFrom, pTo, timeoutMs = 6500, signal = null, mo
   }
   const coords = rawCoords.map(([lon, lat]) => [lat, lon])
   const props = feat?.properties || {}
-  const distM = Number(props['track-length']) || computePolylineMeters(coords)
-  if (!validateRouteGeometry(coords, pFrom, pTo, distM)) {
+  const polyDist = computePolylineStats(coords).totalMeters
+  const distM = Number(props['track-length']) || polyDist
+  const durSec = Number(props['total-time']) || 0
+  if (!validateRouteGeometry(coords, pFrom, pTo, distM, durSec || null)) {
     throw new Error('BRouter invalid route geometry')
   }
   return {
     provider: `brouter-${profile}`,
     profileVerified: 'bicycle',
     coordinates: coords,
-    distance: distM,
-    duration: Number(props['total-time']) || 0,
+    distance: polyDist,
+    duration: durSec,
     steps: []
   }
 }
 
 export function scoreRouteCandidate(candidate, pFrom, pTo, { withSteps = false, mode = 'comfortable' } = {}) {
-  if (!candidate || !validateRouteGeometry(candidate.coordinates, pFrom, pTo, candidate.distance)) {
+  if (!candidate || candidate.profileVerified !== 'bicycle') {
+    return -Infinity
+  }
+  if (!validateRouteGeometry(candidate.coordinates, pFrom, pTo, candidate.distance, candidate.duration || null)) {
     return -Infinity
   }
   const directM = Math.max(20, haversineMeters(pFrom, pTo))
-  const routeM = Math.max(1, Number(candidate.distance) || computePolylineMeters(candidate.coordinates))
+  const routeM = Math.max(1, Number(candidate.distance) || computePolylineStats(candidate.coordinates).totalMeters)
   const detourRatio = routeM / directM
 
   if (detourRatio > 3.8) return -1000
@@ -429,7 +469,7 @@ async function collectBestRoute(promises, pFrom, pTo, { withSteps, mode, graceMs
     for (const p of promises) {
       Promise.resolve(p)
         .then((res) => {
-          if (res && validateRouteGeometry(res.coordinates, pFrom, pTo, res.distance)) {
+          if (res && validateRouteGeometry(res.coordinates, pFrom, pTo, res.distance, res.duration || null)) {
             valid.push(res)
             if (valid.length === 1 && !graceTimer) {
               graceTimer = setTimeout(finish, graceMs)
@@ -464,7 +504,7 @@ export async function fetchBestBikeRoute(
   const coordsStr = `${pFrom[1]},${pFrom[0]};${pTo[1]},${pTo[0]}`
   const query = `overview=full&geometries=geojson${withSteps ? '&steps=true' : ''}`
 
-  // Strictly dedicated bicycle routers (Valhalla bicycle, BRouter bike profiles, FOSSGIS routed-bike, OSRM bicycle)
+  // Strictly verified dedicated bicycle routers only (public OSRM car-routing demo excluded)
   const runPromise = collectBestRoute(
     [
       fetchValhallaRoute(pFrom, pTo, withSteps, timeoutMs, signal, normalizedMode),
@@ -472,14 +512,6 @@ export async function fetchBestBikeRoute(
       fetchOsrmStyle(
         `https://routing.openstreetmap.de/routed-bike/route/v1/bicycle/${coordsStr}?${query}`,
         'fossgis-bike',
-        pFrom,
-        pTo,
-        timeoutMs,
-        signal
-      ),
-      fetchOsrmStyle(
-        `https://router.project-osrm.org/route/v1/bicycle/${coordsStr}?${query}`,
-        'osrm-bicycle',
         pFrom,
         pTo,
         timeoutMs,

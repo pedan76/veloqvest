@@ -1,5 +1,20 @@
 # VeloQuest — Журнал изменений (CHANGELOG)
 
+## [2.2.0] — 2026-12-03
+
+### Исправления критических багов и стабильность
+- **Атомарная офлайн-очередь (`src/utils/offlineQueue.js`):** устранена потеря заездов, добавленных во время активной синхронизации; добавлены single-flight локи, изоляция по `userId`, IndexedDB-резерв, сжатие при `QuotaExceededError` и серверная идемпотентность `POST /api/routes` (`200 deduplicated` / `409`) в `backend.js`.
+- **GPS-фильтрация (`src/utils/gpsFilter.js`, `src/App.jsx`):** исправлено распознавание движения (`~16 км/ч` и диапазон `3–60 км/ч`) при отсутствии `coords.speed` за счёт удержания якоря (`advanceAnchor`), добавлены защита от устаревших меток и сброс якоря после длительной потери сигнала (`> 45 с`).
+- **Геометрия маршрутов и велопрофили (`src/routeProviders.js`, `src/utils/routing.js`, `security.js`):** удалён публичный демо-сервер `router.project-osrm.org` (маршрутизировавший по автомобильному профилю `car`); оставлены только подтверждённые велопровайдеры (**Valhalla `bicycle`**, **BRouter**, **FOSSGIS `routed-bike`**). В `validateRouteGeometry` отклоняются повторяющиеся точки, нулевая фактическая длина, скачки `> 1200 м`, неверная длительность и отклонение начала/конца `> 90–220 м` (вместо 650 м). Добавлена диагностика провайдера в интерфейсе и честная пометка коротких пеших подходов.
+- **PWA-жизненный цикл (`public/sw.js` `vq-static-v4`, `src/main.jsx`, `src/App.jsx`):** удалён принудительный `skipWaiting()` в `install`; приложение обновляется только по подтверждению пользователя и никогда во время активного заезда.
+- **Leaflet (`src/components/MapViewport.jsx`):** добавлен `safelyQuiesceMapOnUnmount`, исключивший исключение `_leaflet_pos` при выходе из кокпита во время анимации зума.
+
+### Хранение, безопасность и полировка UI/UX
+- Добавлены индексы SQLite `idx_routes_user_created` и `idx_messages_receiver_pair`, обновлён `render.yaml` (`healthCheckPath: /api/ready`), `.env.example` и добавлена инструкция [`DATABASE_STORAGE_GUIDE.md`](DATABASE_STORAGE_GUIDE.md) для безопасной миграции в Neon/Supabase.
+- Расширена очистка приватного кэша в `handleLogout` (`veloquest_deleted_routes`, гостевая очередь).
+- Улучшена доступность и полировка [`designSystem.css`](src/designSystem.css) & [`App.jsx`](src/App.jsx): пропорциональный переключатель профилей без обрезания слов, тап-зоны `>= 44 px`, `:focus-visible`, `prefers-reduced-motion`, табличные цифры и **ETA (прибытие)** в кокпите, компактная пропускаемая подсказка при первом посещении.
+- Добавлены регрессионные тесты в `tests/veloquest.test.mjs` (`13/13`), чек-лист реальных испытаний [`FIELD_TEST_CHECKLIST.md`](FIELD_TEST_CHECKLIST.md) и итоговый отчёт [`RELEASE_2_2_REPORT.md`](RELEASE_2_2_REPORT.md).
+
 ## [2.1.0] — 2026-12-03
 
 ### Надёжность хранения данных и серверная устойчивость
