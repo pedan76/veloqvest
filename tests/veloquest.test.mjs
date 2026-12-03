@@ -6,7 +6,12 @@ import path from 'node:path'
 import os from 'node:os'
 import { createVeloquestBackend } from '../backend.js'
 import { generateSecureCode, verifyPassword, hashPassword, needsPasswordRehash } from '../security.js'
-import { scoreRouteCandidate } from '../src/routeProviders.js'
+import { scoreRouteCandidate, validateRouteGeometry } from '../src/routeProviders.js'
+import { calculateBikeRouteLeg } from '../src/utils/routing.js'
+import { evaluateGpsSample } from '../src/utils/gpsFilter.js'
+import { enqueueOfflineRide, getOfflineRideQueue, flushOfflineRideQueue } from '../src/utils/offlineQueue.js'
+import { createVerifiedBackup, verifySqliteIntegrity, restoreVerifiedBackup } from '../dbBackup.js'
+import { generatePostgresSqlFromSqlite } from '../scripts/migrate-sqlite-to-pg.mjs'
 import { estimateBikeDurationMinutes, fetchElevationData } from '../src/utils/elevation.js'
 import { getClosestDistanceToRouteKm, getRemainingDistanceKm } from '../src/utils/geo.js'
 
@@ -276,7 +281,7 @@ test('Chat descending pagination shows newest messages first and loads older bat
       password: 'Password123'
     })
 
-    // Add mutual friend
+    // Send friend request (pending until userB consents)
     const addRes = await fetch(`${srv.baseUrl}/api/friends/add`, {
       method: 'POST',
       headers: {
@@ -285,9 +290,29 @@ test('Chat descending pagination shows newest messages first and loads older bat
       },
       body: JSON.stringify({ nickname: 'rider2' })
     })
-    assert.equal(addRes.status, 200)
-    const friendObj = (await addRes.json()).friend
-    assert.equal(friendObj.email, undefined, 'Friend projection must not expose private email')
+    assert.equal(addRes.status, 201)
+    const reqJson = await addRes.json()
+    assert.equal(reqJson.status, 'pending')
+    assert.equal(reqJson.request.email, undefined, 'Friend projection must not expose private email')
+
+    // Pending friendship must NOT unlock private chat yet
+    const blockedChat = await fetch(`${srv.baseUrl}/api/messages?friendId=${userB.user.id}`, {
+      headers: { 'Cookie': cookieHeader(userA.jar) }
+    })
+    assert.equal(blockedChat.status, 403)
+
+    // Recipient accepts friend request explicitly
+    const acceptRes = await fetch(`${srv.baseUrl}/api/friends/accept`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Cookie': cookieHeader(userB.jar)
+      },
+      body: JSON.stringify({ requesterId: userA.user.id })
+    })
+    assert.equal(acceptRes.status, 200)
+    const friendObj = (await acceptRes.json()).friend
+    assert.equal(friendObj.email, undefined, 'Accepted friend must not expose private email')
 
     // Seed 60 ordered messages cleanly in DB
     const baseMs = Date.parse('2026-12-01T10:00:00.000Z')
@@ -414,4 +439,382 @@ test('Routing policy, quality scoring, terrain duration, AbortSignal & off-route
     () => fetchElevationData(line, ac.signal),
     (err) => err?.name === 'AbortError'
   )
+})
+
+test('VeloQuest 2.1: health/ready probes, friend consent lifecycle & idempotent message deduplication', async () => {
+  const srv = await startTestServer()
+  try {
+    // 1. Health & Readiness probes
+    const readyRes = await fetch(`${srv.baseUrl}/api/ready`)
+    assert.equal(readyRes.status, 200)
+    const readyData = await readyRes.json()
+    assert.equal(readyData.ok, true)
+    assert.equal(readyData.dbReady, true)
+    assert.equal(JSON.stringify(readyData).includes('test.sqlite'), false, 'Must not expose local DB path')
+
+    const uA = await registerUser(srv, {
+      name: 'Biker A',
+      username: 'biker_a',
+      email: 'ba@example.com',
+      password: 'Password123'
+    })
+    const uB = await registerUser(srv, {
+      name: 'Biker B',
+      username: 'biker_b',
+      email: 'bb@example.com',
+      password: 'Password123'
+    })
+    const uC = await registerUser(srv, {
+      name: 'Biker C',
+      username: 'biker_c',
+      email: 'bc@example.com',
+      password: 'Password123'
+    })
+
+    // 2. Duplicate outgoing friend request blocked (409), cancel works cleanly
+    const req1 = await fetch(`${srv.baseUrl}/api/friends/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Cookie': cookieHeader(uA.jar) },
+      body: JSON.stringify({ nickname: 'biker_b' })
+    })
+    assert.equal(req1.status, 201)
+
+    const dupReq = await fetch(`${srv.baseUrl}/api/friends/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Cookie': cookieHeader(uA.jar) },
+      body: JSON.stringify({ nickname: 'biker_b' })
+    })
+    assert.equal(dupReq.status, 409)
+
+    const listB = await (await fetch(`${srv.baseUrl}/api/friends`, {
+      headers: { 'Cookie': cookieHeader(uB.jar) }
+    })).json()
+    assert.equal(listB.incomingRequests.length, 1)
+    assert.equal(listB.friends.length, 0)
+
+    const rejectRes = await fetch(`${srv.baseUrl}/api/friends/reject`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Cookie': cookieHeader(uB.jar) },
+      body: JSON.stringify({ requesterId: uA.user.id })
+    })
+    assert.equal(rejectRes.status, 200)
+
+    // 3. Outgoing request cancel by sender
+    const reqAC = await fetch(`${srv.baseUrl}/api/friends/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Cookie': cookieHeader(uA.jar) },
+      body: JSON.stringify({ nickname: 'biker_c' })
+    })
+    assert.equal(reqAC.status, 201)
+    const cancelRes = await fetch(`${srv.baseUrl}/api/friends/request/${uC.user.id}`, {
+      method: 'DELETE',
+      headers: { 'Cookie': cookieHeader(uA.jar) }
+    })
+    assert.equal(cancelRes.status, 200)
+
+    // 4. Reciprocal pending requests auto-accept mutually
+    await fetch(`${srv.baseUrl}/api/friends/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Cookie': cookieHeader(uA.jar) },
+      body: JSON.stringify({ nickname: 'biker_b' })
+    })
+    const mutualAccept = await fetch(`${srv.baseUrl}/api/friends/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Cookie': cookieHeader(uB.jar) },
+      body: JSON.stringify({ nickname: 'biker_a' })
+    })
+    assert.equal(mutualAccept.status, 200)
+    const mutualData = await mutualAccept.json()
+    assert.equal(mutualData.status, 'accepted')
+
+    // 5. Idempotent clientMessageId prevents duplicate chat rows on network retry
+    const msgIdempotencyKey = 'cm_retry_abc_123'
+    const m1 = await fetch(`${srv.baseUrl}/api/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Cookie': cookieHeader(uA.jar) },
+      body: JSON.stringify({
+        receiverId: uB.user.id,
+        text: 'Встречаемся у Южных ворот',
+        clientMessageId: msgIdempotencyKey
+      })
+    })
+    assert.equal(m1.status, 201)
+    const d1 = await m1.json()
+
+    const m2 = await fetch(`${srv.baseUrl}/api/messages`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Cookie': cookieHeader(uA.jar) },
+      body: JSON.stringify({
+        receiverId: uB.user.id,
+        text: 'Встречаемся у Южных ворот',
+        clientMessageId: msgIdempotencyKey
+      })
+    })
+    assert.equal(m2.status, 200)
+    const d2 = await m2.json()
+    assert.equal(d2.deduplicated, true)
+    assert.equal(d2.message.id, d1.message.id)
+  } finally {
+    await srv.close()
+  }
+})
+
+test('VeloQuest 2.1: settings persistence & Backup v2.1 full export/import transaction safety', async () => {
+  const srv = await startTestServer()
+  try {
+    const uA = await registerUser(srv, {
+      name: 'Exporter',
+      username: 'exp_rider',
+      email: 'exp@example.com',
+      password: 'Password123'
+    })
+    const uB = await registerUser(srv, {
+      name: 'Peer',
+      username: 'peer_rider',
+      email: 'peer@example.com',
+      password: 'Password123'
+    })
+
+    // Save settings + route
+    const setRes = await fetch(`${srv.baseUrl}/api/account/settings`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'Cookie': cookieHeader(uA.jar) },
+      body: JSON.stringify({ theme: 'dark', routeMode: 'bikelanes' })
+    })
+    assert.equal(setRes.status, 200)
+
+    const routeSave = await fetch(`${srv.baseUrl}/api/routes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Cookie': cookieHeader(uA.jar) },
+      body: JSON.stringify({
+        id: 'rt_backup_1',
+        startPoint: 'Ала-Тоо',
+        finishPoint: 'Асанбай',
+        distance: 8.4,
+        time: 26,
+        coordinates: [[42.876, 74.603], [42.835, 74.618]]
+      })
+    })
+    assert.equal(routeSave.status, 201)
+
+    const exportRes = await fetch(`${srv.baseUrl}/api/account/export`, {
+      headers: { 'Cookie': cookieHeader(uA.jar) }
+    })
+    assert.equal(exportRes.status, 200)
+    const backup = await exportRes.json()
+    assert.equal(backup.version, '2.1')
+    assert.equal(backup.settings.theme, 'dark')
+    assert.equal(backup.settings.routeMode, 'bikelanes')
+    assert.equal(backup.routes.length, 1)
+
+    // Delete route, change settings, then restore cleanly via import
+    await fetch(`${srv.baseUrl}/api/routes/rt_backup_1`, {
+      method: 'DELETE',
+      headers: { 'Cookie': cookieHeader(uA.jar) }
+    })
+    // Wait: rt_backup_1 is in deleted_routes tombstone for uA; test restoring new route + forged friend/message filtering into uB
+    const forgedBackup = {
+      ...backup,
+      routes: [
+        {
+          id: 'rt_restored_new',
+          startPoint: 'Филармония',
+          finishPoint: 'Южная магистраль',
+          distance: 5.5,
+          time: 18,
+          coordinates: [[42.878, 74.587], [42.830, 74.595]]
+        }
+      ],
+      friends: [{ id: uA.user.id }],
+      messages: [
+        // Spoofed senderId & non-mutual friend must both be dropped safely
+        {
+          id: 'msg_forged',
+          senderId: uA.user.id,
+          receiverId: uB.user.id,
+          text: 'Forged'
+        }
+      ]
+    }
+    const importRes = await fetch(`${srv.baseUrl}/api/account/import`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Cookie': cookieHeader(uB.jar) },
+      body: JSON.stringify(forgedBackup)
+    })
+    assert.equal(importRes.status, 200)
+    const impJson = await importRes.json()
+    assert.equal(impJson.imported, 1)
+    assert.equal(impJson.restoredSettings, true)
+    assert.equal(impJson.sentFriendRequests, 1)
+    assert.equal(impJson.restoredMessages, 0, 'Unconsented/forged messages must never be imported')
+
+    // Friend request from import stays pending (does not bypass target consent)
+    const bFriends = await (await fetch(`${srv.baseUrl}/api/friends`, {
+      headers: { 'Cookie': cookieHeader(uB.jar) }
+    })).json()
+    assert.equal(bFriends.friends.length, 0)
+    assert.equal(bFriends.outgoingRequests.length, 1)
+  } finally {
+    await srv.close()
+  }
+})
+
+test('VeloQuest 2.1: verified SQLite backup/restore SHA-256 & PostgreSQL migration SQL generator', async () => {
+  const srv = await startTestServer()
+  const tmpRestoreDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vq-restore-'))
+  try {
+    await registerUser(srv, {
+      name: 'Backup User',
+      username: 'bak_user',
+      email: 'bak@example.com',
+      password: 'Password123'
+    })
+    const dbFile = path.join(tmpRestoreDir, 'source.sqlite')
+    srv.backend.db.exec(`VACUUM INTO '${dbFile.replace(/'/g, "''")}'`)
+
+    const backupDir = path.join(tmpRestoreDir, 'backups')
+    const res = createVerifiedBackup(srv.backend.db, dbFile, backupDir)
+    assert.ok(res && res.verified)
+    assert.match(res.sha256, /^[0-9a-f]{64}$/)
+    assert.equal(verifySqliteIntegrity(res.file).ok, true)
+
+    // Generate read-only PostgreSQL migration SQL
+    const pgOut = generatePostgresSqlFromSqlite(res.file)
+    assert.equal(pgOut.counts.users, 1)
+    assert.ok(pgOut.sql.includes('CREATE TABLE IF NOT EXISTS users'))
+    assert.ok(pgOut.sql.includes('ON CONFLICT (id) DO NOTHING'))
+
+    // Restore works cleanly on intact backup
+    const restoredPath = path.join(tmpRestoreDir, 'restored.sqlite')
+    const restoreRes = restoreVerifiedBackup(res.file, restoredPath)
+    assert.equal(restoreRes.ok, true)
+    assert.equal(verifySqliteIntegrity(restoredPath).ok, true)
+
+    // Corrupting SHA-256 file rejects restore
+    fs.writeFileSync(`${res.file}.sha256`, `${'0'.repeat(64)}  fake.sqlite\n`, 'utf-8')
+    assert.throws(() => restoreVerifiedBackup(res.file, restoredPath), /SHA-256/)
+  } finally {
+    await srv.close()
+    fs.rmSync(tmpRestoreDir, { recursive: true, force: true })
+  }
+})
+
+test('VeloQuest 2.1: strict route geometry validation & 25m straight-line snap rejection', async () => {
+  const pFrom = [42.8746, 74.6122]
+  const pTo = [42.8300, 74.6122]
+
+  // Reject invalid coords, 2-point air lines > 180m, > 650m endpoint mismatch, zero-length loops
+  assert.equal(validateRouteGeometry([[NaN, 74.6], pTo], pFrom, pTo, 1000), false)
+  assert.equal(validateRouteGeometry([pFrom, pTo], pFrom, pTo, 5000), false)
+  assert.equal(validateRouteGeometry([pFrom, [42.8746, 74.61221]], pFrom, pTo, 5), false)
+  assert.equal(validateRouteGeometry([[42.90, 74.6122], [42.86, 74.6122], pTo], pFrom, pTo, 4000), false)
+
+  // Valid rich geometry near endpoints passes
+  const richLine = Array.from({ length: 30 }, (_, i) => [42.8746 - i * (0.0446 / 29), 74.6122])
+  assert.equal(validateRouteGeometry(richLine, pFrom, pTo, 5000), true)
+
+  // Mocked routing provider failure (>25m from bike lane) must reject cleanly, never draw straight line across blocks
+  const origFetch = globalThis.fetch
+  globalThis.fetch = async () => ({ ok: false, status: 503, json: async () => ({}), headers: new Map() })
+  try {
+    await assert.rejects(
+      () => calculateBikeRouteLeg([42.881, 74.575], [42.845, 74.645], { mode: 'bikelanes' }),
+      /не найден/i
+    )
+  } finally {
+    globalThis.fetch = origFetch
+  }
+})
+
+test('VeloQuest 2.1: GPS drift/spike filtering & offline ride queue deduplication', async () => {
+  const t0 = 1700000000000
+  const base = [42.8746, 74.6122]
+
+  // 1. Coarse GPS fix (> 140m) ignored when already riding
+  const coarse = evaluateGpsSample({
+    prevCoord: base,
+    prevTimestamp: t0,
+    nextCoord: [42.8748, 74.6122],
+    nextTimestamp: t0 + 3000,
+    accuracyM: 210
+  })
+  assert.equal(coarse.ignored, true)
+
+  // 2. Teleportation spike (> 75 km/h or >80m in <3s) rejected
+  const spike = evaluateGpsSample({
+    prevCoord: base,
+    prevTimestamp: t0,
+    nextCoord: [42.8760, 74.6122], // ~155m in 2s (~279 km/h)
+    nextTimestamp: t0 + 2000,
+    accuracyM: 10
+  })
+  assert.equal(spike.isSpike, true)
+  assert.equal(spike.deltaKm, 0)
+
+  // 3. Stationary drift while stopped (6m jitter under 25m accuracy + low sensor speed) zeroes distance
+  const jitter = evaluateGpsSample({
+    prevCoord: base,
+    prevTimestamp: t0,
+    nextCoord: [42.87465, 74.6122], // ~5.5m
+    nextTimestamp: t0 + 4000,
+    accuracyM: 22,
+    sensorSpeedMs: 0.2 // 0.72 km/h
+  })
+  assert.equal(jitter.isMoving, false)
+  assert.equal(jitter.deltaKm, 0)
+  assert.equal(jitter.speedKmh, 0)
+
+  // 4. Normal cycling (~18 km/h) counted accurately
+  const ride = evaluateGpsSample({
+    prevCoord: base,
+    prevTimestamp: t0,
+    nextCoord: [42.874825, 74.6122], // ~25m in 5s = 18 km/h
+    nextTimestamp: t0 + 5000,
+    accuracyM: 8,
+    sensorSpeedMs: 5.0, // 18 km/h
+    recentSpeedsKmh: [17, 19]
+  })
+  assert.equal(ride.ignored, false)
+  assert.equal(ride.isSpike, false)
+  assert.equal(ride.isMoving, true)
+  assert.ok(ride.deltaKm > 0.02 && ride.deltaKm < 0.03)
+  assert.equal(ride.speedKmh, 18)
+
+  // 5. Offline ride queue deduplicates by id and flushes cleanly when server recovers
+  const memStore = new Map()
+  const prevStorage = globalThis.localStorage
+  globalThis.localStorage = {
+    getItem: (k) => (memStore.has(k) ? memStore.get(k) : null),
+    setItem: (k, v) => memStore.set(k, String(v)),
+    removeItem: (k) => memStore.delete(k)
+  }
+  try {
+    enqueueOfflineRide({ id: 'ride_offline_1', distance: 4.2, time: 14 })
+    enqueueOfflineRide({ id: 'ride_offline_1', distance: 4.2, time: 14 })
+    enqueueOfflineRide({ id: 'ride_offline_2', distance: 2.1, time: 8 })
+    assert.equal(getOfflineRideQueue().length, 2)
+
+    let attempts = 0
+    const saved = []
+    const flush1 = await flushOfflineRideQueue(async (r) => {
+      attempts += 1
+      if (r.id === 'ride_offline_2') {
+        throw new Error('Temporary 503')
+      }
+      saved.push(r.id)
+    })
+    assert.equal(attempts, 2)
+    assert.equal(flush1.synced, 1)
+    assert.equal(flush1.remaining, 1)
+    assert.deepEqual(saved, ['ride_offline_1'])
+
+    const flush2 = await flushOfflineRideQueue(async (r) => {
+      saved.push(r.id)
+    })
+    assert.equal(flush2.synced, 1)
+    assert.equal(flush2.remaining, 0)
+  } finally {
+    if (prevStorage === undefined) delete globalThis.localStorage
+    else globalThis.localStorage = prevStorage
+  }
 })

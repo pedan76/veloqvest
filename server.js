@@ -4,6 +4,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createVeloquestBackend } from './backend.js'
 import { SECURITY_HEADERS, getAppHtmlCsp, isSecureRequest } from './security.js'
+import { logStructured } from './logger.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const DIST_DIR = path.resolve(__dirname, 'dist')
@@ -86,13 +87,17 @@ export function createProductionServer(options = {}) {
       res.writeHead(200, headers)
       fs.createReadStream(filePath).pipe(res)
     } catch (err) {
-      console.error('[VeloQuest Server Error]:', err)
+      logStructured('error', 'http_server_error', { error: err?.message })
       if (!res.headersSent) {
         res.writeHead(500, SECURITY_HEADERS)
       }
       res.end('Internal Server Error')
     }
   })
+
+  server.requestTimeout = 20000
+  server.keepAliveTimeout = 61000
+  server.headersTimeout = 65000
 
   server.on('close', () => backend.close())
   return { server, backend }
@@ -102,11 +107,31 @@ const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURL
 if (isDirectRun) {
   const { server, backend } = createProductionServer()
   server.listen(PORT, '0.0.0.0', () => {
-    console.log(`[VeloQuest] Production server running on http://localhost:${PORT} (DB: ${path.basename(backend.dbPath)})`)
+    logStructured('info', 'server_started', { port: PORT, dbFile: path.basename(backend.dbPath) })
   })
-  const shutdown = () => {
-    server.close(() => process.exit(0))
+
+  let shuttingDown = false
+  const shutdown = (signal) => {
+    if (shuttingDown) return
+    shuttingDown = true
+    logStructured('info', 'server_shutting_down', { signal })
+    const forceTimer = setTimeout(() => {
+      backend.close()
+      process.exit(1)
+    }, 5000)
+    if (typeof forceTimer.unref === 'function') forceTimer.unref()
+    server.close(() => {
+      clearTimeout(forceTimer)
+      process.exit(0)
+    })
   }
-  process.on('SIGINT', shutdown)
-  process.on('SIGTERM', shutdown)
+  process.on('SIGINT', () => shutdown('SIGINT'))
+  process.on('SIGTERM', () => shutdown('SIGTERM'))
+  process.on('unhandledRejection', (reason) => {
+    logStructured('error', 'unhandled_rejection', { error: String(reason?.message || reason) })
+  })
+  process.on('uncaughtException', (err) => {
+    logStructured('error', 'uncaught_exception', { error: err?.message })
+    shutdown('uncaughtException')
+  })
 }

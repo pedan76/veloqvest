@@ -8,7 +8,9 @@ import {
   Award,
   Timer,
   AlertTriangle,
-  Wifi
+  Wifi,
+  WifiOff,
+  PauseCircle
 } from 'lucide-react'
 import { formatRideTime } from '../utils/geo.js'
 
@@ -17,9 +19,12 @@ export default function SpeedometerTab({
   maxSpeed,
   tracking,
   rideSeconds,
+  movingSeconds = 0,
+  pausedSeconds = 0,
   rideDistanceKm,
   gpsStatus = 'idle',
   gpsAccuracyM = null,
+  isOnline = true,
   locationError,
   stopConfirming,
   startTracking,
@@ -27,16 +32,21 @@ export default function SpeedometerTab({
   resetTrip,
   onOpenCockpit
 }) {
-  const avgSpeed = rideSeconds > 10 ? (rideDistanceKm / (rideSeconds / 3600)).toFixed(1) : '0.0'
+  const effectiveMoveSec = movingSeconds > 0 ? movingSeconds : (rideSeconds > 0 ? rideSeconds : 0)
+  const avgSpeed = effectiveMoveSec > 5 && rideDistanceKm > 0
+    ? (rideDistanceKm / (effectiveMoveSec / 3600)).toFixed(1)
+    : '0.0'
 
   const gpsBadge =
     gpsStatus === 'good'
       ? { label: `GPS точный (${Math.round(gpsAccuracyM || 10)} м)`, cls: 'good' }
       : gpsStatus === 'weak'
         ? { label: `Слабый GPS (${Math.round(gpsAccuracyM || 60)} м)`, cls: 'weak' }
-        : tracking
-          ? { label: 'Поиск GPS-сигнала...', cls: 'searching' }
-          : { label: 'GPS готов к поездке', cls: 'idle' }
+        : gpsStatus === 'none'
+          ? { label: 'Сигнал GPS потерян', cls: 'weak' }
+          : tracking
+            ? { label: 'Поиск GPS-сигнала...', cls: 'searching' }
+            : { label: 'GPS готов к поездке', cls: 'idle' }
 
   return (
     <div className="tab-page speedometer-page">
@@ -46,13 +56,19 @@ export default function SpeedometerTab({
             <Gauge size={22} className="accent-icon" />
             <div>
               <h2>Велоспидометр</h2>
-              <p className="muted-caption">Учёт скорости и дистанции только в реальном движении</p>
+              <p className="muted-caption">Учёт расстояния и скорости только при реальном движении (без дрейфа на остановках)</p>
             </div>
           </div>
-          <span className={`gps-status-pill ${gpsBadge.cls}`}>
-            <Wifi size={14} />
-            <span>{gpsBadge.label}</span>
-          </span>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+            <span className={`gps-status-pill ${isOnline ? 'good' : 'weak'}`}>
+              {isOnline ? <Wifi size={14} /> : <WifiOff size={14} />}
+              <span>{isOnline ? 'Сеть OK' : 'Офлайн (запись локально)'}</span>
+            </span>
+            <span className={`gps-status-pill ${gpsBadge.cls}`}>
+              <Navigation size={14} />
+              <span>{gpsBadge.label}</span>
+            </span>
+          </div>
         </div>
 
         <div className="speedo-dial-wrap">
@@ -73,14 +89,23 @@ export default function SpeedometerTab({
           <div className="speedo-metric-box">
             <Timer size={17} />
             <div>
-              <span className="metric-label">Время в пути</span>
-              <strong className="metric-val">{formatRideTime(rideSeconds)}</strong>
+              <span className="metric-label">В движении / всего</span>
+              <strong className="metric-val">
+                {formatRideTime(movingSeconds || rideSeconds)} / {formatRideTime(rideSeconds)}
+              </strong>
+            </div>
+          </div>
+          <div className="speedo-metric-box">
+            <PauseCircle size={17} />
+            <div>
+              <span className="metric-label">Остановки</span>
+              <strong className="metric-val">{formatRideTime(pausedSeconds)}</strong>
             </div>
           </div>
           <div className="speedo-metric-box">
             <Activity size={17} />
             <div>
-              <span className="metric-label">Средняя</span>
+              <span className="metric-label">Средняя (движ.)</span>
               <strong className="metric-val">{avgSpeed} км/ч</strong>
             </div>
           </div>
@@ -99,6 +124,10 @@ export default function SpeedometerTab({
             <span>{locationError}</span>
           </div>
         )}
+
+        <p className="muted-caption" style={{ marginBottom: 14 }}>
+          Примечание: при сворачивании браузера или блокировке экрана мобильная ОС может приостанавливать фоновый GPS. Для непрерывной записи держите экран активным.
+        </p>
 
         <div className="speedo-controls-row">
           {!tracking ? (

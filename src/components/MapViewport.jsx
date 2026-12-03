@@ -310,15 +310,35 @@ export function MapController({ mapRef, expanded }) {
 
   useEffect(() => {
     mapRef.current = map
+    return () => {
+      if (mapRef.current === map) {
+        mapRef.current = null
+      }
+    }
   }, [map, mapRef])
 
   useEffect(() => {
-    const timer = setTimeout(() => {
+    const syncSize = () => {
       try {
-        map.invalidateSize({ animate: true })
-      } catch { }
-    }, 80)
-    return () => clearTimeout(timer)
+        map.invalidateSize({ animate: false })
+      } catch {}
+    }
+
+    const timer = setTimeout(syncSize, 80)
+    const onResize = () => syncSize()
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        setTimeout(syncSize, 120)
+      }
+    }
+
+    window.addEventListener('resize', onResize, { passive: true })
+    document.addEventListener('visibilitychange', onVisibility)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('resize', onResize)
+      document.removeEventListener('visibilitychange', onVisibility)
+    }
   }, [expanded, map])
 
   return null

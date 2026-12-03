@@ -5,7 +5,40 @@ import './index.css'
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => {})
+    let refreshing = false
+    navigator.serviceWorker.addEventListener('controllerchange', () => {
+      if (refreshing) return
+      refreshing = true
+      window.location.reload()
+    })
+
+    navigator.serviceWorker
+      .register('/sw.js', { updateViaCache: 'none' })
+      .then((registration) => {
+        if (registration.waiting) {
+          window.dispatchEvent(new CustomEvent('vq-sw-update-ready'))
+        }
+        registration.addEventListener('updatefound', () => {
+          const newWorker = registration.installing
+          if (!newWorker) return
+          newWorker.addEventListener('statechange', () => {
+            if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+              window.dispatchEvent(new CustomEvent('vq-sw-update-ready'))
+            }
+          })
+        })
+
+        window.addEventListener('vq-sw-apply-update', () => {
+          if (registration.waiting) {
+            registration.waiting.postMessage({ type: 'SKIP_WAITING' })
+          } else {
+            window.location.reload()
+          }
+        })
+      })
+      .catch(() => {
+        // SW error must never block app render
+      })
   })
 }
 

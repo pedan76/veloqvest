@@ -12,11 +12,17 @@ import {
   MapPin,
   RefreshCw,
   CheckCircle2,
-  AlertTriangle
+  AlertTriangle,
+  Check,
+  X,
+  RotateCcw
 } from 'lucide-react'
 import {
-  apiGetFriends,
-  apiAddFriend,
+  apiGetFriendsData,
+  apiRequestFriend,
+  apiAcceptFriendRequest,
+  apiRejectFriendRequest,
+  apiCancelFriendRequest,
   apiRemoveFriend,
   apiGetMessages,
   apiSendMessage
@@ -33,6 +39,8 @@ function formatMsgTime(iso) {
 
 export function FriendsChatSection({ currentUser, activeRouteMeta = null, onSearchRouteFromChat = null }) {
   const [friends, setFriends] = useState([])
+  const [incomingRequests, setIncomingRequests] = useState([])
+  const [outgoingRequests, setOutgoingRequests] = useState([])
   const [loadingFriends, setLoadingFriends] = useState(false)
   const [friendNickname, setFriendNickname] = useState('')
   const [addingFriend, setAddingFriend] = useState(false)
@@ -40,6 +48,7 @@ export function FriendsChatSection({ currentUser, activeRouteMeta = null, onSear
 
   const [selectedFriend, setSelectedFriend] = useState(null)
   const [messages, setMessages] = useState([])
+  const [failedMessages, setFailedMessages] = useState([])
   const [hasMore, setHasMore] = useState(false)
   const [loadingMessages, setLoadingMessages] = useState(false)
   const [loadingOlder, setLoadingOlder] = useState(false)
@@ -54,8 +63,10 @@ export function FriendsChatSection({ currentUser, activeRouteMeta = null, onSear
     if (!currentUser) return
     if (!silent) setLoadingFriends(true)
     try {
-      const list = await apiGetFriends()
-      setFriends(list)
+      const data = await apiGetFriendsData()
+      setFriends(data.friends || [])
+      setIncomingRequests(data.incomingRequests || [])
+      setOutgoingRequests(data.outgoingRequests || [])
     } catch (err) {
       if (!silent) {
         setFriendNotice({ type: 'error', text: err.message || 'Не удалось загрузить друзей' })
@@ -92,7 +103,7 @@ export function FriendsChatSection({ currentUser, activeRouteMeta = null, onSear
     if (!selectedFriend) return
     loadThread(selectedFriend)
     const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && navigator.onLine !== false) {
         loadThread(selectedFriend, { silent: true })
       }
     }, 6500)
@@ -104,7 +115,7 @@ export function FriendsChatSection({ currentUser, activeRouteMeta = null, onSear
       shouldScrollBottomRef.current = false
       chatEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
     }
-  }, [messages])
+  }, [messages, failedMessages])
 
   async function handleLoadOlder() {
     if (!selectedFriend || loadingOlder || messages.length === 0) return
@@ -127,24 +138,54 @@ export function FriendsChatSection({ currentUser, activeRouteMeta = null, onSear
     }
   }
 
-  async function handleAddFriend(e) {
+  async function handleRequestFriend(e) {
     e.preventDefault()
     const nick = friendNickname.trim()
     if (!nick || addingFriend) return
     setAddingFriend(true)
     setFriendNotice({ type: '', text: '' })
     try {
-      const added = await apiAddFriend(nick)
+      const res = await apiRequestFriend(nick)
       setFriendNickname('')
-      setFriends((prev) => {
-        if (prev.some((f) => f.id === added.id)) return prev
-        return [added, ...prev]
-      })
-      setFriendNotice({ type: 'ok', text: `${added.name} добавлен(а) в друзья` })
+      await refreshFriends(true)
+      if (res.status === 'accepted' && res.friend) {
+        setFriendNotice({ type: 'ok', text: `${res.friend.name} и вы теперь в друзьях!` })
+      } else if (res.request) {
+        setFriendNotice({ type: 'ok', text: `Запрос в друзья отправлен пользователю ${res.request.name}` })
+      }
     } catch (err) {
-      setFriendNotice({ type: 'error', text: err.message || 'Пользователь не найден' })
+      setFriendNotice({ type: 'error', text: err.message || 'Не удалось отправить запрос' })
     } finally {
       setAddingFriend(false)
+    }
+  }
+
+  async function handleAcceptRequest(friendId) {
+    setFriendNotice({ type: '', text: '' })
+    try {
+      const res = await apiAcceptFriendRequest(friendId)
+      await refreshFriends(true)
+      setFriendNotice({ type: 'ok', text: `${res.friend?.name || 'Пользователь'} добавлен(а) в друзья` })
+    } catch (err) {
+      setFriendNotice({ type: 'error', text: err.message || 'Ошибка принятия заявки' })
+    }
+  }
+
+  async function handleRejectRequest(friendId) {
+    try {
+      await apiRejectFriendRequest(friendId)
+      await refreshFriends(true)
+    } catch (err) {
+      setFriendNotice({ type: 'error', text: err.message || 'Ошибка отклонения заявки' })
+    }
+  }
+
+  async function handleCancelOutgoing(targetId) {
+    try {
+      await apiCancelFriendRequest(targetId)
+      await refreshFriends(true)
+    } catch (err) {
+      setFriendNotice({ type: 'error', text: err.message || 'Не удалось отменить запрос' })
     }
   }
 
@@ -155,6 +196,7 @@ export function FriendsChatSection({ currentUser, activeRouteMeta = null, onSear
       if (selectedFriend?.id === friendId) {
         setSelectedFriend(null)
         setMessages([])
+        setFailedMessages([])
       }
       setConfirmRemoveId(null)
     } catch (err) {
@@ -162,70 +204,90 @@ export function FriendsChatSection({ currentUser, activeRouteMeta = null, onSear
     }
   }
 
+  async function dispatchMessage({ receiverId, text, type, payload, clientMessageId }) {
+    setSending(true)
+    try {
+      const savedMsg = await apiSendMessage({ receiverId, text, type, payload, clientMessageId })
+      setFailedMessages((prev) => prev.filter((m) => m.clientMessageId !== clientMessageId))
+      shouldScrollBottomRef.current = true
+      setMessages((prev) => {
+        if (prev.some((m) => m.id === savedMsg.id || (m.clientMessageId && m.clientMessageId === savedMsg.clientMessageId))) {
+          return prev
+        }
+        return [...prev, savedMsg]
+      })
+      return true
+    } catch (err) {
+      setFailedMessages((prev) => {
+        if (prev.some((m) => m.clientMessageId === clientMessageId)) {
+          return prev.map((m) => m.clientMessageId === clientMessageId ? { ...m, error: err.message || 'Ошибка сети' } : m)
+        }
+        return [
+          ...prev,
+          {
+            clientMessageId,
+            receiverId,
+            text,
+            type,
+            payload,
+            error: err.message || 'Нет соединения'
+          }
+        ]
+      })
+      return false
+    } finally {
+      setSending(false)
+    }
+  }
+
   async function handleSendText(e) {
     e.preventDefault()
     const clean = messageText.trim()
     if (!selectedFriend || !clean || sending) return
-    setSending(true)
-    try {
-      const msg = await apiSendMessage({
-        receiverId: selectedFriend.id,
-        text: clean,
-        type: 'text'
-      })
-      setMessageText('')
-      shouldScrollBottomRef.current = true
-      setMessages((prev) => [...prev, msg])
-    } catch (err) {
-      setFriendNotice({ type: 'error', text: err.message || 'Не удалось отправить сообщение' })
-    } finally {
-      setSending(false)
-    }
+    const clientMessageId = `cmsg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+    setMessageText('')
+    await dispatchMessage({
+      receiverId: selectedFriend.id,
+      text: clean,
+      type: 'text',
+      payload: null,
+      clientMessageId
+    })
   }
 
   async function handleShareRoute() {
     if (!selectedFriend || !activeRouteMeta || sending) return
-    setSending(true)
-    try {
-      const msg = await apiSendMessage({
-        receiverId: selectedFriend.id,
-        text: `Маршрут: ${activeRouteMeta.startPoint} → ${activeRouteMeta.finishPoint}`,
-        type: 'route',
-        payload: activeRouteMeta
-      })
-      shouldScrollBottomRef.current = true
-      setMessages((prev) => [...prev, msg])
-    } catch (err) {
-      setFriendNotice({ type: 'error', text: err.message || 'Не удалось отправить маршрут' })
-    } finally {
-      setSending(false)
-    }
+    const clientMessageId = `cmsg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+    await dispatchMessage({
+      receiverId: selectedFriend.id,
+      text: `Маршрут: ${activeRouteMeta.startPoint} → ${activeRouteMeta.finishPoint}`,
+      type: 'route',
+      payload: activeRouteMeta,
+      clientMessageId
+    })
   }
 
   async function handleShareStats() {
     if (!selectedFriend || !currentUser || sending) return
-    setSending(true)
-    try {
-      const payload = {
-        total_distance: Number(currentUser.total_distance) || 0,
-        total_rides: Number(currentUser.total_rides) || 0,
-        total_minutes: Number(currentUser.total_minutes) || 0,
-        max_speed: Number(currentUser.max_speed) || 0
-      }
-      const msg = await apiSendMessage({
-        receiverId: selectedFriend.id,
-        text: `Моя статистика VeloQuest: ${payload.total_distance} км за ${payload.total_rides} поездок`,
-        type: 'stats',
-        payload
-      })
-      shouldScrollBottomRef.current = true
-      setMessages((prev) => [...prev, msg])
-    } catch (err) {
-      setFriendNotice({ type: 'error', text: err.message || 'Не удалось отправить статистику' })
-    } finally {
-      setSending(false)
+    const clientMessageId = `cmsg_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+    const payload = {
+      total_distance: Number(currentUser.total_distance) || 0,
+      total_rides: Number(currentUser.total_rides) || 0,
+      total_minutes: Number(currentUser.total_minutes) || 0,
+      max_speed: Number(currentUser.max_speed) || 0
     }
+    await dispatchMessage({
+      receiverId: selectedFriend.id,
+      text: `Моя статистика VeloQuest: ${payload.total_distance} км за ${payload.total_rides} поездок`,
+      type: 'stats',
+      payload,
+      clientMessageId
+    })
   }
+
+  const threadFailed = selectedFriend
+    ? failedMessages.filter((m) => m.receiverId === selectedFriend.id)
+    : []
 
   return (
     <section className="vq-card social-section" aria-label="Друзья и сообщения">
@@ -234,7 +296,7 @@ export function FriendsChatSection({ currentUser, activeRouteMeta = null, onSear
           <Users size={20} className="social-icon-accent" />
           <div>
             <h3>Друзья и велочат</h3>
-            <p className="social-subtitle">Общайтесь и делитесь безопасными маршрутами</p>
+            <p className="social-subtitle">Добавляйте райдеров по подтверждению заявки и делитесь маршрутами</p>
           </div>
         </div>
         <button
@@ -255,7 +317,7 @@ export function FriendsChatSection({ currentUser, activeRouteMeta = null, onSear
         </div>
       )}
 
-      <form className="social-add-form" onSubmit={handleAddFriend}>
+      <form className="social-add-form" onSubmit={handleRequestFriend}>
         <input
           type="text"
           className="vq-input"
@@ -266,9 +328,68 @@ export function FriendsChatSection({ currentUser, activeRouteMeta = null, onSear
         />
         <button type="submit" className="vq-btn-primary" disabled={addingFriend || !friendNickname.trim()}>
           <UserPlus size={16} />
-          <span>{addingFriend ? 'Поиск...' : 'Добавить'}</span>
+          <span>{addingFriend ? 'Отправка...' : 'Отправить заявку'}</span>
         </button>
       </form>
+
+      {incomingRequests.length > 0 && !selectedFriend && (
+        <div className="friend-requests-block">
+          <h4 className="requests-subtitle">Входящие заявки ({incomingRequests.length})</h4>
+          {incomingRequests.map((reqUser) => (
+            <div key={`in-${reqUser.id}`} className="friend-row-card request-card">
+              <div className="friend-row-main">
+                <div className="social-avatar">{reqUser.name?.slice(0, 1).toUpperCase() || 'V'}</div>
+                <div className="friend-row-info">
+                  <strong>{reqUser.name}</strong>
+                  <span className="friend-row-meta">@{reqUser.username} · {reqUser.bikeModel || 'Велосипед'}</span>
+                </div>
+              </div>
+              <div className="friend-row-actions">
+                <button
+                  type="button"
+                  className="vq-btn-primary"
+                  onClick={() => handleAcceptRequest(reqUser.id)}
+                >
+                  <Check size={14} />
+                  <span>Принять</span>
+                </button>
+                <button
+                  type="button"
+                  className="vq-btn-ghost danger-text"
+                  onClick={() => handleRejectRequest(reqUser.id)}
+                  aria-label="Отклонить заявку"
+                >
+                  <X size={15} />
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {outgoingRequests.length > 0 && !selectedFriend && (
+        <div className="friend-requests-block">
+          <h4 className="requests-subtitle">Исходящие заявки ({outgoingRequests.length})</h4>
+          {outgoingRequests.map((outUser) => (
+            <div key={`out-${outUser.id}`} className="friend-row-card request-card">
+              <div className="friend-row-main">
+                <div className="social-avatar">{outUser.name?.slice(0, 1).toUpperCase() || 'V'}</div>
+                <div className="friend-row-info">
+                  <strong>{outUser.name}</strong>
+                  <span className="friend-row-meta">@{outUser.username} · Ожидает ответа</span>
+                </div>
+              </div>
+              <button
+                type="button"
+                className="vq-btn-secondary"
+                onClick={() => handleCancelOutgoing(outUser.id)}
+              >
+                Отменить
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {selectedFriend ? (
         <div className="chat-thread-shell">
@@ -311,57 +432,78 @@ export function FriendsChatSection({ currentUser, activeRouteMeta = null, onSear
                 <Loader2 size={22} className="spin" />
                 <span>Загружаем переписку...</span>
               </div>
-            ) : messages.length === 0 ? (
+            ) : messages.length === 0 && threadFailed.length === 0 ? (
               <div className="chat-empty-state">
                 <MessageCircle size={26} />
                 <span>Напишите первое сообщение или отправьте маршрут</span>
               </div>
             ) : (
-              messages.map((msg) => {
-                const isMine = msg.senderId === currentUser.id
-                return (
-                  <div key={msg.id} className={`chat-bubble-row ${isMine ? 'mine' : 'theirs'}`}>
-                    <div className={`chat-bubble ${isMine ? 'mine' : 'theirs'}`}>
-                      {msg.type === 'route' && msg.payload ? (
-                        <div className="chat-rich-card">
-                          <div className="chat-rich-title">
-                            <MapPin size={14} />
-                            <span>Маршрут VeloQuest</span>
+              <>
+                {messages.map((msg) => {
+                  const isMine = msg.senderId === currentUser.id
+                  return (
+                    <div key={msg.id} className={`chat-bubble-row ${isMine ? 'mine' : 'theirs'}`}>
+                      <div className={`chat-bubble ${isMine ? 'mine' : 'theirs'}`}>
+                        {msg.type === 'route' && msg.payload ? (
+                          <div className="chat-rich-card">
+                            <div className="chat-rich-title">
+                              <MapPin size={14} />
+                              <span>Маршрут VeloQuest</span>
+                            </div>
+                            <div className="chat-rich-body">
+                              <strong>{msg.payload.startPoint} → {msg.payload.finishPoint}</strong>
+                              <span>{msg.payload.distance} км · ~{msg.payload.time} мин</span>
+                            </div>
+                            {onSearchRouteFromChat && msg.payload.finishPoint && (
+                              <button
+                                type="button"
+                                className="chat-rich-action"
+                                onClick={() => onSearchRouteFromChat(msg.payload)}
+                              >
+                                Найти на карте
+                              </button>
+                            )}
                           </div>
-                          <div className="chat-rich-body">
-                            <strong>{msg.payload.startPoint} → {msg.payload.finishPoint}</strong>
-                            <span>{msg.payload.distance} км · ~{msg.payload.time} мин</span>
+                        ) : msg.type === 'stats' && msg.payload ? (
+                          <div className="chat-rich-card">
+                            <div className="chat-rich-title">
+                              <Award size={14} />
+                              <span>Статистика заездов</span>
+                            </div>
+                            <div className="chat-rich-stats">
+                              <span>Дистанция: <b>{msg.payload.total_distance} км</b></span>
+                              <span>Поездок: <b>{msg.payload.total_rides}</b></span>
+                              <span>Макс: <b>{msg.payload.max_speed} км/ч</b></span>
+                            </div>
                           </div>
-                          {onSearchRouteFromChat && msg.payload.finishPoint && (
-                            <button
-                              type="button"
-                              className="chat-rich-action"
-                              onClick={() => onSearchRouteFromChat(msg.payload)}
-                            >
-                              Найти на карте
-                            </button>
-                          )}
-                        </div>
-                      ) : msg.type === 'stats' && msg.payload ? (
-                        <div className="chat-rich-card">
-                          <div className="chat-rich-title">
-                            <Award size={14} />
-                            <span>Статистика заездов</span>
-                          </div>
-                          <div className="chat-rich-stats">
-                            <span>Дистанция: <b>{msg.payload.total_distance} км</b></span>
-                            <span>Поездок: <b>{msg.payload.total_rides}</b></span>
-                            <span>Макс: <b>{msg.payload.max_speed} км/ч</b></span>
-                          </div>
-                        </div>
-                      ) : (
-                        <p className="chat-msg-text">{msg.text}</p>
-                      )}
-                      <span className="chat-msg-time">{formatMsgTime(msg.createdAt)}</span>
+                        ) : (
+                          <p className="chat-msg-text">{msg.text}</p>
+                        )}
+                        <span className="chat-msg-time">{formatMsgTime(msg.createdAt)}</span>
+                      </div>
+                    </div>
+                  )
+                })}
+
+                {threadFailed.map((fMsg) => (
+                  <div key={fMsg.clientMessageId} className="chat-bubble-row mine">
+                    <div className="chat-bubble mine failed">
+                      <p className="chat-msg-text">{fMsg.text}</p>
+                      <div className="chat-failed-footer">
+                        <span>Не отправлено ({fMsg.error})</span>
+                        <button
+                          type="button"
+                          className="chat-retry-btn"
+                          onClick={() => dispatchMessage(fMsg)}
+                          disabled={sending}
+                        >
+                          <RotateCcw size={12} /> Повторить
+                        </button>
+                      </div>
                     </div>
                   </div>
-                )
-              })
+                ))}
+              </>
             )}
             <div ref={chatEndRef} />
           </div>
@@ -403,7 +545,7 @@ export function FriendsChatSection({ currentUser, activeRouteMeta = null, onSear
           ) : friends.length === 0 ? (
             <div className="chat-empty-state">
               <Users size={24} />
-              <span>У вас пока нет добавленных друзей. Найдите райдера по нику выше!</span>
+              <span>У вас пока нет подтверждённых друзей. Отправьте заявку по нику выше!</span>
             </div>
           ) : (
             friends.map((friend) => (

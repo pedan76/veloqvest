@@ -1,4 +1,4 @@
-const CACHE_VERSION = 'vq-static-v2'
+const CACHE_VERSION = 'vq-static-v3'
 const PRECACHE_URLS = [
   '/',
   '/index.html',
@@ -29,52 +29,74 @@ self.addEventListener('activate', (event) => {
   )
 })
 
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') {
+    self.skipWaiting()
+  }
+})
+
 self.addEventListener('fetch', (event) => {
   const { request } = event
   if (request.method !== 'GET') return
 
-  const url = new URL(request.url)
+  let url
+  try {
+    url = new URL(request.url)
+  } catch {
+    return
+  }
 
-  // Never cache private API responses, auth endpoints, or external routing requests
+  // Strictly never cache private API calls, auth endpoints, or external map/router hosts
   if (url.origin !== self.location.origin || url.pathname.startsWith('/api')) {
     return
   }
 
-  // Immutable hashed Vite bundles
+  // Immutable Vite asset bundles
   if (url.pathname.startsWith('/assets/')) {
     event.respondWith(
-      caches.match(request).then((cached) => {
-        if (cached) return cached
-        return fetch(request).then((response) => {
-          if (response && response.status === 200 && response.type === 'basic') {
-            const copy = response.clone()
-            caches.open(CACHE_VERSION).then((c) => c.put(request, copy))
-          }
-          return response
+      caches
+        .match(request)
+        .then((cached) => {
+          if (cached) return cached
+          return fetch(request).then((response) => {
+            if (response && response.status === 200 && response.type === 'basic') {
+              const copy = response.clone()
+              caches.open(CACHE_VERSION).then((c) => c.put(request, copy)).catch(() => {})
+            }
+            return response
+          })
         })
-      })
+        .catch(() => fetch(request))
     )
     return
   }
 
-  // Navigation requests: network first with cached offline fallback
+  // Navigation HTML: network first so client stays aligned with updated backend API
   if (request.mode === 'navigate') {
     event.respondWith(
       fetch(request)
         .then((response) => {
           if (response && response.status === 200) {
             const copy = response.clone()
-            caches.open(CACHE_VERSION).then((c) => c.put('/index.html', copy))
+            caches.open(CACHE_VERSION).then((c) => c.put('/index.html', copy)).catch(() => {})
           }
           return response
         })
-        .catch(() => caches.match('/index.html').then((cached) => cached || caches.match('/offline.html')))
+        .catch(() =>
+          caches
+            .match('/index.html')
+            .then((cached) => cached || caches.match('/offline.html'))
+            .catch(() => caches.match('/offline.html'))
+        )
     )
     return
   }
 
-  // Static public files
+  // Static public shell resources with safe fallback
   event.respondWith(
-    caches.match(request).then((cached) => cached || fetch(request))
+    caches
+      .match(request)
+      .then((cached) => cached || fetch(request))
+      .catch(() => fetch(request))
   )
 })

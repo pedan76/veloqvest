@@ -68,6 +68,7 @@ import {
   apiGetTrustedDevices,
   apiRevokeTrustedDevice,
   apiUpdateProfile,
+  apiSaveSettings,
   apiGetRoutes,
   apiGetUserStats,
   apiSaveRoute,
@@ -95,10 +96,15 @@ import {
   estimateBikeDurationMinutes
 } from './utils/elevation.js'
 import {
-  buildRouteTileQueue,
-  ROUTE_TILE_IMAGE_CACHE,
-  MAX_CACHED_ROUTE_TILES
+  getTileProviderConfig,
+  TILE_PROVIDERS
 } from './utils/tileCache.js'
+import { evaluateGpsSample } from './utils/gpsFilter.js'
+import {
+  enqueueOfflineRide,
+  flushOfflineRideQueue,
+  getOfflineRideQueue
+} from './utils/offlineQueue.js'
 import {
   markerIcons,
   makeIcon,
@@ -150,7 +156,13 @@ function App() {
   const [gpsStatus, setGpsStatus] = useState('idle')
   const [gpsAccuracyM, setGpsAccuracyM] = useState(null)
   const [trustedDevices, setTrustedDevices] = useState([])
+  const [isOnline, setIsOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine !== false : true))
+  const [tileProviderId, setTileProviderId] = useState('osm')
+  const [mapTilesWarning, setMapTilesWarning] = useState('')
+  const [swUpdateAvailable, setSwUpdateAvailable] = useState(false)
+  const [pendingSyncCount, setPendingSyncCount] = useState(() => getOfflineRideQueue().length)
 
+  const tileErrorStreakRef = useRef(0)
   const routeAbortRef = useRef(null)
   const routeReqIdRef = useRef(0)
   const routeCoordinatesRef = useRef([])
@@ -613,6 +625,9 @@ function App() {
           setUsername(me.name)
           setEditName(me.name)
           setEditBikeModel(me.bikeModel || 'Горный MTB')
+          if (me.settings?.routeMode && ['bikelanes', 'comfortable', 'fast'].includes(me.settings.routeMode)) {
+            setRouteMode(me.settings.routeMode)
+          }
           setServerStats({
             total_distance: me.total_distance || 0,
             total_rides: me.total_rides || 0,
@@ -634,12 +649,15 @@ function App() {
     return () => { active = false }
   }, [])
 
-  // Persist route mode and keep coordinate ref synced for live off-route monitor
+  // Persist route mode + sync preferences to server if logged in
   useEffect(() => {
     try {
       localStorage.setItem('vq_route_mode', routeMode)
     } catch { }
-  }, [routeMode])
+    if (currentUser?.id && navigator.onLine !== false) {
+      apiSaveSettings({ theme, routeMode }).catch(() => { })
+    }
+  }, [routeMode, theme, currentUser?.id])
 
   useEffect(() => {
     routeCoordinatesRef.current = routeCoordinates
@@ -850,6 +868,8 @@ function App() {
   const [prevPos, setPrevPos] = useState(null)
   const [prevTime, setPrevTime] = useState(null)
   const [rideSeconds, setRideSeconds] = useState(0)
+  const [movingSeconds, setMovingSeconds] = useState(0)
+  const [pausedSeconds, setPausedSeconds] = useState(0)
   const [rideDistanceKm, setRideDistanceKm] = useState(0)
   const [isCockpitOpen, setIsCockpitOpen] = useState(false)
   const [recordedTrack, setRecordedTrack] = useState([])
@@ -861,76 +881,86 @@ function App() {
   const prevPosRef = useRef(null)
   const watchIdRef = useRef(null)
   const restoredSessionRef = useRef(false)
-  const lastTilePreloadPosRef = useRef(null)
-  const lastTilePreloadRouteKeyRef = useRef('')
+  const activeRideIdRef = useRef('')
+  const finishingRideRef = useRef(false)
+  const isMovingNowRef = useRef(false)
+  const recentSpeedsRef = useRef([])
+  const lastGpsFixAtRef = useRef(0)
 
-  // Фоновая предзагрузка OSM-тайлов вдоль построенного маршрута
-  useEffect(() => {
-    if (!Array.isArray(routeCoordinates) || routeCoordinates.length < 2) {
-      lastTilePreloadPosRef.current = null
-      lastTilePreloadRouteKeyRef.current = ''
-      return
-    }
-
-    const firstPt = routeCoordinates[0]
-    const lastPt = routeCoordinates[routeCoordinates.length - 1]
-    const routeKey = `${routeCoordinates.length}:${firstPt?.[0]},${firstPt?.[1]}:${lastPt?.[0]},${lastPt?.[1]}`
-    const routeChanged = routeKey !== lastTilePreloadRouteKeyRef.current
-
-    const anchorPos = currentLocation || firstPt
-    if (!routeChanged && lastTilePreloadPosRef.current && anchorPos) {
-      const movedKm = calculateDistance(lastTilePreloadPosRef.current, anchorPos)
-      if (movedKm < 0.22) return
-    }
-    lastTilePreloadRouteKeyRef.current = routeKey
-    lastTilePreloadPosRef.current = anchorPos
-
-    const queue = buildRouteTileQueue(routeCoordinates, anchorPos, tracking ? 90 : 120)
-    if (queue.length === 0) return
-
-    let cancelled = false
-    let nextIdx = 0
-    const waveTotal = queue.length
-
-    const workers = Array.from({ length: Math.min(4, waveTotal) }, async () => {
-      while (!cancelled) {
-        const idx = nextIdx++
-        if (idx >= waveTotal) break
-        const item = queue[idx]
-        await new Promise(resolve => {
-          const img = new Image()
-          img.referrerPolicy = 'strict-origin-when-cross-origin'
-          img.decoding = 'async'
-          const finish = ok => {
-            if (ok) {
-              if (ROUTE_TILE_IMAGE_CACHE.size >= MAX_CACHED_ROUTE_TILES) {
-                const oldestKey = ROUTE_TILE_IMAGE_CACHE.keys().next().value
-                if (oldestKey) ROUTE_TILE_IMAGE_CACHE.delete(oldestKey)
-              }
-              ROUTE_TILE_IMAGE_CACHE.set(item.key, img)
-            }
-            resolve()
-          }
-          img.onload = () => finish(true)
-          img.onerror = () => finish(false)
-          img.src = item.url
-        })
+  const handleTileError = useCallback(() => {
+    tileErrorStreakRef.current += 1
+    if (tileErrorStreakRef.current >= 6) {
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setMapTilesWarning('Нет подключения к интернету: загрузка новых участков карты приостановлена.')
+      } else if (tileProviderId === 'osm') {
+        setTileProviderId('cyclosm')
+        tileErrorStreakRef.current = 0
+        setMapTilesWarning('Основной сервер карт временно недоступен — переключено на резервный слой CyclOSM.')
+      } else {
+        setMapTilesWarning('Картографический сервис временно отвечает с задержкой. Попробуйте позже.')
       }
-    })
+    }
+  }, [tileProviderId])
 
-    Promise.all(workers).catch(() => { })
+  const handleTileLoad = useCallback(() => {
+    tileErrorStreakRef.current = 0
+    setMapTilesWarning(prev => (prev ? '' : prev))
+  }, [])
+
+  // Отслеживание онлайн/офлайн состояния, PWA обновлений и автосинхронизации отложенных поездок
+  useEffect(() => {
+    const syncPendingRides = () => {
+      if (navigator.onLine === false || !currentUser?.id) return
+      flushOfflineRideQueue(apiSaveRoute).then(res => {
+        setPendingSyncCount(res.remaining)
+        if (res.synced > 0) {
+          loadUserRoutes(currentUser)
+          loadUserStats(currentUser)
+        }
+      }).catch(() => { })
+    }
+
+    const onOnline = () => {
+      setIsOnline(true)
+      setMapTilesWarning('')
+      syncPendingRides()
+    }
+    const onOffline = () => {
+      setIsOnline(false)
+    }
+    const onSwUpdate = () => setSwUpdateAvailable(true)
+
+    window.addEventListener('online', onOnline)
+    window.addEventListener('offline', onOffline)
+    window.addEventListener('vq-sw-update-ready', onSwUpdate)
+
+    if (navigator.onLine !== false && currentUser?.id) {
+      syncPendingRides()
+    }
 
     return () => {
-      cancelled = true
+      window.removeEventListener('online', onOnline)
+      window.removeEventListener('offline', onOffline)
+      window.removeEventListener('vq-sw-update-ready', onSwUpdate)
     }
-  }, [routeCoordinates, currentLocation, tracking, isCockpitOpen])
+  }, [currentUser?.id])
 
-  // Таймер времени текущей поездки
+  // Таймер времени текущей поездки, раздельный учёт движения/остановок и контроль потери GPS
   useEffect(() => {
     let interval = null
     if (tracking) {
       interval = setInterval(() => {
         setRideSeconds(s => s + 1)
+        if (isMovingNowRef.current) {
+          setMovingSeconds(m => m + 1)
+        } else {
+          setPausedSeconds(p => p + 1)
+        }
+        if (lastGpsFixAtRef.current > 0 && Date.now() - lastGpsFixAtRef.current > 14000) {
+          setGpsStatus('none')
+          setSpeed(0)
+          isMovingNowRef.current = false
+        }
       }, 1000)
     }
     return () => {
@@ -1671,11 +1701,12 @@ function App() {
     }
   }
 
-  // Выход из профиля с отзывом серверной сессии
+  // Выход из профиля с отзывом серверной сессии и очисткой приватного кэша
   async function handleLogout() {
     try {
       await apiLogout()
     } catch { }
+    const exitingUserId = currentUser?.id
     setCurrentUser(null)
     setServerStats(null)
     setTrustedDevices([])
@@ -1686,6 +1717,12 @@ function App() {
     try {
       localStorage.removeItem('veloquest_user')
       localStorage.removeItem('veloquest_active_ride')
+      localStorage.removeItem('vq_offline_rides_queue')
+      if (exitingUserId) {
+        localStorage.removeItem('veloquest_saved_routes_' + exitingUserId)
+        localStorage.removeItem('veloquest_stats_' + exitingUserId)
+      }
+      setPendingSyncCount(0)
     } catch { }
     setRestoredRideToast(false)
     setAuthMode('login')
@@ -1694,22 +1731,40 @@ function App() {
   }
 
   const startTracking = useCallback((isResume = false) => {
-    if (!navigator.geolocation) return
+    if (!navigator.geolocation) {
+      setLocationError('Браузер не поддерживает геолокацию.')
+      return
+    }
+    if (watchIdRef.current !== null && isResume) {
+      // Prevent duplicate concurrent GPS subscriptions if watcher is already active
+      return
+    }
+    finishingRideRef.current = false
     setTracking(true)
     setSpeed(0)
     setStopConfirming(false)
+    lastGpsFixAtRef.current = Date.now()
 
     if (!isResume) {
+      activeRideIdRef.current = `ride_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
       setMaxSpeed(0)
       setRideSeconds(0)
+      setMovingSeconds(0)
+      setPausedSeconds(0)
       setRideDistanceKm(0)
       setPrevPos(null)
       setPrevTime(null)
       prevPosRef.current = null
       prevTimeRef.current = null
+      isMovingNowRef.current = false
+      recentSpeedsRef.current = []
       setRecordedTrack([])
     } else {
+      if (!activeRideIdRef.current) {
+        activeRideIdRef.current = `ride_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+      }
       prevTimeRef.current = Date.now()
+      isMovingNowRef.current = false
     }
 
     // Если уже был активный watchPosition — аккуратно останавливаем его перед новым запуском
@@ -1762,11 +1817,22 @@ function App() {
             const lastPos = prevPosRef.current
             const lastTime = prevTimeRef.current
 
-            setGpsAccuracyM(accuracy > 0 ? accuracy : null)
-            setGpsStatus(accuracy <= 25 ? 'good' : accuracy <= 90 ? 'weak' : 'none')
+            lastGpsFixAtRef.current = now
 
-            // Отсеиваем слишком грубые координаты, если уже есть валидная точка
-            if (lastPos && accuracy > 150) {
+            const sample = evaluateGpsSample({
+              prevCoord: lastPos,
+              prevTimestamp: lastTime,
+              nextCoord: coords,
+              nextTimestamp: now,
+              accuracyM: accuracy,
+              sensorSpeedMs: pos.coords.speed,
+              recentSpeedsKmh: recentSpeedsRef.current
+            })
+
+            setGpsAccuracyM(accuracy > 0 ? accuracy : null)
+            setGpsStatus(sample.gpsStatus || 'weak')
+
+            if (sample.ignored) {
               return
             }
 
@@ -1791,61 +1857,49 @@ function App() {
               }
             }
 
-            const dist = lastPos ? calculateDistance(lastPos, coords) : 0
-            const dtHours = lastTime ? Math.max((now - lastTime) / 3600000, 0) : 0
-            const impliedKmh = dtHours > 0 ? dist / dtHours : 0
-            const isTeleportSpike = Boolean(
-              lastPos && (
-                (dtHours < 3 / 3600 && dist > 0.08) ||
-                (dtHours > 0 && impliedKmh > 75)
-              )
-            )
+            if (sample.isSpike) {
+              // Не сбрасываем lastPos на телепорт-скачке, чтобы следующая валидная точка считалась верно
+              prevTimeRef.current = now
+              setSpeed(0)
+              isMovingNowRef.current = false
+              return
+            }
 
-            // Добавляем точку в трек только при реальном велосипедном перемещении (3 м .. 75 км/ч)
-            if (!isTeleportSpike) {
+            isMovingNowRef.current = Boolean(sample.isMoving)
+
+            if (sample.isMoving) {
               setRecordedTrack(track => {
                 if (track.length === 0) return [coords]
                 const last = track[track.length - 1]
                 const d = calculateDistance(last, coords)
-                if (d >= 0.003) {
+                if (d >= 0.004) {
                   return [...track, coords]
                 }
                 return track
               })
-            }
 
-            const hasSensorSpeed =
-              pos.coords.speed !== null &&
-              pos.coords.speed !== undefined &&
-              pos.coords.speed >= 0
-            const sensorKmh = hasSensorSpeed ? Math.round(pos.coords.speed * 3.6) : null
-
-            if (sensorKmh !== null && sensorKmh <= 75) {
-              setSpeed(sensorKmh)
-              setMaxSpeed(prev => Math.max(prev, sensorKmh))
-            }
-
-            if (lastPos && lastTime) {
-              if (!isTeleportSpike && dist > 0.003) {
-                setRideDistanceKm(d => d + dist)
+              if (lastPos && lastTime && sample.deltaKm > 0) {
+                setRideDistanceKm(d => d + sample.deltaKm)
               }
+
+              setSpeed(sample.speedKmh)
+              if (sample.speedKmh > 0) {
+                recentSpeedsRef.current = [...recentSpeedsRef.current.slice(-4), sample.speedKmh]
+                setMaxSpeed(m => Math.max(m, sample.speedKmh))
+              }
+
               if (
                 typeof pos.coords.heading === 'number' &&
                 !Number.isNaN(pos.coords.heading) &&
                 (pos.coords.speed || 0) >= 1.2
               ) {
                 setGpsHeadingDeg(pos.coords.heading)
-              } else if (!isTeleportSpike && dist >= 0.008) {
+              } else if (lastPos && sample.deltaKm >= 0.008) {
                 setGpsHeadingDeg(calculateBearingDeg(lastPos, coords))
               }
-
-              if (!hasSensorSpeed || (sensorKmh !== null && sensorKmh > 75)) {
-                const kmh = !isTeleportSpike && dtHours > 0 ? Math.min(Math.round(impliedKmh), 75) : 0
-                setSpeed(kmh)
-                if (kmh > 0) {
-                  setMaxSpeed(m => Math.max(m, kmh))
-                }
-              }
+            } else {
+              // Остановка велосипедиста — не накручиваем дистанцию из-за дрейфа GPS
+              setSpeed(0)
             }
 
             prevPosRef.current = coords
@@ -1892,11 +1946,16 @@ function App() {
     setSpeed(0)
     setMaxSpeed(0)
     setRideSeconds(0)
+    setMovingSeconds(0)
+    setPausedSeconds(0)
     setRideDistanceKm(0)
     setPrevPos(null)
     setPrevTime(null)
     prevTimeRef.current = null
     prevPosRef.current = null
+    activeRideIdRef.current = ''
+    isMovingNowRef.current = false
+    recentSpeedsRef.current = []
     setRecordedTrack([])
     setStopConfirming(false)
     setRestoredRideToast(false)
@@ -1931,8 +1990,15 @@ function App() {
           if (Array.isArray(savedRide.recordedTrack) && savedRide.recordedTrack.length > 0) {
             setRecordedTrack(savedRide.recordedTrack)
           }
+          if (savedRide.rideId) activeRideIdRef.current = savedRide.rideId
           if (typeof savedRide.rideSeconds === 'number' && savedRide.rideSeconds > 0) {
             setRideSeconds(savedRide.rideSeconds)
+          }
+          if (typeof savedRide.movingSeconds === 'number' && savedRide.movingSeconds > 0) {
+            setMovingSeconds(savedRide.movingSeconds)
+          }
+          if (typeof savedRide.pausedSeconds === 'number' && savedRide.pausedSeconds > 0) {
+            setPausedSeconds(savedRide.pausedSeconds)
           }
           if (typeof savedRide.rideDistanceKm === 'number' && savedRide.rideDistanceKm > 0) {
             setRideDistanceKm(savedRide.rideDistanceKm)
@@ -1983,9 +2049,12 @@ function App() {
     if (tracking || (recordedTrack.length > 0 && rideSeconds > 0)) {
       try {
         const payload = {
+          rideId: activeRideIdRef.current || '',
           tracking,
           isCockpitOpen,
           rideSeconds,
+          movingSeconds,
+          pausedSeconds,
           rideDistanceKm,
           maxSpeed,
           recordedTrack,
@@ -2010,6 +2079,8 @@ function App() {
     tracking,
     isCockpitOpen,
     rideSeconds,
+    movingSeconds,
+    pausedSeconds,
     rideDistanceKm,
     maxSpeed,
     recordedTrack,
@@ -2033,9 +2104,12 @@ function App() {
       if (tracking || (recordedTrack.length > 0 && rideSeconds > 0)) {
         try {
           const payload = {
+            rideId: activeRideIdRef.current || '',
             tracking,
             isCockpitOpen,
             rideSeconds,
+            movingSeconds,
+            pausedSeconds,
             rideDistanceKm,
             maxSpeed,
             recordedTrack,
@@ -2057,16 +2131,28 @@ function App() {
         } catch (e) { }
       }
     }
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'hidden') {
+        handleSaveBeforeUnload()
+      } else if (document.visibilityState === 'visible' && tracking) {
+        prevTimeRef.current = Date.now()
+        lastGpsFixAtRef.current = Date.now()
+      }
+    }
     window.addEventListener('beforeunload', handleSaveBeforeUnload)
     window.addEventListener('pagehide', handleSaveBeforeUnload)
+    document.addEventListener('visibilitychange', handleVisibilityChange)
     return () => {
       window.removeEventListener('beforeunload', handleSaveBeforeUnload)
       window.removeEventListener('pagehide', handleSaveBeforeUnload)
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
     }
   }, [
     tracking,
     isCockpitOpen,
     rideSeconds,
+    movingSeconds,
+    pausedSeconds,
     rideDistanceKm,
     maxSpeed,
     recordedTrack,
@@ -2100,8 +2186,12 @@ function App() {
     finishAndSaveRide()
   }
 
-  // Завершение и автоматическое сохранение пройденного маршрута в базу данных
+  // Завершение и автоматическое сохранение пройденного маршрута с защитой от дублей и офлайн-очередью
   async function finishAndSaveRide() {
+    if (finishingRideRef.current) return
+    finishingRideRef.current = true
+    isMovingNowRef.current = false
+
     if (watchIdRef.current !== null) {
       try {
         navigator.geolocation.clearWatch(watchIdRef.current)
@@ -2121,23 +2211,25 @@ function App() {
     } catch { }
 
     const trackPoints = recordedTrack
-    // В статистику и историю идёт ТОЛЬКО реально пройденное по GPS расстояние
+    // В статистику и историю идёт ТОЛЬКО реально пройденное в движении GPS расстояние
     const totalDist = rideDistanceKm > 0
       ? parseFloat(rideDistanceKm.toFixed(2))
       : 0
 
-    const totalMinutes = Math.max(1, Math.round(rideSeconds / 60))
+    const activeDurSec = movingSeconds > 0 ? movingSeconds : rideSeconds
+    const totalMinutes = Math.max(1, Math.round(activeDurSec / 60))
     const nowTimeStr = new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })
     const nowDateStr = new Date().toLocaleDateString('ru-RU', { day: 'numeric', month: 'short' })
+    const rideId = activeRideIdRef.current || `ride_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`
+    activeRideIdRef.current = ''
 
     if (totalDist >= 0.03 && trackPoints.length >= 2) {
       const startP = trackPoints[0] || currentLocation || BISHKEK
       const finishP = trackPoints[trackPoints.length - 1] || currentLocation || BISHKEK
-
       const currentMaxSpeed = Math.round(maxSpeed || 0)
 
       const savedRide = {
-        id: 'ride_' + Date.now(),
+        id: rideId,
         userId: currentUser?.id || 'guest',
         start: startP,
         mid: null,
@@ -2166,7 +2258,9 @@ function App() {
           } catch { }
           loadUserStats(currentUser)
         } catch (err) {
-          console.warn('Ошибка сохранения заезда в SQLite:', err.message)
+          console.warn('Нет связи с сервером — заезд поставлен в офлайн-очередь:', err.message)
+          const q = enqueueOfflineRide(savedRide)
+          setPendingSyncCount(q.length)
           setSavedRoutes(prev => [savedRide, ...prev.filter(r => r.id !== savedRide.id)])
           try {
             const localKey = 'veloquest_saved_routes_' + currentUser.id
@@ -2439,6 +2533,27 @@ function App() {
                     <span className="map-panel-badge">Только велопути</span>
                   </div>
 
+                  {!isOnline && (
+                    <div className="vq-alert info" style={{ marginBottom: 10 }}>
+                      <Wifi size={15} />
+                      <span>Нет подключения к интернету: активная поездка сохраняется локально. Новые маршруты требуют сети.</span>
+                    </div>
+                  )}
+
+                  {pendingSyncCount > 0 && isOnline && (
+                    <div className="vq-alert info" style={{ marginBottom: 10 }}>
+                      <Loader2 size={14} className="spin" />
+                      <span>Ожидает синхронизации поездок: {pendingSyncCount}</span>
+                    </div>
+                  )}
+
+                  {mapTilesWarning && (
+                    <div className="vq-alert error" style={{ marginBottom: 10 }}>
+                      <AlertTriangle size={15} />
+                      <span>{mapTilesWarning}</span>
+                    </div>
+                  )}
+
                   {locationError && (
                     <p className="location-error">{locationError}</p>
                   )}
@@ -2490,7 +2605,7 @@ function App() {
 
                   {!finishPoint && !routeLoading && !routeError && (
                     <div className="map-empty-guide">
-                      <p>Нажмите на любую точку карты или найдите улицу и дом через поиск сверху — мы проложим безопасный маршрут по велодорожкам.</p>
+                      <p>Нажмите на карту или найдите улицу и дом через поиск сверху — мы построим оптимальный веломаршрут с учётом велодорожек и рельефа.</p>
                       <button
                         type="button"
                         className="vq-btn-secondary map-open-search-btn"
@@ -2681,15 +2796,20 @@ function App() {
                         maxZoom={19}
                         scrollWheelZoom={true}
                         zoomControl={false}
-                        attributionControl={false}
+                        attributionControl={true}
                       >
                         <TileLayer
-                          url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                          maxZoom={19}
-                          keepBuffer={8}
-                          updateWhenIdle={false}
+                          key={`main-tile-${tileProviderId}`}
+                          url={getTileProviderConfig(tileProviderId).url}
+                          attribution={getTileProviderConfig(tileProviderId).attribution}
+                          maxZoom={getTileProviderConfig(tileProviderId).maxZoom}
+                          keepBuffer={3}
+                          updateWhenIdle={true}
                           updateWhenZooming={false}
-                          updateInterval={120}
+                          eventHandlers={{
+                            tileerror: handleTileError,
+                            tileload: handleTileLoad
+                          }}
                         />
 
                         <MapController mapRef={mainMapRef} expanded={isMapExpanded} />
@@ -3196,6 +3316,26 @@ function App() {
                     </div>
 
                     <div className="filters-modal-body">
+                      <div className="tile-provider-picker">
+                        <span className="tile-provider-label">Источник карты</span>
+                        <div className="tile-provider-pills">
+                          {Object.values(TILE_PROVIDERS).map(tp => (
+                            <button
+                              key={tp.id}
+                              type="button"
+                              className={`tile-provider-btn ${tileProviderId === tp.id ? 'active' : ''}`}
+                              onClick={() => {
+                                setTileProviderId(tp.id)
+                                tileErrorStreakRef.current = 0
+                                setMapTilesWarning('')
+                              }}
+                            >
+                              {tp.name}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
                       <label className="filter-card-item">
                         <input
                           type="checkbox"
@@ -3295,9 +3435,12 @@ function App() {
                 maxSpeed={maxSpeed}
                 tracking={tracking}
                 rideSeconds={rideSeconds}
+                movingSeconds={movingSeconds}
+                pausedSeconds={pausedSeconds}
                 rideDistanceKm={rideDistanceKm}
                 gpsStatus={gpsStatus}
                 gpsAccuracyM={gpsAccuracyM}
+                isOnline={isOnline}
                 locationError={locationError}
                 stopConfirming={stopConfirming}
                 startTracking={startTracking}
@@ -3409,7 +3552,12 @@ function App() {
                     setAddressQuery(payload.finishPoint)
                   }
                 }}
-                onRoutesImported={() => loadUserRoutes(currentUser)}
+                onRoutesImported={(importedSettings) => {
+                  loadUserRoutes(currentUser)
+                  if (importedSettings?.routeMode && ['bikelanes', 'comfortable', 'fast'].includes(importedSettings.routeMode)) {
+                    setRouteMode(importedSettings.routeMode)
+                  }
+                }}
               />
             </Suspense>
           )}
@@ -3429,16 +3577,21 @@ function App() {
                   maxZoom={19}
                   scrollWheelZoom={true}
                   zoomControl={false}
-                  attributionControl={false}
+                  attributionControl={true}
                   className="cockpit-leaflet"
                 >
                   <TileLayer
-                    url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                    maxZoom={19}
-                    keepBuffer={8}
-                    updateWhenIdle={false}
+                    key={`cockpit-tile-${tileProviderId}`}
+                    url={getTileProviderConfig(tileProviderId).url}
+                    attribution={getTileProviderConfig(tileProviderId).attribution}
+                    maxZoom={getTileProviderConfig(tileProviderId).maxZoom}
+                    keepBuffer={3}
+                    updateWhenIdle={true}
                     updateWhenZooming={false}
-                    updateInterval={120}
+                    eventHandlers={{
+                      tileerror: handleTileError,
+                      tileload: handleTileLoad
+                    }}
                   />
                   <MapRotationController stageSize={stageSize} />
                   <MapCenter position={currentLocation} trigger={centerTrigger} followActive={tracking} hasRoute={routeCoordinates.length > 1} />
@@ -3823,6 +3976,36 @@ function App() {
         <div className="route-saved-toast">
           <CheckCircle2 size={18} color="#10b981" />
           <span>Маршрут сохранён</span>
+        </div>
+      )}
+
+      {/* Уведомление о доступном обновлении PWA */}
+      {swUpdateAvailable && (
+        <div className="restored-ride-banner" style={{ bottom: restoredRideToast ? '148px' : '84px' }}>
+          <div className="restored-ride-content">
+            <span className="restored-ride-badge">Обновление VeloQuest</span>
+            <span className="restored-ride-desc">Доступна новая стабильная версия приложения</span>
+          </div>
+          <div className="restored-ride-actions">
+            <button
+              type="button"
+              className="restored-ride-btn open"
+              onClick={() => {
+                window.dispatchEvent(new CustomEvent('vq-sw-apply-update'))
+                setSwUpdateAvailable(false)
+              }}
+            >
+              Обновить
+            </button>
+            <button
+              type="button"
+              className="restored-ride-close"
+              onClick={() => setSwUpdateAvailable(false)}
+              aria-label="Скрыть уведомление об обновлении"
+            >
+              <X size={15} />
+            </button>
+          </div>
         </div>
       )}
 

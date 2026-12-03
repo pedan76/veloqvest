@@ -40,42 +40,83 @@ export function getDeviceName() {
 }
 
 async function requestApi(path, options = {}) {
-  const { headers: customHeaders = {}, ...rest } = options
-  const res = await fetch(`${API_BASE}${path}`, {
-    credentials: 'include',
-    ...rest,
-    headers: {
-      'Content-Type': 'application/json',
-      'X-Requested-With': 'VeloQuest',
-      'X-Device-Id': getOrCreateDeviceId(),
-      'X-Device-Name': encodeURIComponent(getDeviceName()),
-      ...customHeaders
-    }
-  })
+  const {
+    headers: customHeaders = {},
+    timeoutMs = 12000,
+    retries = 0,
+    ...rest
+  } = options
 
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) {
-    const err = new Error(data.error || `Ошибка сервера (${res.status})`)
-    err.status = res.status
-    err.data = data
-    throw err
+  let attempt = 0
+  while (true) {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(new DOMException('Request timeout', 'AbortError')), timeoutMs)
+    try {
+      const res = await fetch(`${API_BASE}${path}`, {
+        credentials: 'include',
+        signal: controller.signal,
+        ...rest,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'VeloQuest',
+          'X-Device-Id': getOrCreateDeviceId(),
+          'X-Device-Name': encodeURIComponent(getDeviceName()),
+          ...customHeaders
+        }
+      })
+
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < retries) {
+          attempt += 1
+          await new Promise((r) => setTimeout(r, attempt === 1 ? 450 : 950))
+          continue
+        }
+        const err = new Error(data.error || `Ошибка сервера (${res.status})`)
+        err.status = res.status
+        err.data = data
+        throw err
+      }
+      return data
+    } catch (err) {
+      const isNetworkOrTimeout =
+        err?.name === 'AbortError' ||
+        err?.name === 'TypeError' ||
+        /failed to fetch|network/i.test(String(err?.message || ''))
+      if (isNetworkOrTimeout && attempt < retries) {
+        attempt += 1
+        await new Promise((r) => setTimeout(r, attempt === 1 ? 450 : 950))
+        continue
+      }
+      if (err?.name === 'AbortError') {
+        const timeoutErr = new Error('Превышено время ожидания ответа от сервера.')
+        timeoutErr.status = 504
+        timeoutErr.isNetworkError = true
+        throw timeoutErr
+      }
+      if (err?.name === 'TypeError') {
+        err.isNetworkError = true
+      }
+      throw err
+    } finally {
+      clearTimeout(timer)
+    }
   }
-  return data
 }
 
 export async function checkDbStatus() {
   try {
-    const res = await fetch(`${API_BASE}/status`, { credentials: 'include' })
-    if (!res.ok) return { ok: false }
+    const res = await fetch(`${API_BASE}/ready`, { credentials: 'include' })
+    if (!res.ok) return { ok: false, dbReady: false }
     return await res.json()
   } catch {
-    return { ok: false }
+    return { ok: false, dbReady: false }
   }
 }
 
 export async function apiGetMe() {
   try {
-    const data = await requestApi('/auth/me', { method: 'GET' })
+    const data = await requestApi('/auth/me', { method: 'GET', retries: 1 })
     return data.user || null
   } catch (err) {
     if (err?.status === 401) return null
@@ -188,51 +229,97 @@ export async function apiUpdateProfile({ name, bikeModel, phone }) {
   return data.user
 }
 
+export async function apiSaveSettings({ theme, routeMode }) {
+  const data = await requestApi('/account/settings', {
+    method: 'PUT',
+    body: JSON.stringify({ theme, routeMode })
+  })
+  return data.user
+}
+
 export async function apiGetRoutes() {
-  const data = await requestApi('/routes', { method: 'GET' })
+  const data = await requestApi('/routes', { method: 'GET', retries: 2 })
   return data.routes || []
 }
 
 export async function apiGetUserStats() {
-  const data = await requestApi('/user/stats', { method: 'GET' })
+  const data = await requestApi('/user/stats', { method: 'GET', retries: 2 })
   return data.stats
 }
 
 export async function apiSaveRoute(routeData) {
   return requestApi('/routes', {
     method: 'POST',
+    retries: routeData?.id ? 2 : 0,
+    timeoutMs: 18000,
     body: JSON.stringify(routeData)
   })
 }
 
 export async function apiDeleteRoute(routeId) {
   return requestApi(`/routes/${encodeURIComponent(routeId)}`, {
-    method: 'DELETE'
+    method: 'DELETE',
+    retries: 1
   })
 }
 
 export async function apiExportAccountBackup() {
-  return requestApi('/account/export', { method: 'GET' })
+  return requestApi('/account/export', { method: 'GET', timeoutMs: 20000 })
 }
 
-export async function apiImportAccountBackup(routes) {
+export async function apiImportAccountBackup(payload) {
+  const bodyObj = Array.isArray(payload) ? { version: '2.0', routes: payload } : payload
   return requestApi('/account/import', {
     method: 'POST',
-    body: JSON.stringify({ routes })
+    timeoutMs: 25000,
+    body: JSON.stringify(bodyObj)
   })
+}
+
+export async function apiGetFriendsData() {
+  const data = await requestApi('/friends', { method: 'GET', retries: 1 })
+  return {
+    friends: data.friends || [],
+    incomingRequests: data.incomingRequests || [],
+    outgoingRequests: data.outgoingRequests || []
+  }
 }
 
 export async function apiGetFriends() {
-  const data = await requestApi('/friends', { method: 'GET' })
-  return data.friends || []
+  const data = await apiGetFriendsData()
+  return data.friends
 }
 
-export async function apiAddFriend(nickname) {
-  const data = await requestApi('/friends/add', {
+export async function apiRequestFriend(nickname) {
+  return requestApi('/friends/request', {
     method: 'POST',
     body: JSON.stringify({ nickname })
   })
-  return data.friend
+}
+
+export async function apiAddFriend(nickname) {
+  const data = await apiRequestFriend(nickname)
+  return data.friend || data.request
+}
+
+export async function apiAcceptFriendRequest(friendId) {
+  return requestApi('/friends/accept', {
+    method: 'POST',
+    body: JSON.stringify({ friendId })
+  })
+}
+
+export async function apiRejectFriendRequest(friendId) {
+  return requestApi('/friends/reject', {
+    method: 'POST',
+    body: JSON.stringify({ friendId })
+  })
+}
+
+export async function apiCancelFriendRequest(targetId) {
+  return requestApi(`/friends/request/${encodeURIComponent(targetId)}`, {
+    method: 'DELETE'
+  })
 }
 
 export async function apiRemoveFriend(friendId) {
@@ -244,17 +331,19 @@ export async function apiRemoveFriend(friendId) {
 export async function apiGetMessages(friendId, { limit = 50, before = '' } = {}) {
   const params = new URLSearchParams({ friendId, limit: String(limit) })
   if (before) params.set('before', before)
-  const data = await requestApi(`/messages?${params.toString()}`, { method: 'GET' })
+  const data = await requestApi(`/messages?${params.toString()}`, { method: 'GET', retries: 1 })
   return {
     messages: data.messages || [],
     hasMore: Boolean(data.hasMore)
   }
 }
 
-export async function apiSendMessage({ receiverId, text = '', type = 'text', payload = null }) {
+export async function apiSendMessage({ receiverId, text = '', type = 'text', payload = null, clientMessageId = '' }) {
+  const dedupId = clientMessageId || `cmsg_${Date.now()}_${Math.random().toString(36).slice(2, 9)}`
   const data = await requestApi('/messages', {
     method: 'POST',
-    body: JSON.stringify({ receiverId, text, type, payload })
+    retries: 2,
+    body: JSON.stringify({ receiverId, text, type, payload, clientMessageId: dedupId })
   })
   return data.message
 }

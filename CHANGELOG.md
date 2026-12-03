@@ -1,4 +1,27 @@
-# VeloQuest 2.0 — Журнал изменений (CHANGELOG)
+# VeloQuest — Журнал изменений (CHANGELOG)
+
+## [2.1.0] — 2026-12-03
+
+### Надёжность хранения данных и серверная устойчивость
+- Добавлены проверяемые резервные копии SQLite (`dbBackup.js`: `VACUUM INTO`, `PRAGMA integrity_check`, `SHA-256`, до 7 снимков и восстановление `restoreVerifiedBackup`).
+- Все составные операции записи переведены на `runInTransaction` (`BEGIN IMMEDIATE` с повторами при `SQLITE_BUSY`) и преобразованием блокировок БД в HTTP `503`.
+- Добавлены пробы `/api/health` и `/api/ready`, структурированное JSON-логирование с маскированием секретов (`logger.js`) и асинхронный `scrypt` (`hashPasswordAsync` / `verifyPasswordAsync` в `security.js`).
+- Обновлён клиентский экспорт/импорт резервных копий до формата **v2.1** (настройки, статистика, маршруты, друзья, сообщения), добавлена точка синхронизации настроек `PUT /api/account/settings`.
+- Подготовлен автономный скрипт генерации миграции в PostgreSQL [`scripts/migrate-sqlite-to-pg.mjs`](scripts/migrate-sqlite-to-pg.mjs).
+- В `server.js` настроены `requestTimeout`, `keepAliveTimeout`, `headersTimeout`, таймаут graceful shutdown и обработчики `unhandledRejection` / `uncaughtException`.
+
+### Велосипедная маршрутизация и политика OpenStreetMap
+- Порог прямого стыка с велодорожкой в `src/utils/routing.js` снижен со `120 м` до **25 м**; при сбое подхода выполняется расчёт полноценного веломаршрута без прямых линий через кварталы.
+- В `src/routeProviders.js` добавлены `validateRouteGeometry`, `use_ferry: 0` для Valhalla, endpoint `routed-bike/route/v1/bicycle/`, дедупликация параллельных запросов, обработка `429 Retry-After` и контролируемый retry на 5xx.
+- Удалён массовый фоновый загрузчик тайлов (`src/utils/tileCache.js`, `src/App.jsx`), возвращена видимая атрибуция OSM (`src/index.css`), добавлен переключатель источника карты и автоматический fallback на **CyclOSM (Велокарта)**.
+
+### GPS, сеть, социальное согласие и PWA
+- Добавлен чистый фильтр координат `src/utils/gpsFilter.js` (отсечение точности `> 140 м`, скачков `> 75 км/ч`, дрейфа на остановках и сглаживание скорости по 3 замерам), раздельный учёт времени в движении и пауз, и предупреждение об ограничении фонового GPS.
+- Внедрена модель согласия для дружбы (`pending` / `/api/friends/accept` / `/api/friends/reject` / `DELETE /api/friends/request/:targetId`) в `backend.js`, `src/api.js`, `src/components/FriendsChatSection.jsx`.
+- Добавлена серверная дедупликация сообщений по `clientMessageId` и кнопка повтора в интерфейсе при сбое отправки.
+- Добавлена офлайн-очередь сохранения заездов (`src/utils/offlineQueue.js`) с автосинхронизацией при появлении сети и сетевые таймауты/retry в `src/api.js`.
+- Обновлён Service Worker (`public/sw.js` `vq-static-v3`) и добавлено уведомление о новой версии приложения (`src/main.jsx`, `src/App.jsx`).
+- Расширены автотесты (`tests/veloquest.test.mjs`, 9 кейсов) и добавлен стенд нагрузочного тестирования `tests/load-benchmark.mjs` (`10/25/50/100` виртуальных пользователей).
 
 ## [2.0.0] — 2026-12-03
 

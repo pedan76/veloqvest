@@ -9,6 +9,7 @@
     "start": "node server.js",
     "lint": "oxlint",
     "test": "node --test tests/*.test.mjs",
+    "test:load": "node tests/load-benchmark.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

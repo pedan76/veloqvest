@@ -1301,6 +1301,99 @@ button:disabled {
   border-top: 1px solid var(--vq-border);
 }
 
+.friend-requests-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.requests-subtitle {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--vq-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.3px;
+}
+
+.request-card {
+  border-style: dashed;
+}
+
+.chat-bubble.failed {
+  background: rgba(239, 68, 68, 0.14);
+  color: var(--vq-text);
+  border: 1px solid rgba(239, 68, 68, 0.4);
+}
+
+.chat-failed-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  font-size: 11px;
+  color: #dc2626;
+}
+
+[data-theme="dark"] .chat-failed-footer {
+  color: #fca5a5;
+}
+
+.chat-retry-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  background: var(--vq-surface);
+  color: var(--vq-text);
+  border-radius: 6px;
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tile-provider-picker {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--vq-surface-subtle);
+  border: 1px solid var(--vq-border);
+  margin-bottom: 10px;
+}
+
+.tile-provider-label {
+  display: block;
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--vq-text-secondary);
+  margin-bottom: 8px;
+}
+
+.tile-provider-pills {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 6px;
+}
+
+.tile-provider-btn {
+  min-height: 36px;
+  border-radius: 9px;
+  border: 1px solid var(--vq-border);
+  background: var(--vq-surface);
+  color: var(--vq-text);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.tile-provider-btn.active {
+  background: var(--vq-yellow);
+  color: var(--vq-ink);
+  border-color: var(--vq-yellow);
+}
+
 /* ── Cockpit GPS Indicator ── */
 .cockpit-gps-dot {
   display: inline-flex;

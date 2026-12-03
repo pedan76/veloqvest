@@ -56,7 +56,20 @@ export function hashPassword(password) {
 }
 
 /**
- * Verifies a plaintext password against a stored scrypt hash (or legacy plaintext fallback).
+ * Hashes a password asynchronously with salted scrypt (offloaded to libuv threadpool).
+ */
+export function hashPasswordAsync(password) {
+  const salt = crypto.randomBytes(16).toString('hex')
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(String(password), salt, 64, (err, derived) => {
+      if (err) return reject(err)
+      resolve(`${salt}:${derived.toString('hex')}`)
+    })
+  })
+}
+
+/**
+ * Verifies a plaintext password synchronously against a stored scrypt hash (or legacy plaintext fallback).
  */
 export function verifyPassword(password, storedHash) {
   if (!password || !storedHash || typeof storedHash !== 'string') return false
@@ -68,6 +81,30 @@ export function verifyPassword(password, storedHash) {
   try {
     const keyBuf = Buffer.from(keyHex, 'hex')
     const derived = crypto.scryptSync(String(password), salt, keyBuf.length)
+    return keyBuf.length === derived.length && crypto.timingSafeEqual(keyBuf, derived)
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Verifies a plaintext password asynchronously against a stored scrypt hash without blocking the event loop.
+ */
+export async function verifyPasswordAsync(password, storedHash) {
+  if (!password || !storedHash || typeof storedHash !== 'string') return false
+  if (!storedHash.includes(':')) {
+    return timingSafeCompare(String(password), storedHash)
+  }
+  const [salt, keyHex] = storedHash.split(':')
+  if (!salt || !keyHex) return false
+  try {
+    const keyBuf = Buffer.from(keyHex, 'hex')
+    const derived = await new Promise((resolve, reject) => {
+      crypto.scrypt(String(password), salt, keyBuf.length, (err, res) => {
+        if (err) return reject(err)
+        resolve(res)
+      })
+    })
     return keyBuf.length === derived.length && crypto.timingSafeEqual(keyBuf, derived)
   } catch {
     return false
@@ -179,41 +216,50 @@ export function getAllowedOrigins(req = null) {
   return set
 }
 
-const rateLimitMap = new Map()
-let lastPruneAt = Date.now()
-
 /**
- * In-memory fixed-window rate limiter with bounded bucket cleanup.
+ * Creates an isolated in-memory fixed-window rate limiter instance.
  */
-export function checkRateLimit(key, maxAttempts = 5, windowMs = 60000) {
-  const now = Date.now()
-  if (now - lastPruneAt > 60000 || rateLimitMap.size > 4000) {
-    for (const [k, rec] of rateLimitMap.entries()) {
-      if (now > rec.resetAt) rateLimitMap.delete(k)
+export function createRateLimiter() {
+  const store = new Map()
+  let lastPruneAt = Date.now()
+
+  function checkRateLimit(key, maxAttempts = 5, windowMs = 60000) {
+    const now = Date.now()
+    if (now - lastPruneAt > 60000 || store.size > 4000) {
+      for (const [k, rec] of store.entries()) {
+        if (now > rec.resetAt) store.delete(k)
+      }
+      lastPruneAt = now
     }
-    lastPruneAt = now
+
+    let record = store.get(key)
+    if (!record || now > record.resetAt) {
+      record = { count: 1, resetAt: now + windowMs }
+      store.set(key, record)
+      return { allowed: true, remaining: Math.max(0, maxAttempts - 1), retryAfterSec: 0 }
+    }
+    if (record.count >= maxAttempts) {
+      return {
+        allowed: false,
+        remaining: 0,
+        retryAfterSec: Math.max(1, Math.ceil((record.resetAt - now) / 1000))
+      }
+    }
+    record.count += 1
+    return { allowed: true, remaining: Math.max(0, maxAttempts - record.count), retryAfterSec: 0 }
   }
 
-  let record = rateLimitMap.get(key)
-  if (!record || now > record.resetAt) {
-    record = { count: 1, resetAt: now + windowMs }
-    rateLimitMap.set(key, record)
-    return { allowed: true, remaining: Math.max(0, maxAttempts - 1), retryAfterSec: 0 }
+  function resetRateLimit(key) {
+    store.delete(key)
   }
-  if (record.count >= maxAttempts) {
-    return {
-      allowed: false,
-      remaining: 0,
-      retryAfterSec: Math.max(1, Math.ceil((record.resetAt - now) / 1000))
-    }
-  }
-  record.count += 1
-  return { allowed: true, remaining: Math.max(0, maxAttempts - record.count), retryAfterSec: 0 }
+
+  return { checkRateLimit, resetRateLimit }
 }
 
-export function resetRateLimit(key) {
-  rateLimitMap.delete(key)
-}
+const defaultRateLimiter = createRateLimiter()
+
+export const checkRateLimit = defaultRateLimiter.checkRateLimit
+export const resetRateLimit = defaultRateLimiter.resetRateLimit
 
 export const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',

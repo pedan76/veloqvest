@@ -1,9 +1,13 @@
 /**
- * Bicycle routing providers & quality-based selector for VeloQuest.
- * Strictly bicycle profiles — pedestrian/car-only profiles are never used as bike routes.
+ * Bicycle routing providers & quality-based selector for VeloQuest 2.1.
+ * Strictly bicycle profiles — pedestrian/car-only/ferry profiles are excluded.
+ * Includes route geometry integrity validation, in-flight request deduplication,
+ * 429 provider cooldowns, and controlled exponential backoff retries.
  */
 
 const VALID_MODES = new Set(['bikelanes', 'comfortable', 'fast'])
+const inFlightRequests = new Map()
+const providerCooldownUntil = new Map()
 
 export function normalizeRouteMode(mode) {
   const clean = String(mode || '').trim().toLowerCase()
@@ -44,29 +48,17 @@ export function decodePolyline6(str) {
   return coordinates
 }
 
-export async function fetchWithAbort(url, options = {}, timeoutMs = 6500, externalSignal = null) {
-  if (externalSignal?.aborted) {
-    throw new DOMException('Aborted', 'AbortError')
-  }
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(new DOMException('Timeout', 'AbortError')), timeoutMs)
-  const onExternalAbort = () => controller.abort(externalSignal.reason || new DOMException('Aborted', 'AbortError'))
-
-  if (externalSignal) {
-    externalSignal.addEventListener('abort', onExternalAbort, { once: true })
-  }
-
-  try {
-    return await fetch(url, {
-      ...options,
-      signal: controller.signal
-    })
-  } finally {
-    clearTimeout(timer)
-    if (externalSignal) {
-      externalSignal.removeEventListener('abort', onExternalAbort)
-    }
-  }
+export function isValidCoordPair(pt) {
+  return (
+    Array.isArray(pt) &&
+    pt.length >= 2 &&
+    Number.isFinite(pt[0]) &&
+    Number.isFinite(pt[1]) &&
+    pt[0] >= -90 &&
+    pt[0] <= 90 &&
+    pt[1] >= -180 &&
+    pt[1] <= 180
+  )
 }
 
 function haversineMeters(a, b) {
@@ -85,6 +77,97 @@ function computePolylineMeters(coords) {
     total += haversineMeters(coords[i - 1], coords[i])
   }
   return total
+}
+
+/**
+ * Validates that returned route geometry actually matches requested endpoints,
+ * contains only valid coordinates, has non-zero length, and is not a 2-point air line.
+ */
+export function validateRouteGeometry(coords, pFrom, pTo, reportedDistanceM = 0) {
+  if (!Array.isArray(coords) || coords.length < 2) return false
+  for (const pt of coords) {
+    if (!isValidCoordPair(pt)) return false
+  }
+  const directM = haversineMeters(pFrom, pTo)
+  const polyM = computePolylineMeters(coords)
+  const distM = Math.max(Number(reportedDistanceM) || 0, polyM)
+
+  if (directM > 25 && distM < 15) return false
+  if (coords.length === 2 && directM > 180) return false
+
+  // Ensure route starts and ends reasonably close to requested origin and destination
+  const startGapM = haversineMeters(pFrom, coords[0])
+  const endGapM = haversineMeters(pTo, coords[coords.length - 1])
+  if (startGapM > 650 || endGapM > 650) return false
+
+  return true
+}
+
+export async function fetchWithAbort(
+  url,
+  options = {},
+  timeoutMs = 6500,
+  externalSignal = null,
+  { providerKey = '', maxRetries = 1 } = {}
+) {
+  if (externalSignal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError')
+  }
+  if (providerKey) {
+    const cooldownEnd = providerCooldownUntil.get(providerKey) || 0
+    if (Date.now() < cooldownEnd) {
+      throw new Error(`${providerKey} in cooldown`)
+    }
+  }
+
+  let attempt = 0
+  while (true) {
+    if (externalSignal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError')
+    }
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(new DOMException('Timeout', 'AbortError')), timeoutMs)
+    const onExternalAbort = () => controller.abort(externalSignal.reason || new DOMException('Aborted', 'AbortError'))
+    if (externalSignal) {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+    }
+
+    try {
+      const resp = await fetch(url, {
+        ...options,
+        signal: controller.signal
+      })
+
+      if (resp.status === 429 && providerKey) {
+        const retryHeader = Number(resp.headers?.get?.('Retry-After'))
+        const waitMs = Number.isFinite(retryHeader) && retryHeader > 0 ? Math.min(180000, retryHeader * 1000) : 60000
+        providerCooldownUntil.set(providerKey, Date.now() + waitMs)
+        return resp
+      }
+
+      if ((resp.status === 502 || resp.status === 503 || resp.status === 504) && attempt < maxRetries) {
+        attempt += 1
+        const jitter = 250 + attempt * 350 + Math.floor(Math.random() * 150)
+        await new Promise((r) => setTimeout(r, jitter))
+        continue
+      }
+
+      return resp
+    } catch (err) {
+      if (externalSignal?.aborted) throw err
+      if (attempt < maxRetries && err?.name !== 'AbortError') {
+        attempt += 1
+        await new Promise((r) => setTimeout(r, 300 + attempt * 300))
+        continue
+      }
+      throw err
+    } finally {
+      clearTimeout(timer)
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort)
+      }
+    }
+  }
 }
 
 function mapValhallaManeuver(maneuver, coords) {
@@ -132,22 +215,35 @@ function mapValhallaManeuver(maneuver, coords) {
   }
 }
 
-async function fetchOsrmStyle(url, providerName, timeoutMs = 6500, signal = null) {
-  const resp = await fetchWithAbort(url, { headers: { Accept: 'application/json' } }, timeoutMs, signal)
+async function fetchOsrmStyle(url, providerName, pFrom, pTo, timeoutMs = 6500, signal = null) {
+  const resp = await fetchWithAbort(
+    url,
+    { headers: { Accept: 'application/json' } },
+    timeoutMs,
+    signal,
+    { providerKey: providerName, maxRetries: 1 }
+  )
   if (!resp.ok) throw new Error(`${providerName} HTTP ${resp.status}`)
   const data = await resp.json()
   const route = data?.routes?.[0]
-  if (!route?.geometry?.coordinates || route.geometry.coordinates.length < 2) {
+  const rawCoords = route?.geometry?.coordinates
+  if (!Array.isArray(rawCoords) || rawCoords.length < 2) {
     throw new Error(`${providerName} empty geometry`)
   }
-  const coords = route.geometry.coordinates.map(([lon, lat]) => [lat, lon])
+  const coords = rawCoords.map(([lon, lat]) => [lat, lon])
+  const distM = Number(route.distance) || computePolylineMeters(coords)
+  if (!validateRouteGeometry(coords, pFrom, pTo, distM)) {
+    throw new Error(`${providerName} invalid route geometry`)
+  }
+
   const steps = Array.isArray(route.legs)
     ? route.legs.flatMap((leg) => Array.isArray(leg.steps) ? leg.steps : [])
     : []
   return {
     provider: providerName,
+    profileVerified: 'bicycle',
     coordinates: coords,
-    distance: Number(route.distance) || computePolylineMeters(coords),
+    distance: distM,
     duration: Number(route.duration) || 0,
     steps
   }
@@ -156,10 +252,10 @@ async function fetchOsrmStyle(url, providerName, timeoutMs = 6500, signal = null
 async function fetchValhallaRoute(pFrom, pTo, withSteps = false, timeoutMs = 6500, signal = null, mode = 'comfortable') {
   const modeOpts =
     mode === 'bikelanes'
-      ? { cycling_speed: 17, use_roads: 0.1, use_hills: 0.25, avoid_bad_surfaces: 0.7 }
+      ? { cycling_speed: 17, use_roads: 0.08, use_hills: 0.25, avoid_bad_surfaces: 0.75, alley_factor: 0.5 }
       : mode === 'fast'
-        ? { cycling_speed: 22, use_roads: 0.55, use_hills: 0.4, avoid_bad_surfaces: 0.25 }
-        : { cycling_speed: 18, use_roads: 0.25, use_hills: 0.3, avoid_bad_surfaces: 0.5 }
+        ? { cycling_speed: 22, use_roads: 0.55, use_hills: 0.4, avoid_bad_surfaces: 0.25, shortest: true }
+        : { cycling_speed: 18, use_roads: 0.22, use_hills: 0.3, avoid_bad_surfaces: 0.55 }
 
   const body = {
     locations: [
@@ -170,6 +266,8 @@ async function fetchValhallaRoute(pFrom, pTo, withSteps = false, timeoutMs = 650
     costing_options: {
       bicycle: {
         bicycle_type: 'Hybrid',
+        use_ferry: 0,
+        maneuver_penalty: 5,
         ...modeOpts
       }
     },
@@ -188,22 +286,28 @@ async function fetchValhallaRoute(pFrom, pTo, withSteps = false, timeoutMs = 650
       body: JSON.stringify(body)
     },
     timeoutMs,
-    signal
+    signal,
+    { providerKey: 'valhalla', maxRetries: 1 }
   )
   if (!resp.ok) throw new Error(`Valhalla HTTP ${resp.status}`)
   const data = await resp.json()
   const leg = data?.trip?.legs?.[0]
   if (!leg?.shape) throw new Error('Valhalla empty shape')
   const coords = decodePolyline6(leg.shape)
-  if (coords.length < 2) throw new Error('Valhalla insufficient points')
+  const distM = (Number(leg.summary?.length) || 0) * 1000 || computePolylineMeters(coords)
+  if (!validateRouteGeometry(coords, pFrom, pTo, distM)) {
+    throw new Error('Valhalla invalid route geometry')
+  }
+
   const steps = withSteps && Array.isArray(leg.maneuvers)
     ? leg.maneuvers.map((m) => mapValhallaManeuver(m, coords))
     : []
 
   return {
     provider: 'valhalla',
+    profileVerified: 'bicycle',
     coordinates: coords,
-    distance: (Number(leg.summary?.length) || 0) * 1000 || computePolylineMeters(coords),
+    distance: distM,
     duration: Number(leg.summary?.time) || 0,
     steps
   }
@@ -217,7 +321,13 @@ async function fetchBRouterRoute(pFrom, pTo, timeoutMs = 6500, signal = null, mo
         ? 'fastbike-lowtraffic'
         : 'trekking'
   const url = `https://brouter.de/brouter?lonlats=${pFrom[1]},${pFrom[0]}|${pTo[1]},${pTo[0]}&profile=${profile}&alternativeidx=0&format=geojson`
-  const resp = await fetchWithAbort(url, { headers: { Accept: 'application/json' } }, timeoutMs, signal)
+  const resp = await fetchWithAbort(
+    url,
+    { headers: { Accept: 'application/json' } },
+    timeoutMs,
+    signal,
+    { providerKey: 'brouter', maxRetries: 1 }
+  )
   if (!resp.ok) throw new Error(`BRouter HTTP ${resp.status}`)
   const data = await resp.json()
   const feat = data?.features?.[0]
@@ -227,68 +337,60 @@ async function fetchBRouterRoute(pFrom, pTo, timeoutMs = 6500, signal = null, mo
   }
   const coords = rawCoords.map(([lon, lat]) => [lat, lon])
   const props = feat?.properties || {}
+  const distM = Number(props['track-length']) || computePolylineMeters(coords)
+  if (!validateRouteGeometry(coords, pFrom, pTo, distM)) {
+    throw new Error('BRouter invalid route geometry')
+  }
   return {
     provider: `brouter-${profile}`,
+    profileVerified: 'bicycle',
     coordinates: coords,
-    distance: Number(props['track-length']) || computePolylineMeters(coords),
+    distance: distM,
     duration: Number(props['total-time']) || 0,
     steps: []
   }
 }
 
-/**
- * Scores a bike route candidate for geometry richness, detour sanity, steps availability,
- * and mode suitability so callers don't blindly pick the fastest bad response.
- */
 export function scoreRouteCandidate(candidate, pFrom, pTo, { withSteps = false, mode = 'comfortable' } = {}) {
-  if (!candidate || !Array.isArray(candidate.coordinates) || candidate.coordinates.length < 2) {
+  if (!candidate || !validateRouteGeometry(candidate.coordinates, pFrom, pTo, candidate.distance)) {
     return -Infinity
   }
   const directM = Math.max(20, haversineMeters(pFrom, pTo))
   const routeM = Math.max(1, Number(candidate.distance) || computePolylineMeters(candidate.coordinates))
   const detourRatio = routeM / directM
 
-  // Reject impossible detours or straight-line 2-point stubs over long distances
-  if (detourRatio > 4.2) return -1000
-  if (candidate.coordinates.length === 2 && directM > 250) return -800
+  if (detourRatio > 3.8) return -1000
 
   let score = 100
-  // Prefer compact sensible bike paths without excessive detour
   score -= Math.max(0, detourRatio - 1.15) * (mode === 'fast' ? 32 : 22)
 
-  // Geometry richness (real roads/turns vs coarse skeleton)
   const km = Math.max(0.1, routeM / 1000)
   const ptsPerKm = candidate.coordinates.length / km
   score += Math.min(25, ptsPerKm * 1.4)
 
-  // Prefer turn-by-turn steps when navigation steps requested
   if (withSteps) {
     const stepCount = Array.isArray(candidate.steps) ? candidate.steps.length : 0
     score += stepCount >= 2 ? 18 : -12
   }
 
-  // Provider/profile alignment with requested bike mode
+  // Prefer native multi-factor bicycle routers (Valhalla & BRouter) over generic OSRM
   const prov = String(candidate.provider || '').toLowerCase()
   if (mode === 'bikelanes') {
-    if (prov.includes('valhalla')) score += 16
-    else if (prov.includes('brouter-safety') || prov.includes('brouter-trekking')) score += 14
-    else if (prov.includes('osrm-bike-de')) score += 12
+    if (prov.includes('valhalla')) score += 18
+    else if (prov.includes('brouter-safety') || prov.includes('brouter-trekking')) score += 16
+    else if (prov.includes('fossgis-bike')) score += 12
   } else if (mode === 'fast') {
-    if (prov.includes('fastbike') || prov.includes('valhalla')) score += 14
+    if (prov.includes('fastbike') || prov.includes('valhalla')) score += 16
     score -= (routeM / 1000) * 1.5
   } else {
-    if (prov.includes('valhalla')) score += 15
-    else if (prov.includes('osrm-bike-de')) score += 13
-    else if (prov.includes('brouter')) score += 11
+    if (prov.includes('valhalla')) score += 17
+    else if (prov.includes('brouter')) score += 14
+    else if (prov.includes('fossgis-bike')) score += 12
   }
 
   return score
 }
 
-/**
- * Waits for all providers up to a short quality grace window after the first valid result arrives,
- * returning the highest-scoring legitimate bicycle route (never pedestrian or car-only).
- */
 async function collectBestRoute(promises, pFrom, pTo, { withSteps, mode, graceMs = 1150, signal = null }) {
   return new Promise((resolve) => {
     const valid = []
@@ -313,7 +415,7 @@ async function collectBestRoute(promises, pFrom, pTo, { withSteps, mode, graceMs
           best = valid[i]
         }
       }
-      resolve(best ? { ...best, mode } : null)
+      resolve(best && Number.isFinite(bestScore) && bestScore > -500 ? { ...best, mode } : null)
     }
 
     if (signal?.aborted) {
@@ -327,7 +429,7 @@ async function collectBestRoute(promises, pFrom, pTo, { withSteps, mode, graceMs
     for (const p of promises) {
       Promise.resolve(p)
         .then((res) => {
-          if (res && Array.isArray(res.coordinates) && res.coordinates.length >= 2) {
+          if (res && validateRouteGeometry(res.coordinates, pFrom, pTo, res.distance)) {
             valid.push(res)
             if (valid.length === 1 && !graceTimer) {
               graceTimer = setTimeout(finish, graceMs)
@@ -351,31 +453,48 @@ export async function fetchBestBikeRoute(
   signal = null,
   mode = 'comfortable'
 ) {
-  if (!Array.isArray(pFrom) || !Array.isArray(pTo) || signal?.aborted) return null
+  if (!isValidCoordPair(pFrom) || !isValidCoordPair(pTo) || signal?.aborted) return null
   const normalizedMode = normalizeRouteMode(mode)
+  const dedupKey = `${pFrom[0].toFixed(5)},${pFrom[1].toFixed(5)}|${pTo[0].toFixed(5)},${pTo[1].toFixed(5)}|${withSteps ? 1 : 0}|${normalizedMode}`
+
+  if (!signal && inFlightRequests.has(dedupKey)) {
+    return inFlightRequests.get(dedupKey)
+  }
+
   const coordsStr = `${pFrom[1]},${pFrom[0]};${pTo[1]},${pTo[0]}`
   const query = `overview=full&geometries=geojson${withSteps ? '&steps=true' : ''}`
 
-  // Strictly bicycle providers — never routed-foot or car-only profiles
-  return collectBestRoute(
+  // Strictly dedicated bicycle routers (Valhalla bicycle, BRouter bike profiles, FOSSGIS routed-bike, OSRM bicycle)
+  const runPromise = collectBestRoute(
     [
       fetchValhallaRoute(pFrom, pTo, withSteps, timeoutMs, signal, normalizedMode),
+      fetchBRouterRoute(pFrom, pTo, timeoutMs, signal, normalizedMode),
       fetchOsrmStyle(
-        `https://routing.openstreetmap.de/routed-bike/route/v1/driving/${coordsStr}?${query}`,
-        'osrm-bike-de',
+        `https://routing.openstreetmap.de/routed-bike/route/v1/bicycle/${coordsStr}?${query}`,
+        'fossgis-bike',
+        pFrom,
+        pTo,
         timeoutMs,
         signal
       ),
       fetchOsrmStyle(
         `https://router.project-osrm.org/route/v1/bicycle/${coordsStr}?${query}`,
         'osrm-bicycle',
+        pFrom,
+        pTo,
         timeoutMs,
         signal
-      ),
-      fetchBRouterRoute(pFrom, pTo, timeoutMs, signal, normalizedMode)
+      )
     ],
     pFrom,
     pTo,
-    { withSteps, mode: normalizedMode, graceMs: 1100, signal }
-  )
+    { withSteps, mode: normalizedMode, graceMs: 1150, signal }
+  ).finally(() => {
+    inFlightRequests.delete(dedupKey)
+  })
+
+  if (!signal) {
+    inFlightRequests.set(dedupKey, runPromise)
+  }
+  return runPromise
 }

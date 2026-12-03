@@ -122,14 +122,21 @@ export default function ProfileTab({
     try {
       const text = await file.text()
       const parsed = JSON.parse(text)
-      const routes = Array.isArray(parsed) ? parsed : parsed?.routes
+      const isArrayFormat = Array.isArray(parsed)
+      const routes = isArrayFormat ? parsed : parsed?.routes
       if (!Array.isArray(routes)) {
         setBackupNotice({ type: 'error', text: 'Файл не содержит массив маршрутов.' })
         return
       }
-      const res = await apiImportAccountBackup(routes)
-      setBackupNotice({ type: 'ok', text: `Импортировано новых маршрутов: ${res.imported || 0}` })
-      if (onRoutesImported) onRoutesImported()
+      const res = await apiImportAccountBackup(isArrayFormat ? { version: '2.0', routes } : parsed)
+      const details = [
+        `маршрутов: ${res.imported || 0}`,
+        res.restoredMessages ? `сообщений: ${res.restoredMessages}` : '',
+        res.sentFriendRequests ? `заявок в друзья: ${res.sentFriendRequests}` : '',
+        res.restoredSettings ? 'настройки восстановлены' : ''
+      ].filter(Boolean).join(', ')
+      setBackupNotice({ type: 'ok', text: `Импорт завершён (${details})` })
+      if (onRoutesImported) onRoutesImported(parsed?.settings || parsed?.user?.settings || null)
     } catch (err) {
       setBackupNotice({ type: 'error', text: err.message || 'Некорректный JSON файл' })
     }
