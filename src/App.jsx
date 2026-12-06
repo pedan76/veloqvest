@@ -584,13 +584,6 @@ function App() {
           localStorage.setItem('veloquest_saved_routes_' + activeUser.id, JSON.stringify(mergedWithPending))
         } catch { }
 
-        try {
-          const guest = JSON.parse(localStorage.getItem('veloquest_saved_routes_guest') || '[]')
-          if (Array.isArray(guest)) {
-            const cleanGuest = guest.filter(r => !combinedDeletedSet.has(String(r.id)))
-            localStorage.setItem('veloquest_saved_routes_guest', JSON.stringify(cleanGuest))
-          }
-        } catch { }
         return
       } catch (e) {
         if (e?.status === 401) {
@@ -602,8 +595,13 @@ function App() {
       }
     }
 
+    if (!activeUser || !activeUser.id) {
+      setSavedRoutes([])
+      return
+    }
+
     try {
-      const local = localStorage.getItem('veloquest_saved_routes_' + (activeUser?.id || 'guest'))
+      const local = localStorage.getItem('veloquest_saved_routes_' + activeUser.id)
       if (local) {
         const parsed = JSON.parse(local)
         if (Array.isArray(parsed)) {
@@ -1301,11 +1299,16 @@ function App() {
 
   async function saveRoute() {
     if (!startPoint || !finishPoint || isRouteSaved) return
+    if (!currentUser || !currentUser.id) {
+      setAuthError('Войдите в аккаунт или зарегистрируйтесь, чтобы сохранять маршруты')
+      setActiveTab('Профиль')
+      return
+    }
     setIsRouteSaved(true)
 
     const route = {
       id: 'rt_' + Date.now(),
-      userId: currentUser?.id || 'guest',
+      userId: currentUser.id,
       start: [...startPoint],
       mid: midPoint ? [...midPoint] : null,
       finish: [...finishPoint],
@@ -2424,30 +2427,10 @@ function App() {
           return
         }
       } else {
-        const qRes = await enqueueOfflineRideAsync(savedRide, 'guest')
-        let localGuestOk = false
-        try {
-          const localKey = 'veloquest_saved_routes_guest'
-          const currentLocal = JSON.parse(localStorage.getItem(localKey) || '[]')
-          const nextGuest = [savedRide, ...(Array.isArray(currentLocal) ? currentLocal : []).filter(r => r.id !== savedRide.id)]
-          localStorage.setItem(localKey, JSON.stringify(nextGuest))
-          localGuestOk = localStorage.getItem(localKey) !== null
-        } catch {
-          localGuestOk = false
-        }
-        if (qRes.ok || localGuestOk) {
-          setSavedRoutes(prev => [savedRide, ...prev.filter(r => r.id !== savedRide.id)])
-          clearActiveSnapshot()
-          setRideSavedModal({
-            distance: totalDist,
-            time: totalMinutes,
-            seconds: rideSeconds,
-            maxSpeed: maxSpeed,
-            savedOffline: true
-          })
-        } else {
-          setUnsavedRideFallback({ ride: savedRide, error: qRes.error || 'Локальное хранилище переполнено или недоступно' })
-        }
+        setUnsavedRideFallback({
+          ride: savedRide,
+          error: 'Гостевое сохранение отключено: войдите в аккаунт, чтобы сохранить поездку, затем нажмите «Повторить отправку на сервер» или скачайте резервный JSON.'
+        })
       }
     } else {
       // Если движения не было (< 30 м), не засоряем статистику и сбрасываем счётчик поездки
