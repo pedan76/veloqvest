@@ -238,14 +238,16 @@ test('VeloQuest 2.4 Section 25: 1,050 unique rides across 3 accounts, 2 tabs, ID
     const batchRes = await Promise.all(promises)
     assert.equal(batchRes.every((r) => r.ok && r.verified), true)
 
-    // Simulated IDB outage while u3 saves rides 1048 and 1049 -> saved into localStorage!
+    // Simulated IDB outage while u3 saves rides 1048 and 1049 -> held honestly in degraded RAM (persistent: false) until IDB recovers
     env.state.idbDown = true
     for (const i of [1048, 1049]) {
       const r = makeRide(i, u3.user.id)
       expectedByUser.get(u3.user.id).add(r.id)
       const fallbackRes = await tab1.enqueueOfflineRideAsync(r, u3.user.id)
-      assert.equal(fallbackRes.ok, true)
-      assert.equal(fallbackRes.storage, 'localstorage')
+      assert.equal(fallbackRes.ok, false)
+      assert.equal(fallbackRes.persistent, false)
+      assert.equal(fallbackRes.inMemoryOnly, true)
+      assert.equal(fallbackRes.storage, 'memory')
     }
     // IDB recovers!
     env.state.idbDown = false

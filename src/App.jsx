@@ -108,6 +108,7 @@ import {
   flushOfflineRideQueue,
   hydrateOfflineQueueFromIdb,
   hydrateQuarantinedFromIdb,
+  markRideSyncedExternal,
   removeOfflineRideFromQueueAsync,
   validateSyncPersistenceResponse
 } from './utils/offlineQueue.js'
@@ -525,9 +526,18 @@ function App() {
     }
   }, [currentUser])
 
-  // Автоматическая загрузка и синхронизация маршрутов текущего аккаунта из базы данных SQLite
+  const routesLoadSeqRef = useRef(0)
+  const routesAbortRef = useRef(null)
+
+  // Автоматическая загрузка и синхронизация маршрутов текущего аккаунта из базы данных
   const loadUserRoutes = useCallback(async (userOverride = null) => {
     const activeUser = userOverride || currentUser
+    const reqSeq = ++routesLoadSeqRef.current
+    if (routesAbortRef.current) {
+      try { routesAbortRef.current.abort() } catch {}
+    }
+    const ac = new AbortController()
+    routesAbortRef.current = ac
 
     // Читаем локальный чёрный список удалённых маршрутов
     let localDeleted = []
@@ -539,7 +549,8 @@ function App() {
 
     if (activeUser && activeUser.id) {
       try {
-        const resData = await apiGetRoutes()
+        const resData = await apiGetRoutes({ signal: ac.signal })
+        if (reqSeq !== routesLoadSeqRef.current) return
         const allDbRoutes = Array.isArray(resData) ? resData : (resData?.routes || [])
         const serverDeletedIds = Array.isArray(resData?.deletedRouteIds) ? resData.deletedRouteIds.map(String) : []
 
@@ -1317,6 +1328,7 @@ function App() {
         }
         const stored = res?.route || route
         if (stored && stored.id) {
+          await markRideSyncedExternal(currentUser.id, stored.id)
           setSavedRoutes(previous => [stored, ...previous.filter(r => r.id !== stored.id)])
           try {
             const localKey = 'veloquest_saved_routes_' + currentUser.id
@@ -2367,6 +2379,7 @@ function App() {
             throw new Error(syncCheck.reason || 'Сервер не подтвердил сохранение поездки')
           }
           const actualRide = dbSaved?.route || savedRide
+          await markRideSyncedExternal(currentUser.id, actualRide.id)
           setSavedRoutes(prev => [actualRide, ...prev.filter(r => r.id !== actualRide.id)])
           try {
             const localKey = 'veloquest_saved_routes_' + currentUser.id

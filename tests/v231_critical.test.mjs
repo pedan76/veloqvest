@@ -24,6 +24,7 @@ function createSharedBrowserEnv({
   failIdbWrite = false,
   failLocalWrite = false,
   failLocalQuarantineOnly = false,
+  failIdbQuarantineOnly = false,
   failIdbOnId = null,
   asyncDelayMs = 6
 } = {}) {
@@ -101,7 +102,11 @@ function createSharedBrowserEnv({
                     }
                   }),
                   put: (record) => {
-                    if (failIdbWrite || (failIdbOnId && record?.id === failIdbOnId)) {
+                    if (
+                      failIdbWrite ||
+                      (failIdbOnId && record?.id === failIdbOnId) ||
+                      (failIdbQuarantineOnly && record?.status === 'quarantined')
+                    ) {
                       aborted = true
                       tx.error = new Error('Simulated IDB disk write error')
                       setTimeout(() => {
@@ -412,8 +417,8 @@ test('VeloQuest 2.3.1 P0 Bug #1: Multi-tab concurrent enqueues (2, 10, 100), flu
 // ── BUG 2: QUARANTINE ATOMICITY (8 mandatory scenarios) ───────────────────
 
 test('VeloQuest 2.3.1 P0 Bug #2: Atomic quarantine transition, zero loss on write/quota/abort errors, concurrent tabs, export & retry', async () => {
-  // 1 & 2. Write failure on quarantine MUST NEVER delete ride from pending (IDB fail + localStorage fail)
-  const qFailEnv = createSharedBrowserEnv({ withIdb: false, failLocalQuarantineOnly: true })
+  // 1 & 2. Write failure on quarantine MUST NEVER delete ride from pending (IDB fail)
+  const qFailEnv = createSharedBrowserEnv({ withIdb: true, failIdbQuarantineOnly: true })
   try {
     const uid = 'q_atom_user'
     await enqueueOfflineRideAsync({ id: 'q_keep_safe', userId: uid, distance: 3.3, time: 11 }, uid)

@@ -196,13 +196,15 @@ test('VeloQuest 2.4 Section 3/4/5: IDB outage fallback recovery, zero v2 resurre
   try {
     const uid = 'u_recovery_24'
 
-    // 1. Bug 2.4-A: IDB temporarily down -> saves to localStorage -> IDB recovers -> ride MUST survive & import into IDB!
+    // 1. Bug 2.4-A: IDB temporarily down -> held in degraded RAM (persistent: false, no false ok:true) -> IDB recovers -> ride MUST import into IDB!
     const savedOffline = await enqueueOfflineRideAsync(
       { id: 'r_outage_1', userId: uid, distance: 6.4, time: 21, coordinates: [[42.87, 74.6], [42.88, 74.61]] },
       uid
     )
-    assert.equal(savedOffline.ok, true)
-    assert.equal(savedOffline.storage, 'localstorage')
+    assert.equal(savedOffline.ok, false)
+    assert.equal(savedOffline.persistent, false)
+    assert.equal(savedOffline.inMemoryOnly, true)
+    assert.equal(savedOffline.storage, 'memory')
 
     // IDB comes back online!
     env.state.idbAvailable = true
@@ -245,7 +247,7 @@ test('VeloQuest 2.4 Section 3/4/5: IDB outage fallback recovery, zero v2 resurre
     await enqueueOfflineRideAsync({ id: 'r_lock_1', userId: lockUid, distance: 2.0, time: 6 }, lockUid)
     // Simulate another live tab holding an active non-expired lease
     env.ls.set(
-      `vq_offline_lock_v3_${lockUid}`,
+      `vq_sync_lock_v4_${lockUid}`,
       JSON.stringify({ token: 'active_other_tab', expiresAt: Date.now() + 10000 })
     )
     let calledWhileLocked = false
@@ -263,7 +265,7 @@ test('VeloQuest 2.4 Section 3/4/5: IDB outage fallback recovery, zero v2 resurre
     assert.equal((await hydrateOfflineQueueFromIdb(lockUid)).length, 1)
 
     // Once lease expires / is released, flush succeeds cleanly!
-    env.ls.delete(`vq_offline_lock_v3_${lockUid}`)
+    env.ls.delete(`vq_sync_lock_v4_${lockUid}`)
     const unlockedFlush = await flushOfflineRideQueue(
       async (r) => ({ ok: true, status: 'saved', persisted: true, routeId: r.id }),
       lockUid
@@ -272,7 +274,7 @@ test('VeloQuest 2.4 Section 3/4/5: IDB outage fallback recovery, zero v2 resurre
 
     const diag = await getOfflineQueueDiagnostics(uid)
     assert.equal(diag.pendingCount, 2)
-    assert.equal(diag.storageEngine, 'indexeddb+localstorage')
+    assert.equal(diag.storageEngine, 'indexeddb')
   } finally {
     env.restore()
   }
@@ -303,13 +305,15 @@ test('VeloQuest 2.4 Section 7: Full storage failure matrix (IDB/LS on/off, quota
     idbOnlyEnv.restore()
   }
 
-  // 3. IDB tx error falls back to LS cleanly
+  // 3. IDB tx error falls back to degraded memory honestly (persistent: false) and flushes to IDB once IDB heals
   const txFailEnv = createMatrixEnv({ idbAvailable: true, lsAvailable: true, idbTxFailOnWrite: true })
   try {
     const uid = 'u_tx_fail'
     const enq = await enqueueOfflineRideAsync({ id: 'txf_1', userId: uid, distance: 2.2, time: 7 }, uid)
-    assert.equal(enq.ok, true)
-    assert.equal(enq.storage, 'localstorage')
+    assert.equal(enq.ok, false)
+    assert.equal(enq.persistent, false)
+    assert.equal(enq.inMemoryOnly, true)
+    assert.equal(enq.storage, 'memory')
     // Once IDB write heals, recovery migrates txf_1 into IDB automatically!
     txFailEnv.state.idbTxFailOnWrite = false
     const hydrated = await hydrateOfflineQueueFromIdb(uid)
@@ -333,15 +337,14 @@ test('VeloQuest 2.4 Section 7: Full storage failure matrix (IDB/LS on/off, quota
     concEnv.restore()
   }
 
-  // 5. Corrupt JSON in LS when IDB is disabled -> backup preserved, failure reported honestly
+  // 5. Corrupt JSON in legacy LS during migration -> backup preserved under _corrupted_, zero data loss
   const corruptEnv = createMatrixEnv({
-    idbAvailable: false,
+    idbAvailable: true,
     lsAvailable: true,
     corruptLsKey: getOfflineQueueStorageKey('u_corrupt_24')
   })
   try {
-    const r = await enqueueOfflineRideAsync({ id: 'c_1', distance: 1, time: 3 }, 'u_corrupt_24')
-    assert.equal(r.ok, false)
+    await migrateLegacyQueuesToIdb('u_corrupt_24')
     const keys = [...corruptEnv.ls.keys()].filter((k) => k.includes('_corrupted_'))
     assert.equal(keys.length, 1)
   } finally {

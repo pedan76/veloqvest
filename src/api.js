@@ -44,12 +44,20 @@ async function requestApi(path, options = {}) {
     headers: customHeaders = {},
     timeoutMs = 12000,
     retries = 0,
+    signal: externalSignal = null,
     ...rest
   } = options
 
   let attempt = 0
   while (true) {
+    if (externalSignal?.aborted) {
+      throw externalSignal.reason || new DOMException('Aborted', 'AbortError')
+    }
     const controller = new AbortController()
+    const onExternalAbort = () => controller.abort(externalSignal.reason || new DOMException('Aborted', 'AbortError'))
+    if (externalSignal && typeof externalSignal.addEventListener === 'function') {
+      externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+    }
     const timer = setTimeout(() => controller.abort(new DOMException('Request timeout', 'AbortError')), timeoutMs)
     try {
       const res = await fetch(`${API_BASE}${path}`, {
@@ -140,6 +148,9 @@ async function requestApi(path, options = {}) {
       throw err
     } finally {
       clearTimeout(timer)
+      if (externalSignal && typeof externalSignal.removeEventListener === 'function') {
+        externalSignal.removeEventListener('abort', onExternalAbort)
+      }
     }
   }
 }
@@ -276,9 +287,46 @@ export async function apiSaveSettings({ theme, routeMode }) {
   return data.user
 }
 
-export async function apiGetRoutes() {
-  const data = await requestApi('/routes', { method: 'GET', retries: 2 })
-  return data.routes || []
+export async function apiGetRoutesPage({ limit = 200, offset = 0, signal = null } = {}) {
+  const safeLimit = Math.max(1, Math.min(1000, Number(limit) || 200))
+  const safeOffset = Math.max(0, Number(offset) || 0)
+  const data = await requestApi(`/routes?limit=${safeLimit}&offset=${safeOffset}`, {
+    method: 'GET',
+    retries: 2,
+    signal
+  })
+  const rows = Array.isArray(data?.routes) ? data.routes : []
+  const total = Number.isFinite(Number(data?.total)) ? Number(data.total) : rows.length
+  const hasMore = typeof data?.hasMore === 'boolean' ? data.hasMore : safeOffset + rows.length < total
+  return { routes: rows, total, hasMore }
+}
+
+/**
+ * Fetches complete route history cleanly across pages (`pageSize = 200`, up to `maxRoutes`),
+ * preserving server descending order and deduplicating across page boundaries.
+ */
+export async function apiGetRoutes({ pageSize = 200, maxRoutes = 5000, signal = null } = {}) {
+  const dedupById = new Map()
+  let offset = 0
+  let guard = 0
+  const maxPages = Math.ceil(maxRoutes / Math.max(1, pageSize)) + 2
+
+  while (guard < maxPages && dedupById.size < maxRoutes) {
+    if (signal?.aborted) {
+      throw signal.reason || new DOMException('Aborted', 'AbortError')
+    }
+    const page = await apiGetRoutesPage({ limit: pageSize, offset, signal })
+    for (const r of page.routes) {
+      if (r?.id && !dedupById.has(String(r.id))) {
+        dedupById.set(String(r.id), r)
+      }
+    }
+    if (!page.hasMore || page.routes.length === 0) break
+    offset += page.routes.length
+    guard += 1
+  }
+
+  return Array.from(dedupById.values())
 }
 
 export async function apiGetUserStats() {

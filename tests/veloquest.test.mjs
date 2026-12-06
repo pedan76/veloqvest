@@ -23,7 +23,8 @@ import {
   clearOfflineRideQueue,
   getQuarantinedRides,
   exportOfflineRidesPayload,
-  hydrateOfflineQueueFromIdb
+  hydrateOfflineQueueFromIdb,
+  migrateLegacyQueuesToIdb
 } from '../src/utils/offlineQueue.js'
 import { apiSaveRoute, apiVerifyRouteOwned } from '../src/api.js'
 import { createVerifiedBackup, verifySqliteIntegrity, restoreVerifiedBackup } from '../dbBackup.js'
@@ -822,9 +823,9 @@ test('VeloQuest 2.1: GPS drift/spike filtering & offline ride queue deduplicatio
     removeItem: (k) => memStore.delete(k)
   }
   try {
-    enqueueOfflineRide({ id: 'ride_offline_1', distance: 4.2, time: 14 })
-    enqueueOfflineRide({ id: 'ride_offline_1', distance: 4.2, time: 14 })
-    enqueueOfflineRide({ id: 'ride_offline_2', distance: 2.1, time: 8 })
+    await enqueueOfflineRideAsync({ id: 'ride_offline_1', distance: 4.2, time: 14 })
+    await enqueueOfflineRideAsync({ id: 'ride_offline_1', distance: 4.2, time: 14 })
+    await enqueueOfflineRideAsync({ id: 'ride_offline_2', distance: 2.1, time: 8 })
     assert.equal(getOfflineRideQueue().length, 2)
 
     let attempts = 0
@@ -854,23 +855,8 @@ test('VeloQuest 2.1: GPS drift/spike filtering & offline ride queue deduplicatio
   }
 })
 
-test('VeloQuest 2.2: offlineQueue preserves concurrent enqueues, isolates accounts, compacts quota & server deduplicates', async () => {
-  const memStore = new Map()
-  const prevStorage = globalThis.localStorage
-  let throwQuotaOnce = false
-  globalThis.localStorage = {
-    getItem: (k) => (memStore.has(k) ? memStore.get(k) : null),
-    setItem: (k, v) => {
-      if (throwQuotaOnce && String(v).length > 4000) {
-        throwQuotaOnce = false
-        const err = new Error('QuotaExceededError')
-        err.name = 'QuotaExceededError'
-        throw err
-      }
-      memStore.set(k, String(v))
-    },
-    removeItem: (k) => memStore.delete(k)
-  }
+test('VeloQuest 2.2: offlineQueue preserves concurrent enqueues, isolates accounts, stores large rides & server deduplicates', async () => {
+  const storageEnv = installMockBrowserStorage({ withMockIdb: true })
 
   const srv = await startTestServer()
   try {
@@ -878,7 +864,7 @@ test('VeloQuest 2.2: offlineQueue preserves concurrent enqueues, isolates accoun
     const uB = await registerUser(srv, { name: 'Queue B', username: 'qb_user', email: 'qb@example.com', password: 'Password123' })
 
     // 1. Concurrent enqueue during active sync MUST NOT lose newly added ride
-    enqueueOfflineRide({ id: 'ride_sync_1', userId: uA.user.id, distance: 3.1, time: 11 }, uA.user.id)
+    await enqueueOfflineRideAsync({ id: 'ride_sync_1', userId: uA.user.id, distance: 3.1, time: 11 }, uA.user.id)
     let releaseFirst
     const firstInFlight = new Promise((r) => { releaseFirst = r })
     let enteredFirst = false
@@ -893,7 +879,7 @@ test('VeloQuest 2.2: offlineQueue preserves concurrent enqueues, isolates accoun
 
     while (!enteredFirst) await new Promise((r) => setTimeout(r, 5))
     // Enqueue a brand-new ride WHILE ride_sync_1 is in flight over network
-    enqueueOfflineRide({ id: 'ride_concurrent_new', userId: uA.user.id, distance: 6.4, time: 20 }, uA.user.id)
+    await enqueueOfflineRideAsync({ id: 'ride_concurrent_new', userId: uA.user.id, distance: 6.4, time: 20 }, uA.user.id)
     releaseFirst()
 
     const resFlush = await flushPromise
@@ -906,13 +892,12 @@ test('VeloQuest 2.2: offlineQueue preserves concurrent enqueues, isolates accoun
     const bFlush = await flushOfflineRideQueue(async () => { throw new Error('Should not upload user A ride') }, uB.user.id)
     assert.equal(bFlush.synced, 0)
 
-    // 3. Simultaneous multi-ride enqueue + simulated QuotaExceededError compaction
-    throwQuotaOnce = true
+    // 3. Large 600-point ride stored cleanly in IndexedDB without LS quota loss
     const hugeCoords = Array.from({ length: 600 }, (_, i) => [42.87 - i * 0.0001, 74.61])
-    enqueueOfflineRide({ id: 'ride_huge_2', userId: uA.user.id, distance: 5.2, time: 15, coordinates: hugeCoords }, uA.user.id)
+    await enqueueOfflineRideAsync({ id: 'ride_huge_2', userId: uA.user.id, distance: 5.2, time: 15, coordinates: hugeCoords }, uA.user.id)
     assert.equal(getOfflineRideQueue(uA.user.id).length, 2)
-    const compactedHuge = getOfflineRideQueue(uA.user.id).find((r) => r.id === 'ride_huge_2')
-    assert.ok(compactedHuge.coordinates.length <= 251, 'Quota recovery compacts oversized coordinates cleanly')
+    const storedHuge = getOfflineRideQueue(uA.user.id).find((r) => r.id === 'ride_huge_2')
+    assert.equal(storedHuge.coordinates.length, 600, 'IndexedDB stores full 600-point ride cleanly')
 
     // 4. Server-side idempotency & cross-user collision guard (POST /api/routes)
     const rideBody = {
@@ -955,8 +940,7 @@ test('VeloQuest 2.2: offlineQueue preserves concurrent enqueues, isolates accoun
     assert.equal(getOfflineRideQueue(uA.user.id).length, 0)
   } finally {
     await srv.close()
-    if (prevStorage === undefined) delete globalThis.localStorage
-    else globalThis.localStorage = prevStorage
+    storageEnv.restore()
   }
 })
 
@@ -1268,20 +1252,18 @@ test('VeloQuest 2.3: Bug #1/#2 fix — 50, 51, 100, 500 queued rides preserved w
     assert.equal(asyncFail.verified, false)
     assert.equal(asyncFail.storageUnavailable, true)
 
-    assert.throws(
-      () => enqueueOfflineRide({ id: 'ride_fail_2', distance: 2.0, time: 7 }, uid),
-      (err) => err.storageError === true
-    )
+    const asyncFail2 = await enqueueOfflineRideAsync({ id: 'ride_fail_2', distance: 2.0, time: 7 }, uid)
+    assert.equal(asyncFail2.ok, false)
+    assert.equal(asyncFail2.persistent, false)
+    assert.equal(asyncFail2.inMemoryOnly, true)
 
-    // Corrupted JSON blob in localStorage is backed up rather than silently overwritten
+    // Corrupted JSON blob in legacy localStorage is backed up rather than silently overwritten during migration
     failEnv.restore()
-    const corruptEnv = installMockBrowserStorage({ failLocalWrite: false, withMockIdb: false })
+    const corruptEnv = installMockBrowserStorage({ failLocalWrite: false, withMockIdb: true })
     try {
       const corruptKey = getOfflineQueueStorageKey('vq_corrupt')
       corruptEnv.memStore.set(corruptKey, '{bad json')
-      const st = enqueueOfflineRideWithStatus({ id: 'ride_after_corrupt', distance: 1.2, time: 5 }, 'vq_corrupt')
-      assert.equal(st.ok, false)
-      assert.equal(st.corrupted, true)
+      await migrateLegacyQueuesToIdb('vq_corrupt')
       const backupKeys = [...corruptEnv.memStore.keys()].filter((k) => k.startsWith(`${corruptKey}_corrupted_`))
       assert.equal(backupKeys.length, 1)
     } finally {

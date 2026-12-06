@@ -70,8 +70,9 @@ npm run dev
 ---
 
 ## 🧪 Тестирование и документация
-- `npm test` — автотесты безопасности, SQLite/PostgreSQL (`PGlite`), X.509 TLS, офлайн-очереди, матрицы сбоев, property-based хаос-тестов, GPS-симуляций, маршрутизации, PWA и сохранности 1 050+ поездок.
+- `npm test` — автотесты безопасности, SQLite/PostgreSQL (`PGlite`), X.509 TLS, офлайн-очереди 2.5, матрицы сбоев, 1 000 property-based последовательностей, GPS-симуляций, маршрутизации, PWA и сохранности 5 000+ поездок.
 - `npm run test:load` — локальный нагрузочный стенд (`10 / 25 / 50 / 100` виртуальных пользователей).
+- [STORAGE_ARCHITECTURE_2_5.md](./STORAGE_ARCHITECTURE_2_5.md) — отчёт по архитектуре хранения и синхронизации VeloQuest 2.5.
 - [FINAL_BUG_AUDIT_2_4.md](./FINAL_BUG_AUDIT_2_4.md) — итоговый отчёт полного аудита и стабилизации VeloQuest 2.4.
 - [DATABASE_STORAGE_GUIDE.md](./DATABASE_STORAGE_GUIDE.md) — руководство по постоянной облачной БД PostgreSQL (Neon / Supabase) на Render.
 - [FIELD_TEST_CHECKLIST.md](./FIELD_TEST_CHECKLIST.md) — сценарии уличных велосипедных испытаний в Бишкеке.

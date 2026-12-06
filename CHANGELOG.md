@@ -1,5 +1,17 @@
 # VeloQuest — Журнал изменений (CHANGELOG)
 
+## [2.5.0] — 2026-12-06
+
+### Переработка архитектуры хранения и синхронизации поездок
+- **Модульная архитектура вместо монолитного `offlineQueue.js` (`src/utils/rides/*`, `src/utils/offlineQueue.js`):** логика разделена на независимые модули: `rideState.js` (конечный автомат состояний `active/pending/syncing/synced/quarantined/deleted`), `rideValidation.js`, `rideRepository.js` (единый локальный источник IndexedDB v3 без постоянного зеркала `localStorage`), `rideMigration.js`, `rideSync.js` и `rideExport.js` с сохранением совместимого фасада `src/utils/offlineQueue.js`.
+- **Исправлены все 5 багов версии 2.4 (`BUG-01..BUG-05`):**
+  - `BUG-01`: устранена потеря поездок, сохранённых при временном отказе IndexedDB, во время восстановления и миграции.
+  - `BUG-02`: строгое различение статусов чтения старых хранилищ (`empty | ok | unavailable | read_error | corrupted`) — миграция не завершается при временной ошибке чтения.
+  - `BUG-03`: добавлен `markRideSyncedExternal` с записью `tombstone` при прямом сохранении на сервер во время отказа IDB, что исключает воскрешение уже синхронизированных поездок.
+  - `BUG-04`: карантинные записи, созданные при отказе IDB, сохраняют статус `quarantined`, причину, код и время ошибки и не возвращаются в `pending` при восстановлении IDB.
+  - `BUG-05`: реализована клиентская пагинация `apiGetRoutes` / `apiGetRoutesPage` (`src/api.js`) с дедупликацией и защитой от перезаписи истории устаревшими запросами в `src/App.jsx`.
+- **Проверка надёжности:** добавлены `tests/v25_architecture.test.mjs` (машина состояний, `BUG-01..BUG-05`, 1 000 property-based последовательностей) и `tests/v25_5000_preservation.test.mjs` (5 000 уникальных поездок на 4 аккаунтах), а также отчёт [`STORAGE_ARCHITECTURE_2_5.md`](STORAGE_ARCHITECTURE_2_5.md).
+
 ## [2.4.0] — 2026-12-03
 
 ### Полный аудит багов и стабилизация сохранности данных

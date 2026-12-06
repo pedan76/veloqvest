@@ -161,11 +161,79 @@ test('VeloQuest 2.3 Endurance: 120 route save/list/delete cycles, 40 burst chat 
 
     // 4. Parallel offline queue append stress (100 concurrent promise calls on same account -> 0 lost!)
     const mem = new Map()
+    const idbData = new Map()
     const prevLS = globalThis.localStorage
+    const prevIDB = globalThis.indexedDB
     globalThis.localStorage = {
       getItem: (k) => (mem.has(k) ? mem.get(k) : null),
       setItem: (k, v) => mem.set(k, String(v)),
       removeItem: (k) => mem.delete(k)
+    }
+    globalThis.indexedDB = {
+      open(dbName) {
+        const req = {}
+        queueMicrotask(() => {
+          const getMap = (store) => {
+            const k = `${dbName}::${store}`
+            if (!idbData.has(k)) idbData.set(k, new Map())
+            return idbData.get(k)
+          }
+          req.result = {
+            objectStoreNames: { contains: (n) => idbData.has(`${dbName}::${n}`) },
+            createObjectStore: (n) => {
+              getMap(n)
+              return { createIndex: () => {} }
+            },
+            transaction: (store) => {
+              const map = getMap(store)
+              return {
+                objectStore: () => ({
+                  get: (k) => {
+                    const g = {}
+                    queueMicrotask(() => {
+                      g.result = map.has(k) ? JSON.parse(JSON.stringify(map.get(k))) : undefined
+                      g.onsuccess?.()
+                    })
+                    return g
+                  },
+                  getAll: () => {
+                    const g = {}
+                    queueMicrotask(() => {
+                      g.result = Array.from(map.values()).map((r) => JSON.parse(JSON.stringify(r)))
+                      g.onsuccess?.()
+                    })
+                    return g
+                  },
+                  index: () => ({
+                    getAll: (ownerId) => {
+                      const g = {}
+                      queueMicrotask(() => {
+                        g.result = Array.from(map.values())
+                          .filter((r) => r?.ownerId === ownerId)
+                          .map((r) => JSON.parse(JSON.stringify(r)))
+                        g.onsuccess?.()
+                      })
+                      return g
+                    }
+                  }),
+                  put: (rec) => {
+                    const key = rec?.recordKey || rec?.metaKey || rec?.conflictKey || rec?.storageKey || String(rec)
+                    map.set(key, JSON.parse(JSON.stringify(rec)))
+                  },
+                  delete: (k) => map.delete(k)
+                }),
+                set oncomplete(fn) {
+                  if (typeof fn === 'function') queueMicrotask(fn)
+                },
+                set onerror(_) {}
+              }
+            }
+          }
+          req.onupgradeneeded?.()
+          req.onsuccess?.()
+        })
+        return req
+      }
     }
     try {
       clearOfflineRideQueue(u1.user.id)
@@ -192,6 +260,8 @@ test('VeloQuest 2.3 Endurance: 120 route save/list/delete cycles, 40 burst chat 
     } finally {
       if (prevLS === undefined) delete globalThis.localStorage
       else globalThis.localStorage = prevLS
+      if (prevIDB === undefined) delete globalThis.indexedDB
+      else globalThis.indexedDB = prevIDB
     }
 
     const endHeapMb = process.memoryUsage().heapUsed / (1024 * 1024)
