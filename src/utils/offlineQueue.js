@@ -97,23 +97,20 @@ export function clearOfflineRideQueue(userId = null) {
 }
 
 /**
- * Legacy synchronous helper preserved ONLY for compatibility; routes directly into async IDB repository.
+ * Confirmed async ride persistence (replaces legacy unconfirmed sync wrapper).
+ * Resolves with `{ ok: true, verified: true, persistent: true }` ONLY after IndexedDB transaction verification.
  */
-export function enqueueOfflineRideWithStatus(ride, explicitUserId = null) {
-  if (!ride || !ride.id) {
-    return { ok: false, error: 'Некорректные данные поездки', items: [], count: 0 }
-  }
-  void saveRideLocally(ride, explicitUserId)
-  const items = getCachedSnapshot(explicitUserId || ride.userId || 'guest', RIDE_STATES.PENDING)
-  return { ok: true, verified: false, items, count: items.length }
+export async function enqueueOfflineRideWithStatus(ride, explicitUserId = null) {
+  return saveRideLocally(ride, explicitUserId)
 }
 
-export function enqueueOfflineRide(ride, explicitUserId = null) {
-  const res = enqueueOfflineRideWithStatus(ride, explicitUserId)
-  if (!res.ok) {
-    const err = new Error(res.error || 'Ошибка сохранения поездки')
-    err.storageError = true
-    throw err
-  }
-  return res.items
+/**
+ * @deprecated Synchronous ride save retired in 2.5.1 because IndexedDB persistence is asynchronous.
+ * Use `await enqueueOfflineRideAsync(ride, explicitUserId)` instead.
+ */
+export function enqueueOfflineRide() {
+  const err = new Error('Синхронное сохранение поездки выведено из эксплуатации: используйте await enqueueOfflineRideAsync()')
+  err.storageError = true
+  err.deprecated = true
+  throw err
 }

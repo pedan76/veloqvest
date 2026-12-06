@@ -1139,8 +1139,24 @@ export function createVeloquestBackend(options = {}) {
             const existingCoords = safeJsonParse(existing.coordinates, [])
             const distDiff = Math.abs((Number(existing.distance) || 0) - distance)
             const timeDiff = Math.abs(Math.round(Number(existing.time) || 0) - time)
-            const samePointCount = Math.abs(existingCoords.length - coords.length) <= 2
-            const matchesContent = distDiff <= 0.2 && timeDiff <= 2 && samePointCount
+            const samePointCount = Array.isArray(existingCoords) && existingCoords.length === coords.length
+            const sameCoords =
+              samePointCount &&
+              existingCoords.every((pt, idx) => {
+                const c = coords[idx]
+                return (
+                  Array.isArray(pt) &&
+                  Array.isArray(c) &&
+                  Math.abs(Number(pt[0]) - Number(c[0])) <= 1e-5 &&
+                  Math.abs(Number(pt[1]) - Number(c[1])) <= 1e-5
+                )
+              })
+            const matchesContent =
+              distDiff <= 0.01 &&
+              timeDiff <= 1 &&
+              sameCoords &&
+              String(existing.start_point || '') === String(startPoint || '') &&
+              String(existing.finish_point || '') === String(finishPoint || '')
             if (!matchesContent) {
               return {
                 status: 409,

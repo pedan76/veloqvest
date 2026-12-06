@@ -1,5 +1,5 @@
 import { RIDE_STATES } from './rideState.js'
-import { cleanUserKey, normalizeRideRecord, validateSyncPersistenceResponse } from './rideValidation.js'
+import { cleanUserKey, normalizeRideRecord, ridesHaveSamePayload, validateSyncPersistenceResponse } from './rideValidation.js'
 import {
   clearOwnerIdbAndMemory,
   clearTombstone,
@@ -15,11 +15,14 @@ import {
   idbGetAllForOwner,
   idbGetRecord,
   idbPutRecordVerified,
+  idbReleaseLease,
   idbTransitionRecordAtomic,
+  idbTryAcquireLease,
   putDegradedMemoryRecord,
   recordTombstone,
   recoverStuckSyncingRides,
   removeOwnerSnapshotRecord,
+  saveConflictRecord,
   updateOwnerSnapshot,
   upsertOwnerSnapshotRecord
 } from './rideRepository.js'
@@ -92,6 +95,7 @@ export async function runWithCrossTabLock(userKey, fn, options = {}) {
   const LEASE_MS = 8000
 
   let acquired = false
+  let lockMode = null // 'ls' | 'idb'
   let storageAccessible = typeof localStorage !== 'undefined'
 
   if (storageAccessible) {
@@ -112,6 +116,7 @@ export async function runWithCrossTabLock(userKey, fn, options = {}) {
           const check = JSON.parse(localStorage.getItem(lockKey) || 'null')
           if (check?.token === ownerToken) {
             acquired = true
+            lockMode = 'ls'
             break
           }
         }
@@ -121,16 +126,37 @@ export async function runWithCrossTabLock(userKey, fn, options = {}) {
       }
       await new Promise((r) => setTimeout(r, 15 + Math.floor(Math.random() * 25)))
     }
+  }
 
-    if (storageAccessible && !acquired) {
-      const lockErr = new Error('Не удалось получить межвкладочную блокировку: другая вкладка удерживает очередь')
-      lockErr.isLockTimeout = true
-      throw lockErr
+  // Tier 3 fallback: IndexedDB meta transaction lease when both Web Locks & localStorage are unavailable
+  if (!acquired && !storageAccessible && hasIndexedDb()) {
+    const deadline = Date.now() + timeoutMs
+    while (Date.now() < deadline) {
+      try {
+        const leaseRes = await idbTryAcquireLease(lockKey, ownerToken, LEASE_MS)
+        if (!leaseRes.supported) break
+        if (leaseRes.acquired) {
+          acquired = true
+          lockMode = 'idb'
+          break
+        }
+      } catch {
+        break
+      }
+      await new Promise((r) => setTimeout(r, 15 + Math.floor(Math.random() * 25)))
     }
   }
 
+  // Fail-closed: NEVER execute protected operation without an acquired lock!
+  if (!acquired) {
+    const lockErr = new Error('Не удалось получить межвкладочную блокировку: все механизмы блокировки заняты или недоступны')
+    lockErr.isLockTimeout = true
+    lockErr.lockUnavailable = !storageAccessible && !hasIndexedDb()
+    throw lockErr
+  }
+
   let heartbeat = null
-  if (acquired && typeof localStorage !== 'undefined') {
+  if (lockMode === 'ls' && typeof localStorage !== 'undefined') {
     heartbeat = setInterval(() => {
       try {
         const cur = JSON.parse(localStorage.getItem(lockKey) || 'null')
@@ -140,17 +166,24 @@ export async function runWithCrossTabLock(userKey, fn, options = {}) {
       } catch {}
     }, 2800)
     if (typeof heartbeat.unref === 'function') heartbeat.unref()
+  } else if (lockMode === 'idb') {
+    heartbeat = setInterval(() => {
+      idbTryAcquireLease(lockKey, ownerToken, LEASE_MS).catch(() => {})
+    }, 2800)
+    if (typeof heartbeat.unref === 'function') heartbeat.unref()
   }
 
   try {
     return await fn()
   } finally {
     if (heartbeat) clearInterval(heartbeat)
-    if (acquired && typeof localStorage !== 'undefined') {
+    if (lockMode === 'ls' && typeof localStorage !== 'undefined') {
       try {
         const cur = JSON.parse(localStorage.getItem(lockKey) || 'null')
         if (cur?.token === ownerToken) localStorage.removeItem(lockKey)
       } catch {}
+    } else if (lockMode === 'idb') {
+      await idbReleaseLease(lockKey, ownerToken)
     }
   }
 }
@@ -220,6 +253,21 @@ export async function saveRideLocally(ride, explicitUserId = null) {
         }
         const existing = await idbGetRecord(ownerId, norm.id)
         if (existing) {
+          if (!ridesHaveSamePayload(existing.ride, norm.ride)) {
+            await saveConflictRecord(ownerId, norm.id, [existing, norm])
+            const pendingList = getCachedSnapshot(ownerId, RIDE_STATES.PENDING)
+            return {
+              ok: false,
+              verified: false,
+              persistent: false,
+              conflict: true,
+              storage: 'indexeddb',
+              error: 'Конфликт ID поездки: сохранённая запись отличается от новой',
+              existingId: existing.id,
+              items: pendingList,
+              count: pendingList.length
+            }
+          }
           upsertOwnerSnapshotRecord(ownerId, existing)
           const pendingList = getCachedSnapshot(ownerId, RIDE_STATES.PENDING)
           return {
@@ -246,6 +294,23 @@ export async function saveRideLocally(ride, explicitUserId = null) {
           count: pendingList.length
         }
       } catch (idbErr) {
+        const memExisting = getDegradedMemoryRecord(ownerId, norm.id)
+        if (memExisting && !ridesHaveSamePayload(memExisting.ride, norm.ride)) {
+          const memPending = getDegradedMemoryAll(ownerId).filter((r) => r.status === RIDE_STATES.PENDING).map((r) => r.ride)
+          return {
+            ok: false,
+            verified: false,
+            persistent: false,
+            conflict: true,
+            inMemoryOnly: true,
+            storageUnavailable: true,
+            storage: 'memory',
+            error: 'Конфликт ID поездки в памяти: сохранённая запись отличается от новой',
+            existingId: memExisting.id,
+            items: memPending,
+            count: memPending.length
+          }
+        }
         // Store in temporary RAM buffer ONLY (NOT durable!), report persistent: false honestly
         putDegradedMemoryRecord(norm)
         const memPending = getDegradedMemoryAll(ownerId).filter((r) => r.status === RIDE_STATES.PENDING).map((r) => r.ride)
@@ -263,6 +328,23 @@ export async function saveRideLocally(ride, explicitUserId = null) {
       }
     }
 
+    const memExisting = getDegradedMemoryRecord(ownerId, norm.id)
+    if (memExisting && !ridesHaveSamePayload(memExisting.ride, norm.ride)) {
+      const memPending = getDegradedMemoryAll(ownerId).filter((r) => r.status === RIDE_STATES.PENDING).map((r) => r.ride)
+      return {
+        ok: false,
+        verified: false,
+        persistent: false,
+        conflict: true,
+        inMemoryOnly: true,
+        storageUnavailable: true,
+        storage: 'memory',
+        error: 'Конфликт ID поездки в памяти: сохранённая запись отличается от новой',
+        existingId: memExisting.id,
+        items: memPending,
+        count: memPending.length
+      }
+    }
     putDegradedMemoryRecord(norm)
     const memPending = getDegradedMemoryAll(ownerId).filter((r) => r.status === RIDE_STATES.PENDING).map((r) => r.ride)
     return {

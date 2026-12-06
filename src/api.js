@@ -302,20 +302,21 @@ export async function apiGetRoutesPage({ limit = 200, offset = 0, signal = null 
 }
 
 /**
- * Fetches complete route history cleanly across pages (`pageSize = 200`, up to `maxRoutes`),
+ * Fetches complete route history cleanly across pages (`pageSize = 200`),
  * preserving server descending order and deduplicating across page boundaries.
  */
-export async function apiGetRoutes({ pageSize = 200, maxRoutes = 5000, signal = null } = {}) {
+export async function apiGetRoutes({ pageSize = 200, maxRoutes = Infinity, signal = null } = {}) {
+  const safePageSize = Math.max(1, Math.min(1000, Number(pageSize) || 200))
   const dedupById = new Map()
   let offset = 0
   let guard = 0
-  const maxPages = Math.ceil(maxRoutes / Math.max(1, pageSize)) + 2
+  const maxPages = Number.isFinite(maxRoutes) ? Math.ceil(maxRoutes / safePageSize) + 2 : 5000
 
   while (guard < maxPages && dedupById.size < maxRoutes) {
     if (signal?.aborted) {
       throw signal.reason || new DOMException('Aborted', 'AbortError')
     }
-    const page = await apiGetRoutesPage({ limit: pageSize, offset, signal })
+    const page = await apiGetRoutesPage({ limit: safePageSize, offset, signal })
     for (const r of page.routes) {
       if (r?.id && !dedupById.has(String(r.id))) {
         dedupById.set(String(r.id), r)

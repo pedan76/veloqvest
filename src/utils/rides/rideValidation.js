@@ -52,15 +52,86 @@ export function normalizeRideRecord(rawRide, explicitOwnerId = null, forcedStatu
   }
 }
 
+const TRANSIENT_META_KEYS = new Set([
+  'queuedAt',
+  'updatedAt',
+  'createdOrder',
+  'syncError',
+  'errorStatus',
+  'failedAt',
+  'retryCount',
+  'status',
+  '_writtenViaFallback',
+  'recordKey',
+  'ownerId'
+])
+
+function canonicalizeValue(val) {
+  if (val === null || val === undefined) return undefined
+  if (typeof val === 'number') {
+    if (!Number.isFinite(val)) return null
+    return Math.round(val * 1e6) / 1e6
+  }
+  if (typeof val === 'boolean' || typeof val === 'string') return val
+  if (Array.isArray(val)) {
+    return val.map((item) => {
+      const c = canonicalizeValue(item)
+      return c === undefined ? null : c
+    })
+  }
+  if (typeof val === 'object') {
+    const sorted = {}
+    const keys = Object.keys(val).sort()
+    for (const k of keys) {
+      if (TRANSIENT_META_KEYS.has(k)) continue
+      const c = canonicalizeValue(val[k])
+      if (c !== undefined) sorted[k] = c
+    }
+    return sorted
+  }
+  return String(val)
+}
+
+export function canonicalizeRidePayload(ride) {
+  if (!ride || typeof ride !== 'object' || Array.isArray(ride)) return ''
+  const coords = Array.isArray(ride.coordinates)
+    ? ride.coordinates.map((pt) =>
+        Array.isArray(pt) && pt.length >= 2
+          ? [Math.round(Number(pt[0]) * 1e6) / 1e6, Math.round(Number(pt[1]) * 1e6) / 1e6]
+          : canonicalizeValue(pt)
+      )
+    : []
+
+  const norm = {
+    id: ride.id !== undefined ? String(ride.id) : '',
+    distance: Math.round((Number(ride.distance) || 0) * 1000) / 1000,
+    time: Math.round(Number(ride.time) || 0),
+    coordinates: coords
+  }
+
+  const optionalKeys = Object.keys(ride)
+    .filter(
+      (k) =>
+        !TRANSIENT_META_KEYS.has(k) &&
+        k !== 'id' &&
+        k !== 'distance' &&
+        k !== 'time' &&
+        k !== 'coordinates'
+    )
+    .sort()
+
+  for (const k of optionalKeys) {
+    const val = canonicalizeValue(ride[k])
+    if (val !== undefined) norm[k] = val
+  }
+
+  return JSON.stringify(norm)
+}
+
 export function ridesHaveSamePayload(a, b) {
-  if (!a || !b) return false
-  const distA = Number(a.distance || 0)
-  const distB = Number(b.distance || 0)
-  const timeA = Math.round(Number(a.time || 0))
-  const timeB = Math.round(Number(b.time || 0))
-  const coordsA = Array.isArray(a.coordinates) ? a.coordinates.length : 0
-  const coordsB = Array.isArray(b.coordinates) ? b.coordinates.length : 0
-  return Math.abs(distA - distB) <= 0.1 && Math.abs(timeA - timeB) <= 1 && coordsA === coordsB
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false
+  if (Array.isArray(a) || Array.isArray(b)) return false
+  return canonicalizeRidePayload(a) === canonicalizeRidePayload(b)
 }
 
 const CONFIRMED_SYNC_STATUSES = new Set(['saved', 'already_saved'])

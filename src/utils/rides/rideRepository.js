@@ -492,3 +492,58 @@ export async function clearOwnerIdbAndMemory(ownerId) {
     }
   } catch {}
 }
+
+export async function idbTryAcquireLease(lockKey, ownerToken, leaseMs = 8000) {
+  if (!hasIndexedDb()) return { supported: false, acquired: false }
+  const db = await openIdbV3()
+  if (!db.objectStoreNames.contains(IDB_STORE_META)) return { supported: false, acquired: false }
+  const metaKey = `lock::${String(lockKey)}`
+  const now = Date.now()
+  const acquired = await new Promise((resolve, reject) => {
+    try {
+      const tx = db.transaction(IDB_STORE_META, 'readwrite')
+      const store = tx.objectStore(IDB_STORE_META)
+      const getReq = store.get(metaKey)
+      let won = false
+      getReq.onsuccess = () => {
+        const cur = getReq.result
+        if (!cur || !cur.token || Number(cur.expiresAt || 0) <= now || cur.token === ownerToken) {
+          store.put({ metaKey, token: ownerToken, expiresAt: now + leaseMs })
+          won = true
+        }
+      }
+      getReq.onerror = () => reject(getReq.error || new Error('IDB lease read failed'))
+      tx.oncomplete = () => resolve(won)
+      tx.onerror = () => reject(tx.error || new Error('IDB lease tx failed'))
+      tx.onabort = () => reject(tx.error || new Error('IDB lease tx aborted'))
+    } catch (err) {
+      reject(err)
+    }
+  })
+  return { supported: true, acquired }
+}
+
+export async function idbReleaseLease(lockKey, ownerToken) {
+  if (!hasIndexedDb()) return
+  try {
+    const db = await openIdbV3()
+    if (!db.objectStoreNames.contains(IDB_STORE_META)) return
+    const metaKey = `lock::${String(lockKey)}`
+    await new Promise((resolve) => {
+      try {
+        const tx = db.transaction(IDB_STORE_META, 'readwrite')
+        const store = tx.objectStore(IDB_STORE_META)
+        const getReq = store.get(metaKey)
+        getReq.onsuccess = () => {
+          if (getReq.result?.token === ownerToken) {
+            store.delete(metaKey)
+          }
+        }
+        tx.oncomplete = () => resolve()
+        tx.onerror = () => resolve()
+      } catch {
+        resolve()
+      }
+    })
+  } catch {}
+}
